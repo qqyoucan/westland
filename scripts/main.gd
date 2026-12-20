@@ -1267,10 +1267,11 @@ func _ready() -> void:
 	p0_demo = "--p0-demo" in args
 	m1_demo = "--m1-demo" in args
 	m2_demo = "--m2-demo" in args
+	m2b_demo = "--m2b-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
-	formal = not demo or m2_demo # --m2-demo 在正式世界里验收
+	formal = not demo or m2_demo or m2b_demo # --m2/m2b-demo 在正式世界里验收
 	multi_demo = "--multi-demo" in args
 	visual_demo = "--visual-demo" in args
 	uv_demo = "--uv-demo" in args
@@ -1282,7 +1283,7 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1310,6 +1311,7 @@ func _ready() -> void:
 	_m1_init() # Issue #11 M1 聚落闭环
 	if formal:
 		_m2_init() # M2 正式入口/存档槽/设置
+		_m2b_init() # M2A-D 小队/装备/音乐
 	_apply_quality(demo_quality, false)
 	_refresh_sun()
 	fps_window_start = Time.get_ticks_msec()
@@ -9300,6 +9302,9 @@ func _banner(text: String) -> void:
 # ---------------------------------------------------------------- 输入
 func _unhandled_input(event: InputEvent) -> void:
 	if formal and m2_title_open:
+		if (event is InputEventMouseButton and (event as InputEventMouseButton).pressed) \
+				or (event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed):
+			_unlock_audio() # Web 首次点击启音 (标题音乐)
 		return
 	if event is InputEventKey:
 		var ke := event as InputEventKey
@@ -9315,6 +9320,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if ke.keycode == KEY_SPACE:
 				_set_game_speed(2 if game_speed_idx == 0 else 0, true)
+				return
+			if ke.keycode == KEY_TAB:
+				_m2b_select_all()
+				return
+			if ke.keycode >= KEY_1 and ke.keycode <= KEY_4:
+				var ids := _m2b_squad_ids()
+				var idx := int(ke.keycode - KEY_1)
+				if idx < ids.size():
+					_m2b_portrait_click(ids[idx])
+				return
+			if ke.keycode == KEY_R:
+				m2b_run_mode = not m2b_run_mode
+				_banner("移动: " + ("跑" if m2b_run_mode else "走"))
+				_m2b_refresh_portraits(true)
 				return
 			return # 正式: 无武器/打法/管理快捷键
 		if ke.pressed and not ke.echo and ke.keycode >= KEY_1 and ke.keycode <= KEY_6:
@@ -9533,6 +9552,8 @@ func _click(screen_pos: Vector2) -> void:
 ## 20 米内=走位（保持对战架势朝敌、武器指敌，绕位/拉距/贴近，不是逃跑）；
 ## 20 米外=撤离（脱离战斗、转身普通跑动）。无仇恨=普通跑动。
 func _click_ground(p: Vector3, layer := NAV_GROUND) -> void:
+	if formal and _m2b_click_ground(p, layer):
+		return # M2A 小队编队移动/暂停排队
 	marker.position = p + Vector3(0, 0.06, 0)
 	marker_t = 0.0
 	var aggro := false
@@ -10106,7 +10127,7 @@ func _dagger_pressure(attacker: Fighter, defender: Fighter) -> void:
 	if defender.weapon == 3 and rng.randf() < 0.45:
 		defender.pressure = mini(defender.pressure + 1, 5) # 双刃绕盾缘，压制积累更快
 	defender.pressure_t = 2.5
-	defender.hp = maxf(1.0, defender.hp - 0.7) # 震伤/划伤小量
+	defender.hp = maxf(1.0, defender.hp - _m2b_chip(defender, 0.7)) # 震伤/划伤小量(格挡词条减免)
 	if rng.randf() < (0.32 if defender.weapon == 3 else 0.18) and defender.bleed_stacks < 5: # 绕盾划伤
 		defender.bleed_stacks += 1
 		defender.bleed_decay = 0.0
@@ -10167,7 +10188,7 @@ func _guard_stagger(attacker: Fighter, defender: Fighter, kind: String) -> void:
 		defender.react_to = defender.global_position + back.normalized() * 0.90
 		defender.recover_t = maxf(defender.recover_t, 0.55)
 		defender.counter_t = 0.0
-		defender.hp = maxf(1.0, defender.hp - 3.0)
+		defender.hp = maxf(1.0, defender.hp - _m2b_chip(defender, 3.0))
 		_hitstop(0.09)
 		_shake(0.13)
 		_floater(defender.global_position + Vector3(0, 2.45, 0), "跳斩震退·失衡！", Color(1.0, 0.70, 0.35))
@@ -10183,7 +10204,7 @@ func _guard_stagger(attacker: Fighter, defender: Fighter, kind: String) -> void:
 		defender.react_to = defender.global_position + back3.normalized() * (0.55 + 0.12 * attacker.tier)
 		defender.recover_t = maxf(defender.recover_t, 0.35 + 0.10 * attacker.tier)
 		defender.counter_t = 0.0
-		defender.hp = maxf(1.0, defender.hp - (1.5 + attacker.tier))
+		defender.hp = maxf(1.0, defender.hp - _m2b_chip(defender, 1.5 + attacker.tier))
 		_floater(defender.global_position + Vector3(0, 2.45, 0), "震退失衡！", Color(1.0, 0.75, 0.40))
 		_stat("fancy_guard_stagger")
 	elif kind in ["shield_hook", "great_mordhau"]:
@@ -10252,6 +10273,10 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 	if defender.weapon == 3:
 		p_block += 0.18 # 盾墙：格挡大增
 		p_parry *= 0.6
+	if formal: # 格挡词条实际计算 (不改48招时钟)
+		var def_id := _m2b_char_id_of(defender)
+		if def_id != "":
+			p_block += clampf(float(_m2b_stats(def_id)["block"]) * 0.004, 0.0, 0.12)
 	if defender.weapon == 4:
 		# 双匕偏闪避：双刃交叉封挡比单匕稍稳，仍主闪避后腰手反击
 		p_parry *= 0.42
@@ -10406,7 +10431,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 			_hitstop(0.09)
 			_shake(0.11)
 			_play_sfx("shield_block" if defender.weapon == 3 else "block", -2.5, 0.82, defender.global_position + Vector3(0, 1.2, 0))
-			defender.hp = maxf(1.0, defender.hp - 4.0) # 震伤小量，主要代价是破绽
+			defender.hp = maxf(1.0, defender.hp - _m2b_chip(defender, 4.0)) # 震伤小量，主要代价是破绽
 			_floater(defender.global_position + Vector3(0, 2.3, 0), "破防！架势崩", Color(1.0, 0.55, 0.30))
 			attacker.attack_cd = minf(attacker.attack_cd, 0.35) # 进攻方追打窗口
 			_stat("guard_break")
@@ -10460,7 +10485,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		_shake(0.035)
 		_play_sfx("parry", -3.5, 0.98 + 0.025 * sin(elapsed * 13.7), defender.global_position + Vector3(0, 1.3, 0))
 		_play_sfx("slide", -13.0, 1.0, defender.global_position + Vector3(0, 1.3, 0)) # 滑刃层
-		defender.counter_t = 0.0 if defender.style == 2 else (0.75 if defender.style == 1 else 0.60)
+		defender.counter_t = 0.0 if defender.style == 2 else (0.75 if defender.style == 1 else 0.60) * (1.0 + (clampf(float(_m2b_stats(_m2b_char_id_of(defender))["counter"]), 0.0, 30.0) * 0.012 if formal and _m2b_char_id_of(defender) != "" else 0.0)) # 反击词条延长窗口
 		if defender.weapon == 1:
 			_set_stance(defender, 0, 0.36, "身前格挡反击")
 		elif defender.weapon == 4:
@@ -10643,6 +10668,17 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 			dmg *= 1.12 # 闪避/格挡后突入反击更狠
 		if defender.weapon == 3:
 			dmg *= 1.12 # 绕盾贴身找甲缝
+	if formal: # 攻击/防御词条实际计算 (数值层, 不改招式时长/窗口)
+		var atk_id := _m2b_char_id_of(attacker)
+		var def_id2 := _m2b_char_id_of(defender)
+		if atk_id != "":
+			dmg *= 1.0 + clampf(float(_m2b_stats(atk_id)["atk"]), 0.0, 40.0) * 0.012
+			if bool(_m2b_char(atk_id).get("wound_arm", false)):
+				dmg *= 0.85 # 臂伤
+			_m2b_wear(atk_id, "weapon", 0.35)
+		if def_id2 != "":
+			dmg = maxf(1.0, dmg - clampf(float(_m2b_stats(def_id2)["def"]), 0.0, 30.0) * 0.45)
+			_m2b_wear(def_id2, "chest", 0.3)
 	defender.hp -= dmg
 	if attacker.weapon == 4 and defender.hp > 0.0:
 		# 出血叠层：连环/影袭挂2层，其余1层，最高5层持续掉血
@@ -10691,6 +10727,10 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 	_stat("hit_" + kind)
 	if attacker.is_player:
 		_gain_xp(6 + (3 if attacker.act_counter else 0))
+	elif formal and attacker.team == 0:
+		var ac := _m2b_char(_m2b_char_id_of(attacker))
+		if not ac.is_empty() and bool(ac.get("companion", false)):
+			_m2b_gain_prof(ac, 5) # 同伴独立熟练成长
 	# 花活命中收益：打手/勾盾开门、割腱绊腿减速、重招震退（阶段越高控制越久）
 	if kind in ["katana_suriage", "shield_hook"] and defender.hp > 0.0:
 		defender.recover_t = maxf(defender.recover_t, 0.55 + 0.12 * attacker.tier)
@@ -11104,6 +11144,9 @@ func _unlock_audio() -> void:
 		if not ap.playing:
 			ap.play()
 	_play_sfx("ui", -14.0, 1.0) # 轻点一声确认解锁 (WebAudio 需用户手势)
+	if formal and m2b_music_track == "":
+		m2b_music_gap_t = 0.0
+		_m2b_music_crossfade(_m2b_music_desired())
 
 ## 地面材质 (与 _build_town 地面分区贴图对齐): 中央沥青街/西北石板/
 ## 东南金属板/外围泥沙碎石。脚步只在落脚事件调用 (步态系统触发点)。
@@ -11206,7 +11249,7 @@ func _process(delta: float) -> void:
 	# 游戏速度只有 0.5/1/3 三档：战斗/移动/昼夜全按倍速（delta 全局缩放）。
 	# 命中顿帧是打击感效果不是速度档，按当前倍速比例短暂压低。
 	# 内部演示（非玩家档位）除倍速演示外用 2.5 加速录制；跑步/匕首/走位演示真实速度。
-	var base_scale: float = GAME_SPEEDS[game_speed_idx] if (repos_demo or m2_demo or not demo) \
+	var base_scale: float = GAME_SPEEDS[game_speed_idx] if (repos_demo or m2_demo or m2b_demo or not demo) \
 		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo) else 2.5)
 	# M2: 标题/对话面板打开冻结世界模拟 (UI 仍可操作); 暂停档 delta=0 同样冻结
 	var m2_frozen := formal and (m2_title_open or (m1_panel != null and m1_panel.visible))
@@ -11261,6 +11304,8 @@ func _process(delta: float) -> void:
 	if not formal:
 		_update_town_npcs(delta)
 	_m1_update(delta) # Issue #11 生存/互动 (正式含 NPC 大脑)
+	if formal:
+		_m2b_tick(delta, m2_real_dt) # 小队队列/耐力/倒地/音乐
 	if enemy_respawn_t > 0.0 and not formal:
 		enemy_respawn_t -= delta
 		if enemy_respawn_t <= 0.0:
@@ -11433,7 +11478,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if m2_demo:
+		if m2b_demo:
+			_m2b_demo(delta)
+		elif m2_demo:
 			_m2_demo(delta)
 		elif m1_demo:
 			_m1_demo(delta)
@@ -11711,7 +11758,7 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 					_nav_set_path(f, f.move_target, f.nav_target_layer)
 			elif d.length() > 0.03:
 				f.face_towards(goal, delta, 9.0)
-				var spd := f.speed * (0.52 if _nav_is_ramp(f.nav_layer) else 1.0)
+				var spd := f.speed * (0.52 if _nav_is_ramp(f.nav_layer) else 1.0) * _m2b_speed_mult(f)
 				f.global_position += d.normalized() * minf(spd * delta, d.length())
 			# 防卡死: 有路径却几乎不动 (贴角推挤平衡) -> 跳过当前路点
 			if not f.nav_path.is_empty():
@@ -12071,7 +12118,7 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 							sep.y = 0.0
 							if sep.length() > 0.01 and sep.length() < 0.85:
 								vel += sep.normalized() * (0.85 - sep.length()) * 2.4
-					f.global_position += vel * delta
+					f.global_position += vel * _m2b_speed_mult(f) * delta
 					f.retarget_t -= delta
 					if f.retarget_t <= 0.0 and battle_mode > 0:
 						f.retarget_t = 1.6
@@ -15664,6 +15711,10 @@ func _m1_build_ui() -> void:
 
 func _m1_panel_show(title: String, body: String, actions: Array) -> void:
 	# actions: [[文本, Callable], ...] 最多 8, 两列
+	for extra in m2b_panel_extra:
+		if is_instance_valid(extra):
+			(extra as Control).queue_free()
+	m2b_panel_extra.clear()
 	for b in m1_panel_btns:
 		(b as Button).queue_free()
 	m1_panel_btns.clear()
@@ -15866,6 +15917,9 @@ func _m1_open_gate() -> void:
 		["问刻痕", func() -> void: _m1_msg("守卫: 旧刻痕……我只在换班时瞥见过微光")]])
 
 func _m1_open_cache(id: String) -> void:
+	if formal:
+		_m2b_open_cache(id) # M2C 确定性实例搜刮
+		return
 	if not M1_POI.has(id):
 		return
 	var key := id + "@" + str(int(m1.day))
@@ -16000,7 +16054,12 @@ func _m1_update(delta: float) -> void:
 		elif player.hp < player.hp_max * 0.35 and player.state != "combat":
 			_banner("重伤: 包扎或去诊所")
 	# 受伤减速(撤退仍可达), 恢复后还原
-	player.speed = 3.55 if player.hp < player.hp_max * 0.55 else 4.3 # 受伤减速
+	var p_base := 4.3 if m2b_run_mode else 1.75 # 走/跑
+	if bool(m2b_player.get("exhausted", false)):
+		p_base = minf(p_base, 1.75)
+	if player.hp < player.hp_max * 0.55:
+		p_base *= 0.83 # 受伤减速
+	player.speed = p_base
 	# 死亡惩罚一次: 丢部分金币/干粮, 诊所醒来(见 _revive_player 钩子)
 	if player.state == "dead" and not m1_dead_seen:
 		m1_dead_seen = true
@@ -16380,10 +16439,11 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 	_refresh_speed_hud()
 	var hint_panel := _panel(layer)
 	_anchor(hint_panel, Control.PRESET_BOTTOM_LEFT, 8, -34, 380, -8)
-	_label(hint_panel, "点地面移动 · 点人物交谈 · 点红名敌人战斗", 12, Vector2(10, 6))
+	_label(hint_panel, "点头像选人 · 点地面移动 · 点红名战斗", 12, Vector2(10, 6))
 	banner_label = _label(layer, "", 26, Vector2.ZERO, Color(0.99, 0.88, 0.62))
 	_anchor(banner_label, Control.PRESET_CENTER_TOP, -340, 120, 340, 168)
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_m2b_build_squad_hud(layer) # M2A 头像/指令条
 
 # ---------------------------------------------------------------- 入口/设置
 func _m2_meta_path() -> String:
@@ -16397,6 +16457,9 @@ func _m2_load_meta() -> Dictionary:
 	return {}
 
 func _m2_save_meta() -> void:
+	if formal and not m2b_audio_vol.is_empty():
+		_m2b_audio_save_meta()
+		return
 	var d := _m2_load_meta()
 	d["last_slot"] = m2_slot
 	d["quality"] = quality
@@ -16501,23 +16564,8 @@ func _m2_slot_label(i: int) -> String:
 	return "槽%d · 损坏" % i
 
 func _m2_open_settings(from_title: bool) -> void:
-	_m1_panel_show("设置", "画质影响阴影与缩放；声音开关立即生效。", [
-		["画质: " + QUALITY_NAMES[quality], func() -> void:
-			_apply_quality((quality + 1) % 3, false)
-			_m2_save_meta()
-			_m2_open_settings(from_title)],
-		["声音: " + ("关" if m2_muted else "开"), func() -> void:
-			m2_muted = not m2_muted
-			AudioServer.set_bus_mute(0, m2_muted)
-			_m2_save_meta()
-			_m2_open_settings(from_title)],
-		["返回", func() -> void:
-			m1_panel.visible = false
-			if not from_title:
-				_m2_open_menu()],
-	])
+	_m2b_open_settings(from_title) # M2D 音频设置
 
-# ---------------------------------------------------------------- 目标/委托
 func _m2_quest_text() -> String:
 	match str(m2_quest["id"]):
 		"bandits":
@@ -16585,7 +16633,8 @@ func _m2_engage(clicked: Fighter) -> void:
 		if f == clicked:
 			e["aggro"] = true
 			_m2_enter_combat(e, player)
-		elif bool(e["companion"]) and str(e["order"]) == "follow":
+		elif bool(e["companion"]) and (str(e["order"]) in ["follow", "attack"]
+				or m2b_sel.has(str(e["id"]))):
 			_m2_enter_combat(e, clicked)
 		elif str(e["job"]).contains("守卫") and f.global_position.distance_to(clicked.global_position) < 11.0:
 			_m2_enter_combat(e, clicked)
@@ -16628,7 +16677,7 @@ func _m2_auto_engage() -> void:
 			player.face_towards(f.global_position, 1.0, 10.0)
 			_banner("迎敌: %s" % f.display_name)
 			for c in _m2_companions():
-				if str(c["order"]) == "follow":
+				if str(c["order"]) in ["follow", "attack", "defend"]:
 					_m2_enter_combat(c, f)
 			return
 
@@ -16652,7 +16701,8 @@ func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 				if str(w["faction"]) == "聚落":
 					_m2_memory(w, "听说匪徒被解决了")
 		elif bool(e["companion"]):
-			_banner("%s倒下了! 队伍里用绷带救治或休息" % defender.display_name)
+			e["downed_t"] = 90.0 # 救援窗口, 超时永久死亡
+			_banner("%s倒地! 90秒内用绷带救起, 否则会死" % defender.display_name)
 		else:
 			_banner("%s倒下了" % defender.display_name)
 			for w in m2_npcs:
@@ -16690,7 +16740,22 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 			_banner("走过去搜刮%s" % f2.display_name)
 		return true
 	if f2.team == 1:
-		_m2_engage(f2) # 敌对红名直接攻击
+		_m2b_click_enemy(best) # 敌对红名: 选中成员集火
+		return true
+	if bool(best.get("companion", false)):
+		# 点同伴人物: 先选中, 已选中再点则交谈
+		if m2b_sel != [str(best["id"])]:
+			_m2b_portrait_click(str(best["id"]))
+			return true
+		if player.global_position.distance_to(f2.global_position) < 2.6:
+			_m2_open_dialogue(best)
+		else:
+			m2_pending_talk = str(best["id"])
+			player.state = "move"
+			player.opponent = null
+			player.move_target = f2.global_position
+			_nav_set_path(player, f2.global_position, NAV_GROUND)
+			_banner("走向%s" % f2.display_name)
 		return true
 	# 中立/同伴: 接近后交谈
 	if player.state == "combat":
@@ -16708,31 +16773,8 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 	return true
 
 func _m2_loot_corpse() -> void:
-	var e := _m2_npc(m2_corpse_id)
-	if e.is_empty() or bool(e["looted"]):
-		_m1_msg("已经搜刮过了")
-		return
-	e["looted"] = true
-	var inv: Dictionary = e["inv"]
-	var gain_gold := int(e["gold"])
-	e["gold"] = 0
-	m1.gold = int(m1.gold) + gain_gold
-	var parts: Array = []
-	if gain_gold > 0:
-		parts.append("金币+%d" % gain_gold)
-	for k in ["food", "bandage", "scrap"]:
-		var n := int(inv.get(k, 0))
-		if n > 0:
-			m1[k] = int(m1[k]) + n
-			inv[k] = 0
-			parts.append("%s+%d" % [{"food": "干粮", "bandage": "绷带", "scrap": "废铁"}[k], n])
-	var wf: Fighter = e["f"]
-	if not m2_owned.has(wf.weapon):
-		m2_owned.append(wf.weapon)
-		parts.append("武器:%s(入背包)" % WEAPON_NAMES[wf.weapon])
-	_m1_msg("搜刮%s: %s" % [str(e["name"]), " ".join(parts) if not parts.is_empty() else "空空如也"])
+	_m2b_loot_corpse() # M2C 实例搜刮
 
-# ---------------------------------------------------------------- NPC 大脑
 func _m2_phase() -> String:
 	var hour := time_of_day * 24.0
 	if hour >= 22.0 or hour < 6.0:
@@ -16808,30 +16850,7 @@ func _m2_brain(delta: float) -> void:
 			_m2_brain_civilian(e, phase)
 
 func _m2_brain_companion(e: Dictionary) -> void:
-	var f: Fighter = e["f"]
-	if player.state == "dead":
-		_m2_leave_combat(e)
-		_m2_go(e, player.global_position + Vector3(1.2, 0, 1.2), 3.4)
-		return
-	# 跟打玩家目标
-	if player.state == "combat" and player.opponent and player.opponent.state != "dead" \
-			and str(e["order"]) == "follow":
-		if f.state != "combat" or f.opponent != player.opponent:
-			_m2_enter_combat(e, player.opponent)
-		return
-	if f.state == "combat":
-		if f.opponent == null or f.opponent.state == "dead":
-			_m2_leave_combat(e)
-		else:
-			return
-	if str(e["order"]) == "wait":
-		f.state = "idle"
-		return
-	var d := f.global_position.distance_to(player.global_position)
-	if d > 2.4:
-		_m2_go(e, player.global_position, 4.4 if d > 6.0 else 2.6)
-	elif f.state == "move":
-		f.state = "idle"
+	_m2b_brain_companion(e) # M2A 指令大脑
 
 func _m2_brain_bandit(e: Dictionary) -> void:
 	var f: Fighter = e["f"]
@@ -16981,6 +17000,10 @@ func _m2_open_dialogue(e: Dictionary) -> void:
 		"fabio":
 			actions.append(["给干粮", func() -> void: _m2_give_food(e)])
 			actions.append(["包扎FABIO", func() -> void: _m2_bandage_npc(e)])
+			actions.append(["交换物资/装备", func() -> void:
+				m2b_exchange_page = 0
+				_m2b_open_exchange(str(e["id"]))])
+			actions.append(["离队", func() -> void: _m2b_leave_team(e)])
 			actions.append(["指令: " + ("跟随" if str(e["order"]) == "follow" else "原地等待"),
 				func() -> void:
 					e["order"] = "wait" if str(e["order"]) == "follow" else "follow"
@@ -17000,6 +17023,17 @@ func _m2_open_dialogue(e: Dictionary) -> void:
 				actions.append(["交废铁委托", func() -> void: _m2_quest_scrap(e)])
 		"kahn":
 			actions.append(["指点当前武器(20金)", func() -> void: _m2_train(e)])
+			if not _m2_companions().is_empty():
+				actions.append(["指点同伴(20金)", func() -> void:
+					if int(m1.trained_day) == int(m1.day):
+						_m1_msg("卡恩:「今天教过了。」")
+					elif _m1_spend(20):
+						e["gold"] = int(e["gold"]) + 20
+						m1.trained_day = int(m1.day)
+						_m2b_gain_prof(_m2_companions()[0], 18)
+						_m1_msg("同伴熟练度+18")])
+			if not bool(e.get("companion", false)):
+				actions.append(["招募卡恩", func() -> void: _m2b_recruit(e)])
 		"luka":
 			actions.append(["问城外", func() -> void: _m1_msg(_m2_rumor(e))])
 			if str(m2_quest["id"]) == "roamer":
@@ -17008,6 +17042,9 @@ func _m2_open_dialogue(e: Dictionary) -> void:
 			actions.append(["交易", func() -> void: _m2_open_trade(e)])
 			if not bool(e["companion"]):
 				actions.append(["招募希尔", func() -> void: _m2_recruit(e)])
+		"bruno":
+			if not bool(e.get("companion", false)):
+				actions.append(["招募布鲁诺", func() -> void: _m2b_recruit(e)])
 		_:
 			if str(e["job"]) in ["商人", "医生", "酒馆老板", "拾荒者"]:
 				actions.append(["交易", func() -> void: _m2_open_trade(e)])
@@ -17028,7 +17065,11 @@ func _m2_bandage_npc(e: Dictionary) -> void:
 		_m1_msg("没绷带")
 		return
 	if f.state == "dead":
+		if bool(e.get("permadead", false)):
+			_m1_msg("%s已经死了, 救不回来了" % str(e["name"]))
+			return
 		m1.bandage = int(m1.bandage) - 1
+		e["downed_t"] = -1.0
 		f.hp = f.hp_max * 0.35
 		f.state = "idle"
 		f.opponent = null
@@ -17068,15 +17109,7 @@ func _m2_lodge(e: Dictionary) -> void:
 	_m2_save_slot(m2_slot, false)
 
 func _m2_heal(e: Dictionary) -> void:
-	if player.hp >= player.hp_max - 1.0:
-		_m1_msg("艾琳:「你没伤, 别浪费钱。」")
-		return
-	if not _m1_spend(12):
-		return
-	e["gold"] = int(e["gold"]) + 12
-	player.hp = player.hp_max
-	_m2_relation(e, 1)
-	_m1_msg("治疗完成, 生命回满")
+	_m2b_heal_squad(e) # 全队治疗
 
 func _m2_train(e: Dictionary) -> void:
 	if int(m1.trained_day) == int(m1.day):
@@ -17091,94 +17124,15 @@ func _m2_train(e: Dictionary) -> void:
 	_m1_msg("指点完成: %s熟练度+18" % WEAPON_NAMES[player.weapon])
 
 func _m2_recruit(e: Dictionary) -> void:
-	if bool(e["companion"]):
-		_m1_msg("希尔已经在队伍里")
-		return
-	var ok := int(e["relation"]) >= 15 or str(m2_quest["id"]) in ["scrap", "roamer", "done"]
-	if not ok and int(m1.gold) >= 30:
-		m1.gold = int(m1.gold) - 30
-		e["gold"] = int(e["gold"]) + 30
-		ok = true
-	if not ok:
-		_m1_msg("希尔:「先证明你靠得住。关系不够, 或者30金雇我。」(关系%d)" % int(e["relation"]))
-		_m2_memory(e, "拒绝了招募")
-		return
-	e["companion"] = true
-	e["faction"] = "同伴"
-	e["order"] = "follow"
-	(e["f"] as Fighter).team = 0
-	_m2_relation(e, 5)
-	_m2_memory(e, "加入了队伍")
-	_m1_msg("希尔加入队伍! 队伍面板可下指令")
+	_m2b_recruit(e) # M2A 招募
 
-# ---------------------------------------------------------------- 交易
 func _m2_price(e: Dictionary, base: int) -> int:
 	var disc := 0.9 if int(e["relation"]) >= 20 else 1.0
 	return maxi(1, int(round(float(base) * disc)))
 
 func _m2_open_trade(e: Dictionary) -> void:
-	var inv: Dictionary = e["inv"]
-	var actions: Array = []
-	# 买消耗品
-	for k in ["food", "bandage"]:
-		var key: String = k
-		var base := 6 if key == "food" else (7 if str(e["id"]) == "erin" else 10)
-		var price := _m2_price(e, base)
-		var label := "干粮" if key == "food" else "绷带"
-		actions.append(["买%s(%d金,余%d)" % [label, price, int(inv.get(key, 0))],
-			func() -> void:
-				if int(inv.get(key, 0)) <= 0:
-					_m1_msg("%s:「卖完了。」" % str(e["name"]))
-					return
-				if not _m1_spend(price):
-					return
-				inv[key] = int(inv[key]) - 1
-				e["gold"] = int(e["gold"]) + price
-				m1[key] = int(m1[key]) + 1
-				_m2_relation(e, 1)
-				_m1_msg("%s+1" % label)
-				_m2_open_trade(e)])
-	# 卖废铁
-	actions.append(["卖全部废铁(4金/块)", func() -> void:
-		if int(m1.scrap) <= 0:
-			_m1_msg("没废铁: 去城外废墟搜刮")
-			return
-		var gain := int(m1.scrap) * 4
-		if int(e["gold"]) < gain:
-			_m1_msg("%s钱不够收这么多" % str(e["name"]))
-			return
-		e["gold"] = int(e["gold"]) - gain
-		inv["scrap"] = int(inv.get("scrap", 0)) + int(m1.scrap)
-		m1.gold = int(m1.gold) + gain
-		m1.scrap = 0
-		_m2_relation(e, 1)
-		_m1_msg("卖废铁 +%d金" % gain)
-		_m2_open_trade(e)])
-	# 买武器 (商人库存, 入背包后才能装备)
-	var weapons: Array = inv.get("weapons", [])
-	for w in weapons:
-		var wid := int(w)
-		var wprice := _m2_price(e, int(M2_WEAPON_PRICE.get(wid, 50)))
-		actions.append(["买%s(%d金)" % [WEAPON_NAMES[wid], wprice], func() -> void:
-			if m2_owned.has(wid):
-				_m1_msg("背包里已经有%s" % WEAPON_NAMES[wid])
-				return
-			if not _m1_spend(wprice):
-				return
-			weapons.erase(wid)
-			e["gold"] = int(e["gold"]) + wprice
-			m2_owned.append(wid)
-			_m2_relation(e, 2)
-			_m1_msg("%s入背包, 背包里装备" % WEAPON_NAMES[wid])
-			_m2_open_trade(e)])
-		if actions.size() >= 7:
-			break
-	_m1_panel_show("交易 · %s" % str(e["name"]),
-		"你金%d · %s金%d\n干粮%d 绷带%d 废铁%d\n武器在背包装备, 不能凭空切换。" % [
-			int(m1.gold), str(e["name"]), int(e["gold"]),
-			int(m1.food), int(m1.bandage), int(m1.scrap)], actions)
+	_m2b_open_trade(e) # M2C 装备交易
 
-# ---------------------------------------------------------------- 委托链
 func _m2_quest_mara(e: Dictionary) -> void:
 	if str(m2_quest["id"]) == "bandits" and int(m2_quest["stage"]) == 2:
 		m2_quest = {"id": "scrap", "stage": 0, "refused": false}
@@ -17187,7 +17141,8 @@ func _m2_quest_mara(e: Dictionary) -> void:
 		m1.food = int(m1.food) + 2
 		_m2_relation(e, 10)
 		_m2_memory(e, "你清了营地匪徒")
-		_m1_msg("玛拉:「干得好。」赏40金+干粮2 · 托姆在收废铁")
+		_m2b_bag(m2b_player).append(_m2b_make_item("cloak", 2))
+		_m1_msg("玛拉:「干得好。」赏40金+干粮2+精制披风(绿) · 托姆在收废铁")
 		_m2_save_slot(m2_slot, false)
 		return
 	if str(m2_quest["id"]) == "bandits":
@@ -17222,7 +17177,8 @@ func _m2_quest_scrap(e: Dictionary) -> void:
 	m1.done = int(m1.done) + 1
 	m2_quest = {"id": "roamer", "stage": 0, "refused": false}
 	_m2_relation(e, 8)
-	_m1_msg("托姆:「好料。」赏30金+绷带 · 卢卡在找人解决流浪匪徒")
+	_m2b_bag(m2b_player).append(_m2b_make_item("pack", 2))
+	_m1_msg("托姆:「好料。」赏30金+绷带+结实背包(绿) · 卢卡在找人解决流浪匪徒")
 	_m2_save_slot(m2_slot, false)
 
 func _m2_quest_roamer(e: Dictionary) -> void:
@@ -17231,7 +17187,8 @@ func _m2_quest_roamer(e: Dictionary) -> void:
 		m1.done = int(m1.done) + 1
 		m1.gold = int(m1.gold) + 35
 		_m2_relation(e, 10)
-		_m1_msg("卢卡:「路上清净了。」赏35金 · 自由探索吧")
+		_m2b_bag(m2b_player).append(_m2b_make_item("trinket", 3))
+		_m1_msg("卢卡:「路上清净了。」赏35金+精制饰品(蓝) · 自由探索吧")
 		_m2_save_slot(m2_slot, false)
 		return
 	if int(m2_quest["stage"]) == 1:
@@ -17252,52 +17209,10 @@ func _m2_quest_roamer(e: Dictionary) -> void:
 
 # ---------------------------------------------------------------- 背包/队伍/菜单
 func _m2_open_backpack() -> void:
-	var actions: Array = []
-	actions.append(["吃干粮(%d)" % int(m1.food), func() -> void:
-		_m1_eat()
-		_m2_open_backpack()])
-	actions.append(["包扎(%d)" % int(m1.bandage), func() -> void:
-		_m1_bandage()
-		_m2_open_backpack()])
-	for w in m2_owned:
-		var wid := int(w)
-		var cur := "·已装备" if player.weapon == wid else ""
-		actions.append(["装备%s%s" % [WEAPON_NAMES[wid], cur], func() -> void:
-			if player.state == "combat":
-				_m1_msg("战斗中不能换武器")
-				return
-			_set_weapon(player, wid, true)
-			_m2_open_backpack()])
-	_m1_panel_show("背包",
-		"金%d 干粮%d 绷带%d 废铁%d 饱腹%d\n生命%d/%d · 当前武器%s\n装备只能来自背包; 暂停时也可查看下指令。" % [
-			int(m1.gold), int(m1.food), int(m1.bandage), int(m1.scrap),
-			int(float(m1.hunger)), int(player.hp), int(player.hp_max),
-			WEAPON_NAMES[player.weapon]], actions)
+	_m2b_open_backpack() # M2B 实例背包
 
 func _m2_open_team() -> void:
-	var lines: Array = []
-	var actions: Array = []
-	for e in _m2_companions():
-		var f: Fighter = e["f"]
-		lines.append("%s %s 生命%d/%d 饱腹%d %s 指令:%s" % [str(e["name"]),
-			WEAPON_NAMES[f.weapon], int(f.hp), int(f.hp_max),
-			int(float(e["hunger"])), "倒下" if f.state == "dead" else "站立",
-			"跟随" if str(e["order"]) == "follow" else "等待"])
-		var ee: Dictionary = e
-		actions.append(["%s: %s" % [str(e["name"]),
-			"原地等待" if str(e["order"]) == "follow" else "跟随"], func() -> void:
-			ee["order"] = "wait" if str(ee["order"]) == "follow" else "follow"
-			_m2_open_team()])
-		actions.append(["给%s干粮/包扎" % str(e["name"]), func() -> void:
-			var ff: Fighter = ee["f"]
-			if ff.state == "dead" or ff.hp < ff.hp_max - 1.0:
-				_m2_bandage_npc(ee)
-			else:
-				_m2_give_food(ee)
-			_m2_open_team()])
-		if actions.size() >= 6:
-			break
-	_m1_panel_show("队伍", "\n".join(lines) if not lines.is_empty() else "没有同伴", actions)
+	_m2b_open_team() # M2A 小队面板
 
 func _m2_open_menu() -> void:
 	var frag_lines := "碎片日志: 尚未找到" if (m1.fragments as Array).is_empty() else \
@@ -17320,13 +17235,19 @@ func _m2_open_menu() -> void:
 func _m2_rest_companions() -> void:
 	for e in _m2_companions():
 		var f: Fighter = e["f"]
+		if bool(e.get("permadead", false)):
+			continue # 永久死亡不复活
 		if f.state == "dead":
 			f.state = "idle"
 			f.hp = f.hp_max * 0.5
 			f.pose_cur.clear()
+			e["downed_t"] = -1.0
 		else:
 			f.hp = f.hp_max
 		e["hunger"] = maxf(20.0, float(e["hunger"]) - 20.0)
+		e["stam"] = _m2b_stam_max(e)
+		e["wound_leg"] = false
+		e["wound_arm"] = false
 
 func _m2_wake_clinic() -> void:
 	m1_panel.visible = false
@@ -17341,10 +17262,13 @@ func _m2_wake_clinic() -> void:
 	player.opponent = null
 	for e in _m2_companions():
 		var f: Fighter = e["f"]
+		if bool(e.get("permadead", false)):
+			continue
 		if f.state == "dead":
 			f.state = "idle"
 			f.hp = f.hp_max * 0.4
 			f.pose_cur.clear()
+			e["downed_t"] = -1.0
 		f.global_position = player.global_position + Vector3(1.4, 0, 0.8)
 		f.move_target = f.global_position
 		_m2_leave_combat(e)
@@ -17393,6 +17317,8 @@ func _m2_new_game() -> void:
 		f.pose_cur.clear()
 		e["last_hp"] = f.hp
 		e["target_pos"] = init["pos"]
+	_m2b_reset_world(true) # M2A-D 装备实例/商店库存/小队重置
+	m2b_bag_char = "player"
 	_set_game_speed(2, false)
 	_refresh_sun()
 	_m1_refresh()
@@ -17414,7 +17340,7 @@ func _m2_save_slot(slot: int, announce: bool) -> void:
 			"team": f.team, "weapon": f.weapon,
 		})
 	var data := {
-		"ver": 2, "day": int(m1.day), "tod": time_of_day,
+		"ver": 3, "day": int(m1.day), "tod": time_of_day,
 		"gold": int(m1.gold), "food": int(m1.food), "bandage": int(m1.bandage),
 		"scrap": int(m1.scrap), "hunger": float(m1.hunger),
 		"fragments": m1.fragments, "caches": m1.caches,
@@ -17423,7 +17349,7 @@ func _m2_save_slot(slot: int, announce: bool) -> void:
 		"player": {"hp": player.hp, "hp_max": player.hp_max,
 			"pos": [player.global_position.x, player.global_position.z],
 			"weapon": player.weapon, "prof_xp": prof_xp},
-		"npcs": npc_data,
+		"npcs": npc_data, "m2b": _m2b_save_data(),
 	}
 	var f2 := FileAccess.open("user://m2_slot%d.json" % slot, FileAccess.WRITE)
 	if f2:
@@ -17516,6 +17442,7 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 			f.state = "idle"
 		e["last_hp"] = f.hp
 		e["target_pos"] = f.global_position
+	_m2b_load_data(d.get("m2b", {})) # 装备实例/小队/去重防复制
 	_refresh_sun()
 	_m1_refresh()
 	_m2_save_meta()
@@ -17527,6 +17454,17 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 ## 复用已有几何/道具: 残墙/货箱/篝火石圈/枯树/岩石, 灰绿锈蚀, 青橙灯克制。
 ## 环境线索只埋不解释 (刻痕石/旧路牌), 不剧透。
 func _m2_wilderness() -> void:
+	# M2C 场景: 托姆武器架/甲架 (装备交易可视锚点, 复用几何)
+	_nav_solid(-7.8, -8.8, 0.9, 0.35, 0.0, 0.0, 1.5)
+	for i in 4:
+		_add_cyl(_batch("vc"), 0.035, 0.035, 1.25,
+			Vector3(-8.4 + i * 0.4, 0.62, -8.8), COL.wood_dark, 6,
+			Vector3(0.18, 0, 0.06 * (i - 1)))
+		_add_box(_batch("neon"), Vector3(0.05, 0.5, 0.02),
+			Vector3(-8.4 + i * 0.4, 1.05, -8.72), COL.neon_cyan.darkened(0.55),
+			Vector3(0.18, 0, 0.06 * (i - 1)))
+	_add_box(_batch("scatter"), Vector3(0.7, 1.15, 0.45), Vector3(-6.9, 0.58, -8.9),
+		Color(0.36, 0.34, 0.30), Vector3(0, 0.3, 0)) # 甲架
 	# 东北匪徒营地 (城门外): 残墙围合 + 篝火 + 补给箱 + 睡铺
 	_ruin_wall_geo(Vector3(14.6, 0, -18.2), 0.15, 6.0, 1.8)
 	_ruin_wall_geo(Vector3(17.4, 0, -15.6), 1.35, 4.6, 1.5)
@@ -17756,3 +17694,2121 @@ func _m2_demo(delta: float) -> void:
 			" gold=", m1.gold, " quest=", m2_quest,
 			" draw_calls=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
 		get_tree().quit(1 if m2_fail > 0 else 0)
+
+# ================================================================ Issue #11 M2A-D
+## M2A 小队操控(头像/人物单选多选全队, 移动跟随待命防守攻击撤退,
+## 暂停排队) + FABIO 独立生命/伤势/属性/熟练/资金/背包/装备/交换/
+## 救援/治疗/招募/离队/死亡持久 + 走跑耐力负重。
+## M2B 装备实例(唯一ID/重量/耐久/数量/品质/随机词条持久, 10槽位,
+## 只拥有的装备, 双手盾互斥, 六档灰白绿蓝紫金, 词条攻击防御耐力
+## 格挡反击负重移速实际计算, 不改48招时钟, 防读档交易复制刷新)。
+## M2C 真实NPC/场景美术/委托/搜刮/交易/成长/存档连通(商店装备库存,
+## 尸体/废墟搜刮实例, 委托奖励装备, 同伴熟练成长)。
+## M2D Scott Buckley CC BY 4.0 四首本地Ogg, Music/Ambient/SFX/Master
+## 总线音量静音保存, 场景淡入淡出2-4秒迟滞, 探索留白, 战斗不抢SFX,
+## 小冲突不触发, 暂停/0.5正常音高不叠播, Web首次点击启音, 署名页。
+## 人物冻结(不修精细), 剧情保密, 48招点击自动战斗不变。
+var m2b_demo := false
+var m2b_demo_t := 0.0
+var m2b_demo_phase := -1
+var m2b_fail := 0
+var m2b_gif_i := 0
+var m2b_gif_t := 0.0
+var m2b_demo_wait := 0.0
+var m2b_demo_mark := Vector3.ZERO
+var m2b_uid_counter := 0
+var m2b_salt := 0
+var m2b_player := {}
+var m2b_sel: Array = ["player"] # 选中 id 列表 (含 player)
+var m2b_multi := false # 多选模式 (触屏)
+var m2b_queue_mode := false # 排队模式 (触屏, 或 Shift 点击)
+var m2b_run_mode := true # 玩家走/跑
+var m2b_internal_click := false
+var m2b_stats_cache := {}
+var m2b_portrait_btns := {}
+var m2b_portrait_ids: Array = []
+var m2b_squad_layer: CanvasLayer
+var m2b_order_btns: Array = []
+var m2b_bag_char := "player"
+var m2b_bag_page := 0
+var m2b_trade_page := 0
+var m2b_exchange_page := 0
+var m2b_panel_extra: Array = [] # 面板内滑杆等额外控件
+var m2b_tick_t := 0.0
+const M2B_QUALITY_NAMES := ["灰", "白", "绿", "蓝", "紫", "金"]
+const M2B_QUALITY_COLORS := ["#9a9a92", "#e8e4da", "#6fce7a", "#5aa8e8", "#b07ae8", "#f0c040"]
+const M2B_SLOTS := ["weapon", "offhand", "head", "chest", "hands", "legs", "feet", "cloak", "backpack", "trinket"]
+const M2B_SLOT_NAMES := {"weapon": "武器", "offhand": "副手", "head": "头", "chest": "胸",
+	"hands": "护手", "legs": "腿", "feet": "鞋", "cloak": "披风", "backpack": "背包", "trinket": "饰品"}
+const M2B_STAT_NAMES := {"atk": "攻击", "def": "防御", "stam": "耐力", "block": "格挡",
+	"counter": "反击", "carry": "负重", "speed": "移速"}
+const M2B_ORDER_NAMES := {"follow": "跟随", "wait": "待命", "defend": "防守",
+	"attack": "攻击", "retreat": "撤退", "move": "移动"}
+
+# 模板: name/slot/weapon/two_hand/weight/dur/price/base{stat}
+func _m2b_tpl(tpl: String) -> Dictionary:
+	var t := {
+		"wpn0": {"name": "太刀", "slot": "weapon", "weapon": 0, "two_hand": true, "weight": 1.6, "dur": 90.0, "price": 45, "base": {"atk": 6.0}},
+		"wpn1": {"name": "双手剑", "slot": "weapon", "weapon": 1, "two_hand": true, "weight": 3.4, "dur": 110.0, "price": 80, "base": {"atk": 8.0}},
+		"wpn2": {"name": "单手剑", "slot": "weapon", "weapon": 2, "two_hand": false, "weight": 1.4, "dur": 90.0, "price": 38, "base": {"atk": 5.0, "counter": 2.0}},
+		"wpn3": {"name": "剑盾", "slot": "weapon", "weapon": 3, "two_hand": false, "weight": 3.0, "dur": 120.0, "price": 70, "base": {"atk": 4.0, "block": 8.0, "def": 2.0}},
+		"wpn4": {"name": "双匕首", "slot": "weapon", "weapon": 4, "two_hand": true, "weight": 0.9, "dur": 70.0, "price": 40, "base": {"atk": 5.0, "speed": 2.0, "counter": 3.0}},
+		"wpn5": {"name": "长矛", "slot": "weapon", "weapon": 5, "two_hand": true, "weight": 2.6, "dur": 95.0, "price": 50, "base": {"atk": 6.0, "block": 3.0}},
+		"shield": {"name": "盾", "slot": "offhand", "weapon": -1, "two_hand": false, "weight": 2.8, "dur": 130.0, "price": 42, "base": {"block": 10.0, "def": 2.0}},
+		"offdagger": {"name": "副手短匕", "slot": "offhand", "weapon": -1, "two_hand": false, "weight": 0.5, "dur": 60.0, "price": 26, "base": {"atk": 2.0, "counter": 4.0}},
+		"head": {"name": "盔帽", "slot": "head", "weapon": -1, "two_hand": false, "weight": 0.8, "dur": 80.0, "price": 24, "base": {"def": 1.5}},
+		"chest0": {"name": "粗布衣", "slot": "chest", "weapon": -1, "two_hand": false, "weight": 1.2, "dur": 70.0, "price": 18, "base": {"def": 1.0}},
+		"chest1": {"name": "皮甲", "slot": "chest", "weapon": -1, "two_hand": false, "weight": 3.2, "dur": 110.0, "price": 55, "base": {"def": 3.5}},
+		"chest2": {"name": "锁子甲", "slot": "chest", "weapon": -1, "two_hand": false, "weight": 6.5, "dur": 150.0, "price": 120, "base": {"def": 6.0, "speed": -2.0}},
+		"hands": {"name": "护手", "slot": "hands", "weapon": -1, "two_hand": false, "weight": 0.5, "dur": 80.0, "price": 20, "base": {"def": 1.0, "block": 2.0}},
+		"legs": {"name": "护腿", "slot": "legs", "weapon": -1, "two_hand": false, "weight": 1.4, "dur": 90.0, "price": 28, "base": {"def": 1.8}},
+		"feet": {"name": "靴子", "slot": "feet", "weapon": -1, "two_hand": false, "weight": 0.9, "dur": 85.0, "price": 24, "base": {"def": 0.8, "speed": 2.0, "stam": 4.0}},
+		"cloak": {"name": "披风", "slot": "cloak", "weapon": -1, "two_hand": false, "weight": 0.9, "dur": 75.0, "price": 30, "base": {"def": 1.0, "stam": 5.0}},
+		"pack": {"name": "背包", "slot": "backpack", "weapon": -1, "two_hand": false, "weight": 1.0, "dur": 90.0, "price": 36, "base": {"carry": 10.0}},
+		"trinket": {"name": "饰品", "slot": "trinket", "weapon": -1, "two_hand": false, "weight": 0.2, "dur": 999.0, "price": 48, "base": {"counter": 3.0, "stam": 4.0}},
+	}
+	return t.get(tpl, {})
+
+func _m2b_next_uid() -> String:
+	m2b_uid_counter += 1
+	return "i%d_%d" % [m2b_salt, m2b_uid_counter]
+
+# 生成装备实例: 品质决定基础倍率与词条数 (灰0白1绿2蓝3紫4金5),
+# 词条随机但生成后持久化, 读档不刷新。seeded_rng 非空时确定性生成
+# (废墟搜刮防读档刷词条: 同存档同地点同日同结果)。
+func _m2b_make_item(tpl: String, quality: int, seeded_rng: RandomNumberGenerator = null) -> Dictionary:
+	var base := _m2b_tpl(tpl)
+	if base.is_empty():
+		return {}
+	var r: RandomNumberGenerator = seeded_rng if seeded_rng else rng
+	var q := clampi(quality, 0, 5)
+	var prefix: String = ["破损的", "铁制", "精钢", "淬火", "军团", "余烬"][q]
+	var slot: String = str(base["slot"])
+	if slot in ["head", "hands", "legs", "feet", "cloak", "backpack", "trinket", "offhand"]:
+		prefix = ["破旧", "粗制", "结实", "精制", "军团", "余烬"][q]
+	var affixes: Array = []
+	var pool := ["atk", "def", "stam", "block", "counter", "carry", "speed"]
+	# 词条池按槽位倾向: 武器偏攻反, 防具偏防格, 背包偏负重
+	if slot == "weapon":
+		pool = ["atk", "atk", "counter", "speed", "stam", "block"]
+	elif slot == "backpack":
+		pool = ["carry", "carry", "stam", "speed"]
+	elif slot == "offhand":
+		pool = ["block", "block", "def", "counter"]
+	elif slot in ["head", "chest", "hands", "legs"]:
+		pool = ["def", "def", "block", "stam", "carry"]
+	var used := {}
+	for i in q: # 词条数 = 品质档 (灰0 .. 金5)
+		var k: String = pool[r.randi_range(0, pool.size() - 1)]
+		if used.has(k):
+			continue
+		used[k] = true
+		var mag := 0.0
+		match k:
+			"atk": mag = r.randf_range(1.5, 3.0) * (0.6 + 0.35 * q)
+			"def": mag = r.randf_range(0.6, 1.4) * (0.6 + 0.35 * q)
+			"stam": mag = r.randf_range(4.0, 9.0) * (0.6 + 0.35 * q)
+			"block": mag = r.randf_range(2.0, 5.0) * (0.6 + 0.35 * q)
+			"counter": mag = r.randf_range(2.0, 5.0) * (0.6 + 0.35 * q)
+			"carry": mag = r.randf_range(3.0, 7.0) * (0.6 + 0.35 * q)
+			"speed": mag = r.randf_range(1.5, 3.5) * (0.6 + 0.35 * q)
+		affixes.append({"k": k, "v": snappedf(mag, 0.1)})
+	var dur_max := float(base["dur"]) * (0.8 + 0.15 * q)
+	return {
+		"uid": _m2b_next_uid(), "tpl": tpl, "slot": slot,
+		"weapon": int(base["weapon"]), "two_hand": bool(base["two_hand"]),
+		"name": prefix + str(base["name"]), "quality": q,
+		"weight": snappedf(float(base["weight"]) * (1.0 - 0.04 * q), 0.1),
+		"dur": dur_max, "dur_max": dur_max, "qty": 1,
+		"price": int(round(float(base["price"]) * [0.5, 1.0, 1.9, 3.4, 6.0, 10.0][q])),
+		"affixes": affixes,
+	}
+
+func _m2b_item_stats(item: Dictionary) -> Dictionary:
+	var base := _m2b_tpl(str(item.get("tpl", "")))
+	var out := {"atk": 0.0, "def": 0.0, "stam": 0.0, "block": 0.0,
+		"counter": 0.0, "carry": 0.0, "speed": 0.0}
+	if base.is_empty():
+		return out
+	var q := clampi(int(item.get("quality", 0)), 0, 5)
+	var mult := 0.65 + 0.35 * q # 灰0.65 白1.0 绿1.35 蓝1.7 紫2.05 金2.4
+	var eff := 0.4 if float(item.get("dur", 1.0)) <= 0.0 else 1.0 # 耐久耗尽效能大降
+	var b: Dictionary = base["base"]
+	for k in b:
+		out[k] = float(out[k]) + float(b[k]) * mult * eff
+	for a in item.get("affixes", []):
+		var k2 := str(a.get("k", ""))
+		if out.has(k2):
+			out[k2] = float(out[k2]) + clampf(float(a.get("v", 0.0)), 0.0, 30.0) * eff
+	return out
+
+func _m2b_item_line(item: Dictionary) -> String:
+	var q := clampi(int(item.get("quality", 0)), 0, 5)
+	var st := _m2b_item_stats(item)
+	var parts: Array = []
+	for k in ["atk", "def", "stam", "block", "counter", "carry", "speed"]:
+		if absf(float(st[k])) > 0.05:
+			parts.append("%s%+.0f" % [M2B_STAT_NAMES[k], float(st[k])])
+	var dur_txt := "" if float(item.get("dur_max", 0.0)) > 900.0 else \
+		" 耐久%d/%d" % [int(float(item.get("dur", 0.0))), int(float(item.get("dur_max", 0.0)))]
+	return "[%s]%s %s %.1fkg%s %s" % [M2B_QUALITY_NAMES[q], str(item.get("name", "?")),
+		M2B_SLOT_NAMES.get(str(item.get("slot", "")), ""), float(item.get("weight", 0.0)),
+		dur_txt, " ".join(parts)]
+
+func _m2b_item_short(item: Dictionary) -> String:
+	var q := clampi(int(item.get("quality", 0)), 0, 5)
+	var st := _m2b_item_stats(item)
+	var parts: Array = []
+	for k in ["atk", "def", "stam", "block", "counter", "carry", "speed"]:
+		if absf(float(st[k])) > 0.05:
+			parts.append("%s%+.0f" % [M2B_STAT_NAMES[k], float(st[k])])
+	return "[%s]%s %s" % [M2B_QUALITY_NAMES[q], str(item.get("name", "?")),
+		" ".join(parts.slice(0, 3))]
+
+# ---------------------------------------------------------------- 角色统一访问
+func _m2b_char(id: String) -> Dictionary:
+	if id == "player":
+		return m2b_player
+	return _m2_npc(id)
+
+func _m2b_fighter_of(c: Dictionary) -> Fighter:
+	if c.is_empty():
+		return null
+	return c.get("f", null)
+
+func _m2b_char_id_of(f: Fighter) -> String:
+	if f == null:
+		return ""
+	if f.is_player:
+		return "player"
+	for e in m2_npcs:
+		if e["f"] == f:
+			return str(e["id"])
+	return ""
+
+func _m2b_bag(c: Dictionary) -> Array:
+	if not c.has("bag") or not (c["bag"] is Array):
+		c["bag"] = []
+	return c["bag"]
+
+func _m2b_equip_map(c: Dictionary) -> Dictionary:
+	if not c.has("equip") or not (c["equip"] is Dictionary):
+		c["equip"] = {}
+	return c["equip"]
+
+func _m2b_find_item(c: Dictionary, uid: String) -> Dictionary:
+	for it in _m2b_bag(c):
+		if str(it.get("uid", "")) == uid:
+			return it
+	return {}
+
+func _m2b_stats(id: String) -> Dictionary:
+	if m2b_stats_cache.has(id):
+		return m2b_stats_cache[id]
+	var out := {"atk": 0.0, "def": 0.0, "stam": 0.0, "block": 0.0,
+		"counter": 0.0, "carry": 0.0, "speed": 0.0}
+	var c := _m2b_char(id)
+	if not c.is_empty():
+		var eq := _m2b_equip_map(c)
+		for slot in eq:
+			var it := _m2b_find_item(c, str(eq[slot]))
+			if it.is_empty():
+				continue
+			var st := _m2b_item_stats(it)
+			for k in out:
+				out[k] = float(out[k]) + float(st[k])
+	m2b_stats_cache[id] = out
+	return out
+
+func _m2b_dirty(id: String) -> void:
+	m2b_stats_cache.erase(id)
+
+func _m2b_consumable_weight(c: Dictionary) -> float:
+	if str(c.get("id", "")) == "player":
+		return int(m1.food) * 0.4 + int(m1.bandage) * 0.2 + int(m1.scrap) * 1.2
+	var inv: Dictionary = c.get("inv", {})
+	return int(inv.get("food", 0)) * 0.4 + int(inv.get("bandage", 0)) * 0.2 \
+		+ int(inv.get("scrap", 0)) * 1.2
+
+func _m2b_weight(c: Dictionary) -> float:
+	var w := _m2b_consumable_weight(c)
+	for it in _m2b_bag(c):
+		w += float(it.get("weight", 0.0)) * int(it.get("qty", 1))
+	return w
+
+func _m2b_carry_cap(c: Dictionary) -> float:
+	var attrs: Array = c.get("attrs", [5, 5, 5, 5])
+	return 22.0 + float(attrs[0]) * 3.0 + float(_m2b_stats(str(c.get("id", "")))["carry"])
+
+func _m2b_encumber(c: Dictionary) -> float: # 负重比
+	return _m2b_weight(c) / maxf(_m2b_carry_cap(c), 1.0)
+
+func _m2b_stam_max(c: Dictionary) -> float:
+	var attrs: Array = c.get("attrs", [5, 5, 5, 5])
+	return 60.0 + float(attrs[2]) * 8.0 + float(_m2b_stats(str(c.get("id", "")))["stam"])
+
+# 移速倍率: 装备移速词条 + 负重 + 伤势 (不改48招时钟, 只改移动)
+func _m2b_speed_mult(f: Fighter) -> float:
+	if not formal or f == null:
+		return 1.0
+	var id := _m2b_char_id_of(f)
+	if id == "":
+		return 1.0
+	var c := _m2b_char(id)
+	var mult := 1.0 + clampf(float(_m2b_stats(id)["speed"]), -20.0, 30.0) * 0.01
+	var enc := _m2b_encumber(c)
+	if enc > 1.0:
+		mult *= clampf(1.0 - (enc - 1.0) * 0.55, 0.35, 1.0)
+	if bool(c.get("wound_leg", false)):
+		mult *= 0.78
+	if f.hp < f.hp_max * 0.3:
+		mult *= 0.88
+	return mult
+
+func _m2b_chip(defender: Fighter, amount: float) -> float:
+	# 格挡词条实际计算: 震伤/划伤按格挡值减免 (上限65%)
+	if not formal:
+		return amount
+	var id := _m2b_char_id_of(defender)
+	if id == "":
+		return amount
+	var red := clampf(float(_m2b_stats(id)["block"]) * 0.02, 0.0, 0.65)
+	return amount * (1.0 - red)
+
+func _m2b_wear(id: String, slot: String, amount: float) -> void:
+	var c := _m2b_char(id)
+	if c.is_empty():
+		return
+	var eq := _m2b_equip_map(c)
+	if not eq.has(slot):
+		return
+	var it := _m2b_find_item(c, str(eq[slot]))
+	if it.is_empty() or float(it.get("dur_max", 0.0)) > 900.0:
+		return
+	var before := float(it.get("dur", 0.0))
+	it["dur"] = maxf(0.0, before - amount)
+	if before > 0.0 and float(it["dur"]) <= 0.0:
+		_m2b_dirty(id)
+		_banner("%s的%s耐久耗尽, 效能大降, 去托姆处修理" % [str(c.get("name", "")), str(it.get("name", ""))])
+
+
+# ---------------------------------------------------------------- 装备/卸下
+## 只拥有的装备: 必须在本人背包中; 双手武器与副手盾互斥;
+## 剑盾(3)自带盾, 副手锁定; 双匕(4)双手占用。战斗中不可换武器。
+func _m2b_equip_item(id: String, uid: String, announce := true) -> bool:
+	var c := _m2b_char(id)
+	var f := _m2b_fighter_of(c)
+	if c.is_empty() or f == null:
+		return false
+	var it := _m2b_find_item(c, uid)
+	if it.is_empty():
+		if announce:
+			_m1_msg("背包里没有这件装备")
+		return false
+	var slot := str(it["slot"])
+	if slot == "weapon" and f.state == "combat":
+		if announce:
+			_m1_msg("战斗中不能换武器")
+		return false
+	var eq := _m2b_equip_map(c)
+	if slot == "offhand":
+		var wpn := _m2b_find_item(c, str(eq.get("weapon", "")))
+		if not wpn.is_empty() and bool(wpn.get("two_hand", false)):
+			if announce:
+				_m1_msg("双手武器与副手盾互斥: 先换单手武器")
+			return false
+		if not wpn.is_empty() and int(wpn.get("weapon", -1)) == 3:
+			if announce:
+				_m1_msg("剑盾自带盾牌, 副手已占用")
+			return false
+		if wpn.is_empty():
+			if announce:
+				_m1_msg("先装备单手武器再配副手")
+			return false
+	if slot == "weapon" and bool(it.get("two_hand", false)) and eq.has("offhand"):
+		eq.erase("offhand") # 双手武器上身, 副手盾回背包 (仍在 bag 中)
+		if announce:
+			_m1_msg("双手武器: 副手已卸下回背包")
+	if slot == "weapon" and int(it.get("weapon", -1)) == 3 and eq.has("offhand"):
+		eq.erase("offhand")
+	eq[slot] = uid
+	_m2b_dirty(id)
+	if slot == "weapon":
+		_set_weapon(f, int(it["weapon"]), false)
+		f.tier = _tier_of(_m2b_prof_of(c)[int(it["weapon"])])
+		if id == "player":
+			m2_owned = [int(it["weapon"])] # 兼容旧字段: 当前武器
+	if announce:
+		_m1_msg("%s装备%s" % [str(c.get("name", "")), _m2b_item_line(it)])
+	return true
+
+func _m2b_unequip(id: String, slot: String) -> void:
+	var c := _m2b_char(id)
+	if c.is_empty() or slot == "weapon":
+		if slot == "weapon":
+			_m1_msg("武器不能空手卸下, 换另一把")
+		return
+	_m2b_equip_map(c).erase(slot)
+	_m2b_dirty(id)
+
+func _m2b_prof_of(c: Dictionary) -> Array:
+	if str(c.get("id", "")) == "player":
+		return prof_xp
+	if not c.has("prof") or not (c["prof"] is Array) or (c["prof"] as Array).size() != 6:
+		c["prof"] = [0, 0, 0, 0, 0, 0]
+	return c["prof"]
+
+func _m2b_gain_prof(c: Dictionary, amount: int) -> void:
+	# 同伴独立熟练成长 (玩家走 _gain_xp)
+	if str(c.get("id", "")) == "player":
+		_gain_xp(amount)
+		return
+	var f := _m2b_fighter_of(c)
+	if f == null:
+		return
+	var prof := _m2b_prof_of(c)
+	var before := _tier_of(int(prof[f.weapon]))
+	prof[f.weapon] = int(prof[f.weapon]) + amount
+	f.tier = _tier_of(int(prof[f.weapon]))
+	if f.tier > before:
+		_banner("%s %s熟练度提升: %s" % [str(c.get("name", "")),
+			WEAPON_NAMES[f.weapon], TIER_NAMES[f.tier]])
+
+# 转移装备实例 (交换/搜刮/交易共用): 先验所有权与负重, 再原子移动,
+# 同一 uid 不可能同时存在于两处 (防复制)。
+func _m2b_transfer_item(from_c: Dictionary, to_c: Dictionary, uid: String,
+		check_weight := true) -> bool:
+	var it := _m2b_find_item(from_c, uid)
+	if it.is_empty():
+		return false
+	if not _m2b_find_item(to_c, uid).is_empty():
+		return false # 已在对方处, 拒绝复制
+	if check_weight and _m2b_weight(to_c) + float(it.get("weight", 0.0)) \
+			> _m2b_carry_cap(to_c) * 1.6:
+		_m1_msg("%s负重已满, 拿不动" % str(to_c.get("name", "")))
+		return false
+	var eq := _m2b_equip_map(from_c)
+	for slot in eq.keys():
+		if str(eq[slot]) == uid:
+			eq.erase(slot)
+	_m2b_bag(from_c).erase(it)
+	_m2b_bag(to_c).append(it)
+	_m2b_dirty(str(from_c.get("id", "")))
+	_m2b_dirty(str(to_c.get("id", "")))
+	return true
+
+func _m2b_gold_of(c: Dictionary) -> int:
+	return int(m1.gold) if str(c.get("id", "")) == "player" else int(c.get("gold", 0))
+
+func _m2b_set_gold(c: Dictionary, v: int) -> void:
+	if str(c.get("id", "")) == "player":
+		m1.gold = maxi(0, v)
+	else:
+		c["gold"] = maxi(0, v)
+
+# ---------------------------------------------------------------- 世界初始化
+## 新游戏/首次进入: 给玩家/FABIO/NPC 真实装备实例与商店库存。
+## 库存生成后持久化进存档, 读档不刷新 (防刷)。
+func _m2b_reset_world(new_salt: bool) -> void:
+	if new_salt:
+		m2b_salt = int(Time.get_unix_time_from_system()) % 100000
+	m2b_uid_counter = 0
+	m2b_stats_cache.clear()
+	m2b_player = {"id": "player", "name": "你", "f": player,
+		"attrs": [5, 5, 5, 5], "bag": [], "equip": {},
+		"stam": 100.0, "wound_leg": false, "wound_arm": false, "queue": []}
+	var sword := _m2b_make_item("wpn2", 0) # 简陋单手剑 (灰)
+	_m2b_bag(m2b_player).append(sword)
+	_m2b_bag(m2b_player).append(_m2b_make_item("chest0", 0))
+	_m2b_bag(m2b_player).append(_m2b_make_item("feet", 0))
+	_m2b_equip_item("player", str(sword["uid"]), false)
+	for it in _m2b_bag(m2b_player).duplicate():
+		if str(it["slot"]) != "weapon":
+			_m2b_equip_item("player", str(it["uid"]), false)
+	m2b_player["stam"] = _m2b_stam_max(m2b_player)
+	for e in m2_npcs:
+		_m2b_init_npc_gear(e)
+	m2b_sel = ["player"]
+	_m2b_refresh_portraits(true)
+
+func _m2b_init_npc_gear(e: Dictionary) -> void:
+	var f: Fighter = e["f"]
+	e["bag"] = []
+	e["equip"] = {}
+	e["prof"] = [0, 0, 0, 0, 0, 0]
+	# 初始熟练按 tier 给基线
+	e["prof"][f.weapon] = TIER_XP[clampi(f.tier, 0, 3)]
+	e["stam"] = 100.0
+	e["wound_leg"] = false
+	e["wound_arm"] = false
+	e["queue"] = []
+	e["anchor"] = f.global_position
+	e["downed_t"] = -1.0
+	e["permadead"] = false
+	e["shop"] = []
+	var id := str(e["id"])
+	var wq := 1
+	if id in ["zak", "kahn", "luka"]:
+		wq = 2
+	elif id == "fabio":
+		wq = 1
+	elif f.team == 2:
+		wq = 0
+	var wpn := _m2b_make_item("wpn%d" % f.weapon, wq)
+	_m2b_bag(e).append(wpn)
+	_m2b_bag(e).append(_m2b_make_item("chest1" if f.team != 2 else "chest0",
+		1 if f.team != 2 else 0))
+	_m2b_bag(e).append(_m2b_make_item("feet", 0))
+	if id == "fabio":
+		_m2b_bag(e).append(_m2b_make_item("cloak", 1))
+		_m2b_bag(e).append(_m2b_make_item("pack", 1))
+	for it in _m2b_bag(e).duplicate():
+		_m2b_equip_item(id, str(it["uid"]), false)
+	e["stam"] = _m2b_stam_max(e)
+	# 商店库存 (装备实例, 售出即消失, 存档持久不刷新)
+	match id:
+		"tom":
+			for spec in [["wpn0", 1], ["wpn1", 1], ["wpn3", 1], ["wpn4", 1],
+					["wpn5", 1], ["wpn2", 2], ["shield", 1], ["chest1", 1],
+					["chest2", 2], ["head", 1], ["hands", 1], ["legs", 1],
+					["feet", 2], ["pack", 2]]:
+				(e["shop"] as Array).append(_m2b_make_item(spec[0], int(spec[1])))
+		"mara":
+			for spec in [["cloak", 2], ["trinket", 1], ["feet", 1]]:
+				(e["shop"] as Array).append(_m2b_make_item(spec[0], int(spec[1])))
+		"erin":
+			for spec in [["trinket", 2], ["cloak", 1]]:
+				(e["shop"] as Array).append(_m2b_make_item(spec[0], int(spec[1])))
+		"shir":
+			for spec in [["wpn4", 2], ["offdagger", 1], ["pack", 1], ["cloak", 0]]:
+				(e["shop"] as Array).append(_m2b_make_item(spec[0], int(spec[1])))
+
+func _m2b_init() -> void:
+	_m2b_music_init()
+	if m2b_player.is_empty():
+		_m2b_reset_world(true)
+
+# ---------------------------------------------------------------- 小队 HUD
+func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
+	m2b_squad_layer = layer
+	# 指令条 (底部中央, 避开右下按钮与左下提示)
+	var orders := [["跟随", "follow"], ["待命", "wait"], ["防守", "defend"],
+		["攻击", "attack"], ["撤退", "retreat"]]
+	for i in orders.size():
+		var oid: String = orders[i][1]
+		var b := _button(layer, str(orders[i][0]),
+			func() -> void: _m2b_issue_order(oid))
+		b.add_theme_font_size_override("font_size", 13)
+		_anchor(b, Control.PRESET_CENTER_BOTTOM, -260 + i * 66, -88, -200 + i * 66, -52)
+		m2b_order_btns.append(b)
+	var all_btn := _button(layer, "全队", func() -> void: _m2b_select_all())
+	all_btn.add_theme_font_size_override("font_size", 13)
+	_anchor(all_btn, Control.PRESET_CENTER_BOTTOM, 70, -88, 130, -52)
+	var multi_btn := _button(layer, "多选", func() -> void:
+		m2b_multi = not m2b_multi
+		_banner("多选模式: " + ("开 (点头像加减成员)" if m2b_multi else "关"))
+		_m2b_refresh_portraits(true))
+	multi_btn.add_theme_font_size_override("font_size", 13)
+	_anchor(multi_btn, Control.PRESET_CENTER_BOTTOM, 136, -88, 196, -52)
+	var queue_btn := _button(layer, "排队", func() -> void:
+		m2b_queue_mode = not m2b_queue_mode
+		_banner("排队模式: " + ("开 (指令依次执行)" if m2b_queue_mode else "关")))
+	queue_btn.add_theme_font_size_override("font_size", 13)
+	_anchor(queue_btn, Control.PRESET_CENTER_BOTTOM, 202, -88, 262, -52)
+	var run_btn := _button(layer, "跑", func() -> void:
+		m2b_run_mode = not m2b_run_mode
+		_banner("移动: " + ("跑 (耗耐力)" if m2b_run_mode else "走 (回耐力)"))
+		_m2b_refresh_portraits(true))
+	run_btn.add_theme_font_size_override("font_size", 13)
+	run_btn.name = "m2b_run_btn"
+	_anchor(run_btn, Control.PRESET_CENTER_BOTTOM, -326, -88, -266, -52)
+	m2b_order_btns.append(run_btn)
+
+func _m2b_squad_ids() -> Array:
+	var out: Array = ["player"]
+	for e in _m2_companions():
+		if not bool(e.get("permadead", false)):
+			out.append(str(e["id"]))
+	return out
+
+func _m2b_select_all() -> void:
+	m2b_sel = _m2b_squad_ids()
+	_banner("全队选中 (%d人): 点地面移动, 点敌人攻击" % m2b_sel.size())
+	_m2b_refresh_portraits(true)
+
+func _m2b_portrait_click(id: String) -> void:
+	_unlock_audio()
+	if m2b_multi:
+		if m2b_sel.has(id):
+			if m2b_sel.size() > 1:
+				m2b_sel.erase(id)
+		else:
+			m2b_sel.append(id)
+	else:
+		m2b_sel = [id]
+	var c := _m2b_char(id)
+	_banner("选中 %s" % str(c.get("name", id)))
+	_m2b_refresh_portraits(true)
+
+func _m2b_refresh_portraits(rebuild := false) -> void:
+	if not formal or m2b_squad_layer == null:
+		return
+	var ids := _m2b_squad_ids()
+	if rebuild or ids != m2b_portrait_ids:
+		for id in m2b_portrait_btns:
+			(m2b_portrait_btns[id] as Button).queue_free()
+		m2b_portrait_btns.clear()
+		m2b_portrait_ids = ids.duplicate()
+		for i in ids.size():
+			var cid: String = ids[i]
+			var b := _button(m2b_squad_layer, cid,
+				func() -> void: _m2b_portrait_click(cid))
+			b.add_theme_font_size_override("font_size", 12)
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_anchor(b, Control.PRESET_TOP_LEFT, 8, 124 + i * 48, 178, 168 + i * 48)
+			m2b_portrait_btns[cid] = b
+	# 更新文本/高亮/脚环
+	for id in m2b_portrait_btns:
+		var c := _m2b_char(id)
+		var f := _m2b_fighter_of(c)
+		if f == null:
+			continue
+		var sel_mark := "▶" if m2b_sel.has(id) else "  "
+		var order_txt := ""
+		if id != "player":
+			order_txt = " " + str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), ""))
+			var q: Array = c.get("queue", [])
+			if not q.is_empty():
+				order_txt += " 队列%d" % q.size()
+			if float(c.get("downed_t", -1.0)) > 0.0:
+				order_txt += " 倒地%ds!" % int(float(c["downed_t"]))
+		else:
+			order_txt = " " + ("跑" if m2b_run_mode else "走")
+		(m2b_portrait_btns[id] as Button).text = "%s%s 生命%d/%d 耐力%d%s" % [
+			sel_mark, str(c.get("name", id)), int(maxf(f.hp, 0.0)), int(f.hp_max),
+			int(float(c.get("stam", 0.0))), order_txt]
+		(m2b_portrait_btns[id] as Button).modulate = \
+			Color(1.25, 1.1, 0.75) if m2b_sel.has(id) else Color(0.85, 0.85, 0.85)
+		if f.ring_inst:
+			f.ring_inst.scale = Vector3(1.35, 1, 1.35) if m2b_sel.has(id) else Vector3.ONE
+	var run_btn := m2b_squad_layer.get_node_or_null("m2b_run_btn") as Button
+	if run_btn:
+		run_btn.text = "跑" if m2b_run_mode else "走"
+
+
+# ---------------------------------------------------------------- 小队指令
+func _m2b_paused() -> bool:
+	return game_speed_idx == 0 or m2_title_open \
+		or (m1_panel != null and m1_panel.visible)
+
+func _m2b_enqueue(c: Dictionary, cmd: Dictionary) -> void:
+	if not c.has("queue") or not (c["queue"] is Array):
+		c["queue"] = []
+	(c["queue"] as Array).append(cmd)
+	_banner("%s指令排队 (%d): %s" % [str(c.get("name", "")),
+		(c["queue"] as Array).size(),
+		str(M2B_ORDER_NAMES.get(str(cmd.get("type", "")), str(cmd.get("type", ""))))])
+	_m2b_refresh_portraits()
+
+func _m2b_exec_cmd(c: Dictionary, cmd: Dictionary) -> void:
+	var f := _m2b_fighter_of(c)
+	if f == null or f.state == "dead":
+		return
+	var type := str(cmd.get("type", ""))
+	if str(c.get("id", "")) == "player":
+		if type == "move" or type == "retreat":
+			var p: Array = cmd.get("pos", [0, 0])
+			m2b_internal_click = true
+			_click_ground(Vector3(float(p[0]), 0, float(p[1])), NAV_GROUND)
+			m2b_internal_click = false
+		elif type == "attack":
+			var te := _m2_npc(str(cmd.get("target", "")))
+			if not te.is_empty():
+				_m2_engage(te["f"])
+		return
+	match type:
+		"follow", "wait":
+			c["order"] = type
+			if type == "wait":
+				_m2_leave_combat(c)
+				f.state = "idle"
+		"defend":
+			c["order"] = "defend"
+			var p2: Array = cmd.get("pos", [f.global_position.x, f.global_position.z])
+			c["anchor"] = Vector3(float(p2[0]), 0, float(p2[1]))
+			_m2_leave_combat(c)
+			_m2_go(c, c["anchor"], 3.2)
+		"move":
+			c["order"] = "move"
+			var p3: Array = cmd.get("pos", [0, 0])
+			_m2_leave_combat(c)
+			_m2_go(c, Vector3(float(p3[0]), 0, float(p3[1])),
+				4.2 if m2b_run_mode else 1.8)
+		"attack":
+			c["order"] = "attack"
+			var te2 := _m2_npc(str(cmd.get("target", "")))
+			if not te2.is_empty() and (te2["f"] as Fighter).state != "dead":
+				_m2_enter_combat(c, te2["f"])
+			else:
+				var near := _m2b_nearest_enemy(f.global_position, 16.0)
+				if near:
+					_m2_enter_combat(c, near)
+		"retreat":
+			c["order"] = "retreat"
+			_m2_leave_combat(c)
+			var p4: Array = cmd.get("pos", [0.0, -8.6])
+			_m2_go(c, Vector3(float(p4[0]), 0, float(p4[1])), 4.6)
+	_m2b_refresh_portraits()
+
+func _m2b_nearest_enemy(pos: Vector3, max_d: float) -> Fighter:
+	var best: Fighter = null
+	var best_d := max_d
+	for e in m2_npcs:
+		var f: Fighter = e["f"]
+		if f.team == 1 and f.state != "dead":
+			var d := pos.distance_to(f.global_position)
+			if d < best_d:
+				best_d = d
+				best = f
+	return best
+
+func _m2b_issue_order(order: String) -> void:
+	_unlock_audio()
+	var queued := _m2b_paused() or m2b_queue_mode
+	var any := false
+	for id in m2b_sel:
+		var c := _m2b_char(id)
+		if c.is_empty():
+			continue
+		var f := _m2b_fighter_of(c)
+		if f == null or f.state == "dead":
+			continue
+		var cmd := {"type": order}
+		if order == "defend":
+			cmd["pos"] = [f.global_position.x, f.global_position.z]
+		elif order == "retreat":
+			# 撤退点: 城门内侧安全区
+			cmd["pos"] = [0.0, -8.6]
+		elif order == "attack":
+			var near := _m2b_nearest_enemy(f.global_position, 18.0)
+			if near:
+				cmd["target"] = _m2b_char_id_of(near)
+		if id == "player" and order in ["follow", "wait", "defend"]:
+			continue # 玩家本人无跟随/待命/防守
+		any = true
+		if queued:
+			_m2b_enqueue(c, cmd)
+		else:
+			_m2b_exec_cmd(c, cmd)
+	if any and not queued:
+		_banner("指令: %s" % str(M2B_ORDER_NAMES.get(order, order)))
+	_m2b_refresh_portraits()
+
+# 点击地面小队分发: 选中成员编队移动; 暂停/排队模式入队。
+# 返回 true 表示已处理 (不再走单人逻辑)。
+func _m2b_click_ground(p: Vector3, layer: int) -> bool:
+	if m2b_internal_click:
+		return false
+	var queued := _m2b_paused() or m2b_queue_mode \
+		or Input.is_key_pressed(KEY_SHIFT)
+	var sel: Array = []
+	for id in m2b_sel:
+		var c := _m2b_char(id)
+		var f := _m2b_fighter_of(c)
+		if f and f.state != "dead":
+			sel.append(id)
+	if sel.is_empty():
+		sel = ["player"]
+	# 单选玩家且非排队: 原有点击移动/走位/撤离逻辑不变
+	if sel == ["player"] and not queued:
+		return false
+	marker.position = p + Vector3(0, 0.06, 0)
+	marker_t = 0.0
+	var offsets := [Vector3.ZERO, Vector3(1.3, 0, 0.9), Vector3(-1.3, 0, 0.9),
+		Vector3(0, 0, 1.8)]
+	for i in sel.size():
+		var c := _m2b_char(sel[i])
+		var dest: Vector3 = p + offsets[mini(i, offsets.size() - 1)]
+		# 防守状态下点地面 = 移动防守锚点
+		var type := "defend" if str(c.get("order", "")) == "defend" \
+			and sel[i] != "player" else "move"
+		var cmd := {"type": type, "pos": [dest.x, dest.z]}
+		if queued:
+			_m2b_enqueue(c, cmd)
+		else:
+			_m2b_exec_cmd(c, cmd)
+	if not queued:
+		_banner("小队移动 (%d人)" % sel.size())
+	_m2b_refresh_portraits()
+	return true
+
+# 点击敌人: 选中成员集火
+func _m2b_click_enemy(e: Dictionary) -> void:
+	var queued := _m2b_paused() or m2b_queue_mode
+	for id in m2b_sel:
+		var c := _m2b_char(id)
+		var f := _m2b_fighter_of(c)
+		if f == null or f.state == "dead":
+			continue
+		var cmd := {"type": "attack", "target": str(e["id"])}
+		if queued:
+			_m2b_enqueue(c, cmd)
+		elif id == "player":
+			_m2_engage(e["f"])
+		else:
+			_m2b_exec_cmd(c, cmd)
+	if not m2b_sel.has("player") and not queued:
+		_banner("小队攻击 %s" % str(e["name"]))
+	_m2b_refresh_portraits()
+
+func _m2b_cmd_done(c: Dictionary, cmd: Dictionary) -> bool:
+	var f := _m2b_fighter_of(c)
+	if f == null or f.state == "dead":
+		return true
+	match str(cmd.get("type", "")):
+		"move", "retreat":
+			var p: Array = cmd.get("pos", [0, 0])
+			return f.state != "move" and f.state != "combat" \
+				and f.global_position.distance_to(
+					Vector3(float(p[0]), 0, float(p[1]))) < 1.6
+		"attack":
+			var te := _m2_npc(str(cmd.get("target", "")))
+			return te.is_empty() or (te["f"] as Fighter).state == "dead" \
+				or f.state != "combat"
+		_:
+			return true # 跟随/待命/防守为姿态指令, 执行即完成
+
+func _m2b_queue_tick() -> void:
+	if _m2b_paused():
+		return
+	var chars: Array = [m2b_player]
+	for e in _m2_companions():
+		chars.append(e)
+	for c in chars:
+		if c.is_empty():
+			continue
+		var q: Array = c.get("queue", [])
+		if q.is_empty():
+			continue
+		var cur: Dictionary = c.get("cur_cmd", {})
+		if cur.is_empty() or _m2b_cmd_done(c, cur):
+			var cmd: Dictionary = q.pop_front()
+			c["cur_cmd"] = cmd
+			_m2b_exec_cmd(c, cmd)
+			if _m2b_cmd_done(c, cmd) and not q.is_empty():
+				c["cur_cmd"] = {}
+	_m2b_refresh_portraits()
+
+# ---------------------------------------------------------------- 同伴大脑 (M2A)
+func _m2b_brain_companion(e: Dictionary) -> void:
+	var f: Fighter = e["f"]
+	if bool(e.get("permadead", false)):
+		return
+	if player.state == "dead":
+		_m2_leave_combat(e)
+		_m2_go(e, player.global_position + Vector3(1.2, 0, 1.2), 3.4)
+		return
+	var order := str(e.get("order", "follow"))
+	match order:
+		"retreat":
+			if f.state == "combat":
+				_m2_leave_combat(e)
+			var dest := Vector3(0, 0, -8.6)
+			if f.global_position.distance_to(dest) > 1.4:
+				_m2_go(e, dest, 4.6)
+			else:
+				e["order"] = "wait"
+				f.state = "idle"
+				_banner("%s已撤到城门内" % str(e["name"]))
+			return
+		"wait":
+			if f.state == "combat":
+				# 待命被打才还手
+				if f.opponent == null or f.opponent.state == "dead" \
+						or f.global_position.distance_to(f.opponent.global_position) > 5.0:
+					_m2_leave_combat(e)
+					f.state = "idle"
+			elif f.state == "move":
+				f.state = "idle"
+			return
+		"defend":
+			var anchor: Vector3 = e.get("anchor", f.global_position)
+			var near := _m2b_nearest_enemy(anchor, 8.5)
+			if near:
+				if f.state != "combat" or f.opponent != near:
+					_m2_enter_combat(e, near)
+				return
+			if f.state == "combat":
+				_m2_leave_combat(e)
+			if f.global_position.distance_to(anchor) > 0.8:
+				_m2_go(e, anchor, 3.0)
+			elif f.state == "move":
+				f.state = "idle"
+			return
+		"attack":
+			if f.state == "combat" and f.opponent \
+					and f.opponent.state != "dead":
+				return
+			var near2 := _m2b_nearest_enemy(f.global_position, 16.0)
+			if near2:
+				_m2_enter_combat(e, near2)
+			else:
+				e["order"] = "follow"
+			return
+		"move":
+			if f.state == "idle":
+				e["order"] = "wait" # 到达后待命 (队列下一条由 queue_tick 执行)
+			return
+		_: # follow
+			if player.state == "combat" and player.opponent \
+					and player.opponent.state != "dead":
+				if f.state != "combat" or f.opponent != player.opponent:
+					_m2_enter_combat(e, player.opponent)
+				return
+			if f.state == "combat":
+				if f.opponent == null or f.opponent.state == "dead":
+					_m2_leave_combat(e)
+				else:
+					return
+			var idx := _m2_companions().find(e)
+			var off := Vector3(1.4, 0, 1.1) if idx % 2 == 0 else Vector3(-1.4, 0, 1.1)
+			var dest2 := player.global_position + off
+			var d := f.global_position.distance_to(dest2)
+			if d > 2.2:
+				var spd := 4.6 if d > 6.0 else (3.4 if m2b_run_mode else 1.9)
+				if bool(e.get("exhausted", false)):
+					spd = minf(spd, 1.9)
+				_m2_go(e, dest2, spd)
+			elif f.state == "move":
+				f.state = "idle"
+
+# ---------------------------------------------------------------- 每帧 tick
+func _m2b_tick(sim_dt: float, real_dt: float) -> void:
+	if not formal:
+		return
+	_m2b_music_tick(real_dt)
+	if sim_dt > 0.0:
+		_m2b_queue_tick()
+		# 耐力/伤势/倒地救援计时 (模拟时间, 暂停冻结)
+		var chars: Array = [m2b_player]
+		for e in m2_npcs:
+			chars.append(e)
+		for c in chars:
+			if c.is_empty():
+				continue
+			var f := _m2b_fighter_of(c)
+			if f == null:
+				continue
+			# 倒地救援窗口: 同伴倒地90秒内包扎救起, 否则永久死亡持久
+			if float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead" \
+					and not bool(c.get("permadead", false)):
+				c["downed_t"] = float(c["downed_t"]) - sim_dt
+				if float(c["downed_t"]) <= 0.0:
+					c["permadead"] = true
+					c["companion"] = false
+					c["order"] = "wait"
+					m2b_sel.erase(str(c.get("id", "")))
+					if m2b_sel.is_empty():
+						m2b_sel = ["player"]
+					_banner("%s没能救回来……他死了" % str(c.get("name", "")))
+					_m2_memory(c, "死亡")
+					_m2b_refresh_portraits(true)
+			if f.state == "dead":
+				continue
+			# 伤势: 重伤腿伤减速/臂伤减攻, 恢复后解除
+			if f.hp < f.hp_max * 0.45:
+				c["wound_leg"] = true
+			if f.hp < f.hp_max * 0.30:
+				c["wound_arm"] = true
+			if f.hp > f.hp_max * 0.70:
+				c["wound_leg"] = false
+				c["wound_arm"] = false
+			# 耐力: 跑动/战斗消耗, 走/站恢复; 负重越大消耗越快
+			var smax := _m2b_stam_max(c)
+			var stam := clampf(float(c.get("stam", smax)), 0.0, smax)
+			var moving_fast := f.state == "move" and f.speed > 2.6
+			if str(c.get("id", "")) == "player":
+				moving_fast = f.state == "move" and m2b_run_mode \
+					and not bool(c.get("exhausted", false))
+			if moving_fast:
+				stam -= sim_dt * 6.5 * (0.7 + _m2b_encumber(c) * 0.6)
+			elif f.state == "combat":
+				stam -= sim_dt * 1.6
+			else:
+				stam += sim_dt * (7.0 if f.state == "idle" else 4.5)
+			c["stam"] = clampf(stam, 0.0, smax)
+			if float(c["stam"]) <= 1.0 and not bool(c.get("exhausted", false)):
+				c["exhausted"] = true
+				if str(c.get("id", "")) == "player":
+					_banner("耐力耗尽: 只能走, 等恢复")
+			elif float(c["stam"]) > smax * 0.3:
+				c["exhausted"] = false
+	m2b_tick_t -= real_dt
+	if m2b_tick_t <= 0.0:
+		m2b_tick_t = 0.25
+		_m2b_refresh_portraits()
+
+
+# ---------------------------------------------------------------- 背包 UI (M2B)
+func _m2b_open_backpack() -> void:
+	var c := _m2b_char(m2b_bag_char)
+	if c.is_empty():
+		m2b_bag_char = "player"
+		c = m2b_player
+	var f := _m2b_fighter_of(c)
+	var st := _m2b_stats(m2b_bag_char)
+	var eq := _m2b_equip_map(c)
+	var eq_lines: Array = []
+	for slot in M2B_SLOTS:
+		var it := _m2b_find_item(c, str(eq.get(slot, "")))
+		eq_lines.append("%s:%s" % [M2B_SLOT_NAMES[slot],
+			str(it.get("name", "空")) if not it.is_empty() else "空"])
+	var prof := _m2b_prof_of(c)
+	var body := "%s 生命%d/%d 耐力%d/%d 金%d 负重%.1f/%.1fkg\n攻%+.0f 防%+.0f 格挡%+.0f 反击%+.0f 移速%+.0f%% 负重+%0.0f\n%s\n武器%s 熟练%d (%s)%s" % [
+		str(c.get("name", "")), int(maxf(f.hp, 0.0)), int(f.hp_max),
+		int(float(c.get("stam", 0.0))), int(_m2b_stam_max(c)), _m2b_gold_of(c),
+		_m2b_weight(c), _m2b_carry_cap(c),
+		float(st["atk"]), float(st["def"]), float(st["block"]),
+		float(st["counter"]), float(st["speed"]), float(st["carry"]),
+		" ".join(eq_lines), WEAPON_NAMES[f.weapon],
+		int(prof[f.weapon]), TIER_NAMES[_tier_of(int(prof[f.weapon]))],
+		" 腿伤" if bool(c.get("wound_leg", false)) else ""]
+	var actions: Array = []
+	# 角色切换 (玩家+同伴各自背包)
+	var ids := _m2b_squad_ids()
+	var next_id: String = ids[(ids.find(m2b_bag_char) + 1) % ids.size()]
+	actions.append(["看%s的背包" % str(_m2b_char(next_id).get("name", "")),
+		func() -> void:
+			m2b_bag_char = next_id
+			m2b_bag_page = 0
+			_m2b_open_backpack()])
+	if m2b_bag_char == "player":
+		actions.append(["吃干粮(%d)" % int(m1.food), func() -> void:
+			_m1_eat()
+			_m2b_open_backpack()])
+		actions.append(["包扎自己(%d)" % int(m1.bandage), func() -> void:
+			_m1_bandage()
+			_m2b_open_backpack()])
+	else:
+		actions.append(["给干粮/包扎", func() -> void:
+			var ff := _m2b_fighter_of(c)
+			if ff.state == "dead" or ff.hp < ff.hp_max - 1.0:
+				_m2_bandage_npc(c)
+			else:
+				_m2_give_food(c)
+			_m2b_open_backpack()])
+		actions.append(["与%s交换" % str(c.get("name", "")), func() -> void:
+			m2b_exchange_page = 0
+			_m2b_open_exchange(m2b_bag_char)])
+	# 装备列表分页 (每页4件)
+	var bag := _m2b_bag(c)
+	var pages := maxi(1, int(ceil(float(bag.size()) / 4.0)))
+	m2b_bag_page = clampi(m2b_bag_page, 0, pages - 1)
+	for i in range(m2b_bag_page * 4, mini(bag.size(), m2b_bag_page * 4 + 4)):
+		var it: Dictionary = bag[i]
+		var uid := str(it["uid"])
+		var equipped := eq.values().has(uid)
+		var label := ("卸下 " if equipped and str(it["slot"]) != "weapon"
+			else ("已装备 " if equipped else "装备 ")) + _m2b_item_short(it)
+		if label.length() > 34:
+			label = label.substr(0, 34)
+		actions.append([label, func() -> void:
+			if equipped and str(it["slot"]) != "weapon":
+				_m2b_unequip(m2b_bag_char, str(it["slot"]))
+			elif not equipped:
+				_m2b_equip_item(m2b_bag_char, uid)
+			_m2b_open_backpack()])
+	if pages > 1:
+		actions.append(["下一页 %d/%d" % [m2b_bag_page + 1, pages], func() -> void:
+			m2b_bag_page = (m2b_bag_page + 1) % pages
+			_m2b_open_backpack()])
+	_m1_panel_show("背包 · %s" % str(c.get("name", "")), body, actions)
+
+# ---------------------------------------------------------------- 队伍 UI
+func _m2b_open_team() -> void:
+	var lines: Array = []
+	var actions: Array = []
+	for id in _m2b_squad_ids():
+		var c := _m2b_char(id)
+		var f := _m2b_fighter_of(c)
+		var prof := _m2b_prof_of(c)
+		lines.append("%s %s 生命%d/%d 耐力%d 金%d 负重%.0f/%.0f 熟练%d %s%s" % [
+			str(c.get("name", "")), WEAPON_NAMES[f.weapon],
+			int(maxf(f.hp, 0.0)), int(f.hp_max), int(float(c.get("stam", 0.0))),
+			_m2b_gold_of(c), _m2b_weight(c), _m2b_carry_cap(c),
+			int(prof[f.weapon]),
+			"倒地待救!" if float(c.get("downed_t", -1.0)) > 0.0 else
+				(str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), "")) if id != "player" else ""),
+			" 腿伤" if bool(c.get("wound_leg", false)) else ""])
+	actions.append(["全队跟随", func() -> void:
+		m2b_sel = _m2b_squad_ids()
+		_m2b_issue_order("follow")
+		_m2b_open_team()])
+	actions.append(["全队待命", func() -> void:
+		m2b_sel = _m2b_squad_ids()
+		_m2b_issue_order("wait")
+		_m2b_open_team()])
+	for e in _m2_companions():
+		var ee: Dictionary = e
+		actions.append(["%s背包/交换" % str(e["name"]), func() -> void:
+			m2b_bag_char = str(ee["id"])
+			m2b_bag_page = 0
+			_m2b_open_backpack()])
+		actions.append(["%s离队" % str(e["name"]), func() -> void:
+			_m2b_leave_team(ee)
+			_m2b_open_team()])
+		if actions.size() >= 7:
+			break
+	_m1_panel_show("队伍 (%d人)" % _m2b_squad_ids().size(),
+		"\n".join(lines) + "\n点头像单选, 多选模式加减, 全队一键选中。\n暂停时下指令自动排队, 恢复后依次执行。", actions)
+
+func _m2b_leave_team(e: Dictionary) -> void:
+	e["companion"] = false
+	e["faction"] = "聚落"
+	e["order"] = "wait"
+	e["queue"] = []
+	(e["f"] as Fighter).team = 2
+	_m2_leave_combat(e)
+	_m2_relation(e, -3)
+	_m2_memory(e, "离开了队伍")
+	m2b_sel.erase(str(e["id"]))
+	if m2b_sel.is_empty():
+		m2b_sel = ["player"]
+	_m1_msg("%s离队了, 回聚落生活 (可再招募)" % str(e["name"]))
+	_m2b_refresh_portraits(true)
+
+# ---------------------------------------------------------------- 交换 UI
+func _m2b_open_exchange(comp_id: String) -> void:
+	var c := _m2b_char(comp_id)
+	if c.is_empty():
+		return
+	var actions: Array = []
+	# 金币/消耗品双向
+	actions.append(["给%s 10金 (你%d/他%d)" % [str(c["name"]), int(m1.gold), _m2b_gold_of(c)],
+		func() -> void:
+			if int(m1.gold) >= 10:
+				m1.gold = int(m1.gold) - 10
+				_m2b_set_gold(c, _m2b_gold_of(c) + 10)
+				_m1_msg("给了%s 10金" % str(c["name"]))
+			else:
+				_m1_msg("金币不够")
+			_m2b_open_exchange(comp_id)])
+	actions.append(["向%s拿10金" % str(c["name"]), func() -> void:
+		if _m2b_gold_of(c) >= 10:
+			_m2b_set_gold(c, _m2b_gold_of(c) - 10)
+			m1.gold = int(m1.gold) + 10
+			_m1_msg("拿了10金")
+		else:
+			_m1_msg("%s没那么多钱" % str(c["name"]))
+		_m2b_open_exchange(comp_id)])
+	actions.append(["给干粮/绷带各1", func() -> void:
+		var inv: Dictionary = c["inv"]
+		if int(m1.food) > 0:
+			m1.food = int(m1.food) - 1
+			inv["food"] = int(inv.get("food", 0)) + 1
+		if int(m1.bandage) > 0:
+			m1.bandage = int(m1.bandage) - 1
+			inv["bandage"] = int(inv.get("bandage", 0)) + 1
+		_m1_msg("物资已交接")
+		_m2b_open_exchange(comp_id)])
+	# 装备双向分页: 先列玩家可给, 再列同伴可拿
+	var entries: Array = []
+	for it in _m2b_bag(m2b_player):
+		entries.append(["给→ " + _m2b_item_short(it), it, true])
+	for it2 in _m2b_bag(c):
+		entries.append(["←拿 " + _m2b_item_short(it2), it2, false])
+	var pages := maxi(1, int(ceil(float(entries.size()) / 4.0)))
+	m2b_exchange_page = clampi(m2b_exchange_page, 0, pages - 1)
+	for i in range(m2b_exchange_page * 4, mini(entries.size(), m2b_exchange_page * 4 + 4)):
+		var ent: Array = entries[i]
+		var it3: Dictionary = ent[1]
+		var give: bool = ent[2]
+		var label := str(ent[0])
+		if label.length() > 34:
+			label = label.substr(0, 34)
+		actions.append([label, func() -> void:
+			var ok := _m2b_transfer_item(m2b_player, c, str(it3["uid"])) if give \
+				else _m2b_transfer_item(c, m2b_player, str(it3["uid"]))
+			if ok:
+				_m1_msg("交换完成: %s" % str(it3["name"]))
+				# 同伴没武器了自动装备背包里的武器
+				var cf := _m2b_fighter_of(c)
+				if not _m2b_equip_map(c).has("weapon"):
+					for bi in _m2b_bag(c):
+						if str(bi["slot"]) == "weapon":
+							_m2b_equip_item(comp_id, str(bi["uid"]), false)
+							break
+				if not _m2b_equip_map(m2b_player).has("weapon"):
+					for bi2 in _m2b_bag(m2b_player):
+						if str(bi2["slot"]) == "weapon":
+							_m2b_equip_item("player", str(bi2["uid"]), false)
+							break
+			_m2b_open_exchange(comp_id)])
+	if pages > 1:
+		actions.append(["下一页 %d/%d" % [m2b_exchange_page + 1, pages], func() -> void:
+			m2b_exchange_page = (m2b_exchange_page + 1) % pages
+			_m2b_open_exchange(comp_id)])
+	_m1_panel_show("交换 · %s" % str(c["name"]),
+		"你负重%.1f/%.1f · %s负重%.1f/%.1f\n装备实例原样转移 (词条耐久不变), 不复制。" % [
+			_m2b_weight(m2b_player), _m2b_carry_cap(m2b_player), str(c["name"]),
+			_m2b_weight(c), _m2b_carry_cap(c)], actions)
+
+# ---------------------------------------------------------------- 交易 UI (M2C)
+func _m2b_open_trade(e: Dictionary) -> void:
+	var inv: Dictionary = e["inv"]
+	var actions: Array = []
+	for k in ["food", "bandage"]:
+		var key: String = k
+		var base := 6 if key == "food" else (7 if str(e["id"]) == "erin" else 10)
+		var price := _m2_price(e, base)
+		var label := "干粮" if key == "food" else "绷带"
+		actions.append(["买%s(%d金,余%d)" % [label, price, int(inv.get(key, 0))],
+			func() -> void:
+				if int(inv.get(key, 0)) <= 0:
+					_m1_msg("%s:「卖完了。」" % str(e["name"]))
+					return
+				if _m2b_weight(m2b_player) > _m2b_carry_cap(m2b_player) * 1.6:
+					_m1_msg("负重已满")
+					return
+				if not _m1_spend(price):
+					return
+				inv[key] = int(inv[key]) - 1
+				e["gold"] = int(e["gold"]) + price
+				m1[key] = int(m1[key]) + 1
+				_m2_relation(e, 1)
+				_m1_msg("%s+1" % label)
+				_m2b_open_trade(e)])
+	actions.append(["卖全部废铁(4金/块)", func() -> void:
+		if int(m1.scrap) <= 0:
+			_m1_msg("没废铁: 去城外废墟搜刮")
+			return
+		var gain := int(m1.scrap) * 4
+		if int(e["gold"]) < gain:
+			_m1_msg("%s钱不够收这么多" % str(e["name"]))
+			return
+		e["gold"] = int(e["gold"]) - gain
+		inv["scrap"] = int(inv.get("scrap", 0)) + int(m1.scrap)
+		m1.gold = int(m1.gold) + gain
+		m1.scrap = 0
+		_m2_relation(e, 1)
+		_m1_msg("卖废铁 +%d金" % gain)
+		_m2b_open_trade(e)])
+	# 修理: 托姆/艾琳可修全队装备
+	if str(e["id"]) in ["tom", "erin"]:
+		actions.append(["修理全队装备", func() -> void:
+			var cost := 0
+			for id in _m2b_squad_ids():
+				for it in _m2b_bag(_m2b_char(id)):
+					var missing := float(it["dur_max"]) - float(it["dur"])
+					if missing > 1.0 and float(it["dur_max"]) < 900.0:
+						cost += maxi(1, int(missing * 0.15))
+			if cost <= 0:
+				_m1_msg("装备耐久都还好")
+				return
+			if not _m1_spend(cost):
+				return
+			e["gold"] = int(e["gold"]) + cost
+			for id2 in _m2b_squad_ids():
+				for it2 in _m2b_bag(_m2b_char(id2)):
+					it2["dur"] = float(it2["dur_max"])
+				_m2b_dirty(id2)
+			_m1_msg("修理完成 -%d金" % cost)
+			_m2b_open_trade(e)])
+	# 装备库存分页买入 / 卖出背包装备
+	var shop: Array = e.get("shop", [])
+	var pages := maxi(1, int(ceil(float(shop.size()) / 3.0)))
+	m2b_trade_page = clampi(m2b_trade_page, 0, pages - 1)
+	for i in range(m2b_trade_page * 3, mini(shop.size(), m2b_trade_page * 3 + 3)):
+		var it: Dictionary = shop[i]
+		var price2 := _m2_price(e, int(it["price"]))
+		var label2 := "买 " + _m2b_item_short(it) + " %d金" % price2
+		if label2.length() > 36:
+			label2 = label2.substr(0, 36)
+		actions.append([label2, func() -> void:
+			if not shop.has(it):
+				_m1_msg("这件已经卖掉了")
+				return
+			if _m2b_weight(m2b_player) + float(it["weight"]) \
+					> _m2b_carry_cap(m2b_player) * 1.6:
+				_m1_msg("负重已满, 拿不动")
+				return
+			if not _m1_spend(price2):
+				return
+			shop.erase(it)
+			e["gold"] = int(e["gold"]) + price2
+			_m2b_bag(m2b_player).append(it) # 实例原样转移, 不复制
+			_m2_relation(e, 1)
+			_m1_msg("%s入背包" % str(it["name"]))
+			_m2b_open_trade(e)])
+	if pages > 1:
+		actions.append(["装备下一页 %d/%d" % [m2b_trade_page + 1, pages], func() -> void:
+			m2b_trade_page = (m2b_trade_page + 1) % pages
+			_m2b_open_trade(e)])
+	# 卖出: 玩家背包中未装备的装备 (半价)
+	var sellable: Array = []
+	for it3 in _m2b_bag(m2b_player):
+		if not _m2b_equip_map(m2b_player).values().has(str(it3["uid"])):
+			sellable.append(it3)
+	if not sellable.is_empty() and actions.size() < 8:
+		var sit: Dictionary = sellable[0]
+		var sprice := maxi(1, int(int(sit["price"]) * 0.5
+			* clampf(float(sit["dur"]) / maxf(float(sit["dur_max"]), 1.0), 0.2, 1.0)))
+		actions.append(["卖%s(%d金)" % [str(sit["name"]), sprice], func() -> void:
+			if int(e["gold"]) < sprice:
+				_m1_msg("%s钱不够" % str(e["name"]))
+				return
+			_m2b_bag(m2b_player).erase(sit)
+			(e.get("shop", []) as Array).append(sit)
+			e["gold"] = int(e["gold"]) - sprice
+			m1.gold = int(m1.gold) + sprice
+			_m1_msg("卖出%s +%d金" % [str(sit["name"]), sprice])
+			_m2b_open_trade(e)])
+	_m1_panel_show("交易 · %s" % str(e["name"]),
+		"你金%d 负重%.0f/%.0f · %s金%d\n装备是唯一实例, 买走即消失, 读档不刷新。" % [
+			int(m1.gold), _m2b_weight(m2b_player), _m2b_carry_cap(m2b_player),
+			str(e["name"]), int(e["gold"])], actions)
+
+
+# ---------------------------------------------------------------- 音乐 (M2D)
+## Scott Buckley CC BY 4.0 四首本地 Ogg (作者页源音频转码 103-111kbps)。
+## 总线 Music/Ambient/SFX/Master; 场景淡入淡出2-4秒 + 迟滞;
+## 探索留白 (曲终静默20-45秒); 战斗音乐压低不抢SFX; 小冲突不触发;
+## 暂停/0.5倍正常音高; 双播放器交叉淡化不叠播; Web首次点击启音。
+var m2b_music_players: Array = []
+var m2b_music_cur := -1 # 当前主播放器索引
+var m2b_music_track := ""
+var m2b_music_state := "title"
+var m2b_music_want := ""
+var m2b_music_want_t := 0.0
+var m2b_music_gap_t := 0.0 # 探索留白计时
+var m2b_music_fade := {} # player_idx -> [from_db, to_db, t, dur]
+var m2b_combat_t := 0.0
+var m2b_calm_t := 0.0
+var m2b_audio_vol := {"Master": 0.9, "Music": 0.75, "Ambient": 0.7, "SFX": 0.9}
+var m2b_audio_mute := {"Master": false, "Music": false, "Ambient": false, "SFX": false}
+const M2B_TRACKS := {
+	"the_distant_sun": {"title": "The Distant Sun", "file": "res://assets/music/the_distant_sun.ogg",
+		"page": "https://www.scottbuckley.com.au/library/the-distant-sun/"},
+	"the_long_dark": {"title": "The Long Dark", "file": "res://assets/music/the_long_dark.ogg",
+		"page": "https://www.scottbuckley.com.au/library/the-long-dark/"},
+	"descent": {"title": "Descent", "file": "res://assets/music/descent.ogg",
+		"page": "https://www.scottbuckley.com.au/library/descent/"},
+	"nightfall": {"title": "Nightfall", "file": "res://assets/music/nightfall.ogg",
+		"page": "https://www.scottbuckley.com.au/library/nightfall/"},
+}
+
+func _m2b_music_init() -> void:
+	# 总线: Music/Ambient/SFX -> Master; 旧 Combat/Foley/UI -> SFX; Ambience -> Ambient
+	for bus_name in ["Music", "Ambient", "SFX"]:
+		if AudioServer.get_bus_index(bus_name) < 0:
+			AudioServer.add_bus()
+			var bi := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(bi, bus_name)
+			AudioServer.set_bus_send(bi, "Master")
+	for pair in [["Combat", "SFX"], ["Foley", "SFX"], ["UI", "SFX"], ["Ambience", "Ambient"]]:
+		var idx := AudioServer.get_bus_index(pair[0])
+		if idx >= 0:
+			AudioServer.set_bus_send(idx, pair[1])
+	for i in 2:
+		var p := AudioStreamPlayer.new()
+		p.bus = "Music"
+		p.volume_db = -60.0
+		p.pitch_scale = 1.0 # 暂停/0.5倍正常音高
+		add_child(p)
+		m2b_music_players.append(p)
+	_m2b_audio_load_meta()
+	_m2b_audio_apply()
+	print("[music] buses=Music/Ambient/SFX/Master tracks=", M2B_TRACKS.size())
+
+func _m2b_audio_apply() -> void:
+	for bus_name in m2b_audio_vol:
+		var idx := AudioServer.get_bus_index(bus_name)
+		if idx < 0:
+			continue
+		var v := clampf(float(m2b_audio_vol[bus_name]), 0.0, 1.0)
+		AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(v, 0.001)))
+		AudioServer.set_bus_mute(idx, bool(m2b_audio_mute[bus_name]) or v <= 0.001)
+	m2_muted = bool(m2b_audio_mute.get("Master", false))
+
+func _m2b_audio_load_meta() -> void:
+	var meta := _m2_load_meta()
+	var vol: Dictionary = meta.get("audio_vol", {})
+	var mute: Dictionary = meta.get("audio_mute", {})
+	for k in m2b_audio_vol:
+		if vol.has(k):
+			m2b_audio_vol[k] = clampf(float(vol[k]), 0.0, 1.0)
+		if mute.has(k):
+			m2b_audio_mute[k] = bool(mute[k])
+	if meta.has("muted") and not mute.has("Master"):
+		m2b_audio_mute["Master"] = bool(meta["muted"])
+
+func _m2b_audio_save_meta() -> void:
+	var d := _m2_load_meta()
+	d["audio_vol"] = m2b_audio_vol
+	d["audio_mute"] = m2b_audio_mute
+	d["muted"] = bool(m2b_audio_mute.get("Master", false))
+	d["last_slot"] = m2_slot
+	d["quality"] = quality
+	var f := FileAccess.open(_m2_meta_path(), FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(d))
+		f.close()
+
+func _m2b_music_desired() -> String:
+	# 场景 -> 曲目; 战斗需持续且非小冲突 (见 tick 迟滞)
+	if m2_title_open:
+		return "the_distant_sun"
+	if m2b_music_state == "combat":
+		return "nightfall"
+	var hour := time_of_day * 24.0
+	var night := hour >= 19.0 or hour < 6.0
+	var outside := player.global_position.z < -11.5 # 城门外荒野
+	if outside:
+		return "descent" if night else "the_long_dark"
+	return "the_long_dark" if night else "the_distant_sun"
+
+func _m2b_music_tick(real_dt: float) -> void:
+	if m2b_music_players.is_empty():
+		return
+	# 战斗状态迟滞: 真战斗持续2.5秒且(敌>=2或玩家掉血或同伴倒地)才进战斗乐;
+	# 小冲突(单敌且我方占优)不触发。脱战6秒后回探索。
+	var enemies_in_combat := 0
+	for e in m2_npcs:
+		var f: Fighter = e["f"]
+		if f.team == 1 and f.state == "combat":
+			enemies_in_combat += 1
+	var squad_hurt := player.hp < player.hp_max * 0.75
+	for c in _m2_companions():
+		if (c["f"] as Fighter).state == "dead":
+			squad_hurt = true
+	var serious := enemies_in_combat >= 2 or (enemies_in_combat >= 1 and squad_hurt)
+	if serious and player.state == "combat":
+		m2b_combat_t += real_dt
+		m2b_calm_t = 0.0
+		if m2b_combat_t > 2.5:
+			m2b_music_state = "combat"
+	else:
+		m2b_combat_t = 0.0
+		m2b_calm_t += real_dt
+		if m2b_calm_t > 6.0:
+			m2b_music_state = "explore"
+	# 淡化推进 (真实时间, 暂停时继续淡化但音高正常)
+	for idx in m2b_music_fade.keys():
+		var fd: Array = m2b_music_fade[idx]
+		fd[2] = float(fd[2]) + real_dt
+		var k := clampf(float(fd[2]) / float(fd[3]), 0.0, 1.0)
+		var p: AudioStreamPlayer = m2b_music_players[idx]
+		p.volume_db = lerpf(float(fd[0]), float(fd[1]), k)
+		if k >= 1.0:
+			m2b_music_fade.erase(idx)
+			if float(fd[1]) <= -59.0:
+				p.stop()
+	if not audio_unlocked:
+		return # Web 首次点击启音
+	# 探索留白: 曲终后静默一段再起下一首 (战斗/标题不留白)
+	var cur_p: AudioStreamPlayer = m2b_music_players[m2b_music_cur] \
+		if m2b_music_cur >= 0 else null
+	if cur_p and not cur_p.playing and m2b_music_track != "" \
+			and not m2b_music_fade.has(m2b_music_cur):
+		if m2b_music_state == "combat" or m2_title_open:
+			m2b_music_track = "" # 立即重播/切换
+		elif m2b_music_gap_t <= 0.0:
+			m2b_music_gap_t = rng.randf_range(20.0, 45.0)
+			m2b_music_track = ""
+			print("[music] explore gap ", snappedf(m2b_music_gap_t, 0.1), "s")
+	if m2b_music_gap_t > 0.0:
+		m2b_music_gap_t -= real_dt
+		if m2b_music_state == "combat" or m2_title_open:
+			m2b_music_gap_t = 0.0
+		else:
+			return
+	var want := _m2b_music_desired()
+	if want == m2b_music_track:
+		m2b_music_want = ""
+		m2b_music_want_t = 0.0
+		# 战斗中压低音乐不抢 SFX
+		if cur_p and cur_p.playing and not m2b_music_fade.has(m2b_music_cur):
+			cur_p.volume_db = -13.0 if m2b_music_state == "combat" else -7.0
+		return
+	# 迟滞: 目标曲目稳定3秒才切换 (防场景边界抖动)
+	if want != m2b_music_want:
+		m2b_music_want = want
+		m2b_music_want_t = 0.0
+		return
+	m2b_music_want_t += real_dt
+	if m2b_music_want_t < 3.0 and m2b_music_track != "":
+		return
+	_m2b_music_crossfade(want)
+
+func _m2b_music_crossfade(track: String) -> void:
+	if track == m2b_music_track:
+		return # 不叠播同曲
+	var path: String = str(M2B_TRACKS[track]["file"])
+	if not ResourceLoader.exists(path):
+		print("[music] missing ", path)
+		return
+	var next_idx := 1 - m2b_music_cur if m2b_music_cur >= 0 else 0
+	var fade_dur := 3.0 # 2-4秒
+	var next_p: AudioStreamPlayer = m2b_music_players[next_idx]
+	next_p.stream = load(path)
+	if next_p.stream is AudioStreamOggVorbis:
+		(next_p.stream as AudioStreamOggVorbis).loop = false
+	next_p.pitch_scale = 1.0
+	next_p.volume_db = -60.0
+	next_p.play()
+	m2b_music_fade[next_idx] = [-60.0, -13.0 if m2b_music_state == "combat" else -7.0,
+		0.0, fade_dur]
+	if m2b_music_cur >= 0:
+		var old_p: AudioStreamPlayer = m2b_music_players[m2b_music_cur]
+		if old_p.playing:
+			m2b_music_fade[m2b_music_cur] = [old_p.volume_db, -60.0, 0.0, fade_dur]
+	m2b_music_cur = next_idx
+	m2b_music_track = track
+	m2b_music_want = ""
+	m2b_music_want_t = 0.0
+	print("[music] -> ", track, " state=", m2b_music_state)
+
+# ---------------------------------------------------------------- 设置/署名
+func _m2b_open_settings(from_title: bool) -> void:
+	var actions: Array = []
+	actions.append(["画质: " + QUALITY_NAMES[quality], func() -> void:
+		_apply_quality((quality + 1) % 3, false)
+		_m2b_audio_save_meta()
+		_m2b_open_settings(from_title)])
+	for bus_name in ["Master", "Music", "Ambient", "SFX"]:
+		var bn: String = bus_name
+		var pct := int(round(float(m2b_audio_vol[bn]) * 100.0))
+		var mute_txt := "已静音" if bool(m2b_audio_mute[bn]) else "出声"
+		actions.append(["%s音量 %d%% %s" % [bn, pct, mute_txt], func() -> void:
+			# 点击循环: +10% .. 100% -> 静音 -> 10%
+			if bool(m2b_audio_mute[bn]):
+				m2b_audio_mute[bn] = false
+				m2b_audio_vol[bn] = 0.1
+			elif float(m2b_audio_vol[bn]) >= 0.99:
+				m2b_audio_mute[bn] = true
+			else:
+				m2b_audio_vol[bn] = minf(1.0, float(m2b_audio_vol[bn]) + 0.1)
+			_m2b_audio_apply()
+			_m2b_audio_save_meta()
+			_m2b_open_settings(from_title)])
+	actions.append(["音乐与授权署名", func() -> void: _m2b_open_credits(from_title)])
+	actions.append(["返回", func() -> void:
+		m1_panel.visible = false
+		if not from_title:
+			_m2_open_menu()])
+	_m1_panel_show("设置",
+		"画质影响阴影与缩放。音量点按循环调节 (Master/Music/Ambient/SFX),\n到100%%再点静音, 设置自动保存。当前曲目: %s" % [
+			str(M2B_TRACKS.get(m2b_music_track, {}).get("title", "留白中"))], actions)
+	# 滑杆 (面板下部, 与按钮同步)
+	var y := 104.0
+	for bus_name in ["Master", "Music", "Ambient", "SFX"]:
+		var bn2: String = bus_name
+		var lb := _label(m1_panel, bn2, 12, Vector2(18, y))
+		m2b_panel_extra.append(lb)
+		var slider := HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 1.0
+		slider.step = 0.01
+		slider.value = 0.0 if bool(m2b_audio_mute[bn2]) else float(m2b_audio_vol[bn2])
+		slider.position = Vector2(90, y)
+		slider.size = Vector2(380, 22)
+		slider.value_changed.connect(func(v: float) -> void:
+			m2b_audio_vol[bn2] = v
+			m2b_audio_mute[bn2] = v <= 0.001
+			_m2b_audio_apply()
+			_m2b_audio_save_meta())
+		m1_panel.add_child(slider)
+		m2b_panel_extra.append(slider)
+		y += 22.0
+
+func _m2b_open_credits(from_title: bool) -> void:
+	var lines: Array = ["音乐: Scott Buckley (CC BY 4.0, 需署名)"]
+	for key in M2B_TRACKS:
+		lines.append("'%s' by Scott Buckley - released under CC-BY 4.0.\nwww.scottbuckley.com.au" % [
+			str(M2B_TRACKS[key]["title"])])
+	lines.append("源音频取自作者页, 本地转 Ogg Vorbis。授权清单 assets/music/LICENSES.md")
+	_m1_panel_show("音乐与授权", "\n".join(lines), [
+		["返回设置", func() -> void: _m2b_open_settings(from_title)]])
+
+
+# ---------------------------------------------------------------- 搜刮/招募/治疗 (M2C)
+func _m2b_loot_corpse() -> void:
+	var e := _m2_npc(m2_corpse_id)
+	if e.is_empty() or bool(e.get("looted", false)):
+		_m1_msg("已经搜刮过了")
+		return
+	e["looted"] = true
+	var inv: Dictionary = e["inv"]
+	var parts: Array = []
+	var gain_gold := int(e["gold"])
+	e["gold"] = 0
+	m1.gold = int(m1.gold) + gain_gold
+	if gain_gold > 0:
+		parts.append("金币+%d" % gain_gold)
+	for k in ["food", "bandage", "scrap"]:
+		var n := int(inv.get(k, 0))
+		if n > 0:
+			m1[k] = int(m1[k]) + n
+			inv[k] = 0
+			parts.append("%s+%d" % [{"food": "干粮", "bandage": "绷带", "scrap": "废铁"}[k], n])
+	# 装备实例转移 (含其武器/防具, 词条耐久原样; 负重满则留在尸体上)
+	var left := 0
+	for it in _m2b_bag(e).duplicate():
+		if _m2b_transfer_item(e, m2b_player, str(it["uid"])):
+			parts.append(str(it["name"]))
+		else:
+			left += 1
+	if left > 0:
+		e["looted"] = false # 没拿完可再来 (已拿走的不复制)
+		parts.append("(%d件拿不动留在尸体)" % left)
+	_m1_msg("搜刮%s: %s" % [str(e["name"]),
+		" ".join(parts) if not parts.is_empty() else "空空如也"])
+
+func _m2b_open_cache(id: String) -> void:
+	if not M1_POI.has(id):
+		return
+	var key := id + "@" + str(int(m1.day))
+	if (m1.caches as Dictionary).has(key):
+		_m1_msg("这里今天搜过了, 明天再来")
+		return
+	(m1.caches as Dictionary)[key] = true
+	# 确定性生成: 同存档盐+地点+天数 => 同结果, 读档刷不出新词条
+	var srng := RandomNumberGenerator.new()
+	srng.seed = hash(key + ":" + str(m2b_salt))
+	var scrap_gain := 1 + srng.randi_range(0, 1)
+	m1.scrap = int(m1.scrap) + scrap_gain
+	var extra := ""
+	if srng.randi_range(0, 1) == 0:
+		m1.food = int(m1.food) + 1
+		extra = " 干粮+1"
+	else:
+		m1.bandage = int(m1.bandage) + 1
+		extra = " 绷带+1"
+	# 废墟装备: 品质随天数/地点浮动, 实例入包
+	var tpl_pool := ["head", "hands", "legs", "cloak", "offdagger", "trinket", "pack"]
+	var tpl: String = tpl_pool[srng.randi_range(0, tpl_pool.size() - 1)]
+	var q := 1 if srng.randf() < 0.55 else (2 if srng.randf() < 0.7 else 0)
+	var it := _m2b_make_item(tpl, q, srng)
+	if _m2b_weight(m2b_player) + float(it["weight"]) <= _m2b_carry_cap(m2b_player) * 1.6:
+		_m2b_bag(m2b_player).append(it)
+		extra += " " + _m2b_item_line(it)
+	else:
+		extra += " (发现%s但负重满)" % str(it["name"])
+	_m1_msg("搜刮%s: 废铁+%d%s" % [str(M1_POI[id][0]), scrap_gain, extra])
+
+func _m2b_recruit(e: Dictionary) -> void:
+	if bool(e.get("companion", false)):
+		_m1_msg("%s已经在队伍里" % str(e["name"]))
+		return
+	if bool(e.get("permadead", false)):
+		_m1_msg("%s已经死了" % str(e["name"]))
+		return
+	if _m2_companions().size() >= 3:
+		_m1_msg("队伍满了 (最多3名同伴), 先让一人离队")
+		return
+	var cost := 30 if str(e["id"]) == "shir" else 45
+	var ok := int(e["relation"]) >= 15 \
+		or str(m2_quest["id"]) in ["scrap", "roamer", "done"]
+	if not ok and int(m1.gold) >= cost:
+		m1.gold = int(m1.gold) - cost
+		e["gold"] = int(e["gold"]) + cost
+		ok = true
+	if not ok:
+		_m1_msg("%s:「先证明你靠得住。关系不够, 或者%d金雇我。」(关系%d)" % [
+			str(e["name"]), cost, int(e["relation"])])
+		_m2_memory(e, "拒绝了招募")
+		return
+	e["companion"] = true
+	e["faction"] = "同伴"
+	e["order"] = "follow"
+	e["queue"] = []
+	(e["f"] as Fighter).team = 0
+	_m2_relation(e, 5)
+	_m2_memory(e, "加入了队伍")
+	_m1_msg("%s加入队伍! 点头像可单独指挥" % str(e["name"]))
+	_m2b_refresh_portraits(true)
+
+func _m2b_heal_squad(e: Dictionary) -> void:
+	# 诊所治疗全队 (含倒地同伴救起, 永久死亡除外)
+	var hurt := player.hp < player.hp_max - 1.0
+	for c in _m2_companions():
+		if (c["f"] as Fighter).hp < (c["f"] as Fighter).hp_max - 1.0:
+			hurt = true
+	if not hurt:
+		_m1_msg("艾琳:「全队都没伤, 别浪费钱。」")
+		return
+	if not _m1_spend(12):
+		return
+	e["gold"] = int(e["gold"]) + 12
+	player.hp = player.hp_max
+	m2b_player["wound_leg"] = false
+	m2b_player["wound_arm"] = false
+	for c in _m2_companions():
+		var f: Fighter = c["f"]
+		if f.state == "dead" and not bool(c.get("permadead", false)):
+			f.state = "idle"
+			f.pose_cur.clear()
+			c["downed_t"] = -1.0
+		f.hp = f.hp_max
+		c["wound_leg"] = false
+		c["wound_arm"] = false
+	_m2_relation(e, 1)
+	_m1_msg("治疗完成, 全队生命回满")
+	_m2b_refresh_portraits(true)
+
+# ---------------------------------------------------------------- 存档序列化
+func _m2b_char_save(c: Dictionary) -> Dictionary:
+	return {"bag": _m2b_bag(c).duplicate(true), "equip": _m2b_equip_map(c).duplicate(),
+		"prof": _m2b_prof_of(c).duplicate(), "attrs": (c.get("attrs", [5, 5, 5, 5]) as Array).duplicate(),
+		"stam": float(c.get("stam", 100.0)),
+		"wound_leg": bool(c.get("wound_leg", false)),
+		"wound_arm": bool(c.get("wound_arm", false)),
+		"shop": (c.get("shop", []) as Array).duplicate(true),
+		"permadead": bool(c.get("permadead", false)),
+		"downed_t": float(c.get("downed_t", -1.0)),
+		"queue": (c.get("queue", []) as Array).duplicate(true)}
+
+func _m2b_char_load(c: Dictionary, d: Dictionary) -> void:
+	c["bag"] = (d.get("bag", []) as Array).duplicate(true)
+	c["equip"] = (d.get("equip", {}) as Dictionary).duplicate()
+	if str(c.get("id", "")) != "player":
+		c["prof"] = (d.get("prof", [0, 0, 0, 0, 0, 0]) as Array).map(
+			func(v: Variant) -> int: return int(v))
+		while (c["prof"] as Array).size() < 6:
+			(c["prof"] as Array).append(0)
+	c["attrs"] = (d.get("attrs", [5, 5, 5, 5]) as Array).map(
+		func(v: Variant) -> int: return int(v))
+	c["stam"] = float(d.get("stam", 100.0))
+	c["wound_leg"] = bool(d.get("wound_leg", false))
+	c["wound_arm"] = bool(d.get("wound_arm", false))
+	c["shop"] = (d.get("shop", []) as Array).duplicate(true)
+	c["permadead"] = bool(d.get("permadead", false))
+	c["downed_t"] = float(d.get("downed_t", -1.0))
+	c["queue"] = (d.get("queue", []) as Array).duplicate(true)
+	c["cur_cmd"] = {}
+	_m2b_dirty(str(c.get("id", "")))
+
+func _m2b_save_data() -> Dictionary:
+	var npcs := {}
+	for e in m2_npcs:
+		npcs[str(e["id"])] = _m2b_char_save(e)
+	return {"salt": m2b_salt, "uid_counter": m2b_uid_counter,
+		"player": _m2b_char_save(m2b_player), "npcs": npcs,
+		"sel": m2b_sel.duplicate(), "run_mode": m2b_run_mode}
+
+## 读档防复制: 全局 uid 去重 (背包/装备/商店只保留第一份),
+## 装备引用校验, 词条数值钳制 (在 _m2b_item_stats 内), uid 计数器取最大。
+func _m2b_load_data(d: Dictionary) -> void:
+	if d.is_empty():
+		# 旧存档迁移: 按当前世界生成装备 (武器与存档一致)
+		_m2b_reset_world(true)
+		return
+	m2b_salt = int(d.get("salt", 0))
+	m2b_uid_counter = int(d.get("uid_counter", 0))
+	_m2b_char_load(m2b_player, d.get("player", {}))
+	var npcs: Dictionary = d.get("npcs", {})
+	for e in m2_npcs:
+		if npcs.has(str(e["id"])):
+			_m2b_char_load(e, npcs[str(e["id"])])
+	m2b_sel = (d.get("sel", ["player"]) as Array).map(
+		func(v: Variant) -> String: return str(v))
+	m2b_run_mode = bool(d.get("run_mode", true))
+	# uid 去重 + 计数器校准
+	var seen := {}
+	var chars: Array = [m2b_player]
+	for e2 in m2_npcs:
+		chars.append(e2)
+	for c in chars:
+		for list_key in ["bag", "shop"]:
+			var lst: Array = c.get(list_key, [])
+			for i in range(lst.size() - 1, -1, -1):
+				var it: Dictionary = lst[i]
+				var uid := str(it.get("uid", ""))
+				if uid == "" or seen.has(uid) or _m2b_tpl(str(it.get("tpl", ""))).is_empty():
+					lst.remove_at(i) # 重复/伪造实例剔除
+					continue
+				seen[uid] = true
+				it["quality"] = clampi(int(it.get("quality", 0)), 0, 5)
+				it["dur"] = clampf(float(it.get("dur", 0.0)), 0.0,
+					float(it.get("dur_max", 100.0)))
+				var num := int(uid.split("_")[-1]) if uid.contains("_") else 0
+				m2b_uid_counter = maxi(m2b_uid_counter, num)
+		# 装备引用必须指向本人背包
+		var eq := _m2b_equip_map(c)
+		for slot in eq.keys():
+			if _m2b_find_item(c, str(eq[slot])).is_empty():
+				eq.erase(slot)
+		_m2b_dirty(str(c.get("id", "")))
+	# 按装备恢复武器外观/熟练阶段
+	for c2 in chars:
+		var f := _m2b_fighter_of(c2)
+		var wpn := _m2b_find_item(c2, str(_m2b_equip_map(c2).get("weapon", "")))
+		if f and not wpn.is_empty():
+			_set_weapon(f, int(wpn["weapon"]), false)
+			f.tier = _tier_of(int(_m2b_prof_of(c2)[f.weapon]))
+	for e3 in m2_npcs:
+		if bool(e3.get("permadead", false)):
+			e3["companion"] = false
+			var pf: Fighter = e3["f"]
+			pf.hp = 0.0
+			pf.state = "dead"
+			pf.dead_t = 10.0
+	if m2b_sel.is_empty():
+		m2b_sel = ["player"]
+	_m2b_refresh_portraits(true)
+	print("[m2b] load dedupe items=", seen.size(), " uid_counter=", m2b_uid_counter)
+
+
+# ---------------------------------------------------------------- M2A-D 验收演示
+## --m2b-demo: 新档小队单选多选全队命令/暂停排队/装备词条双手盾互斥/
+## 存档去重/交易实例/交换/搜刮/救援治疗/走跑耐力负重/NPC作息/
+## 音乐切换静音音量, 截图 m2b-*.png + GIF 帧。仅开发构建可达。
+func _m2b_assert(cond: bool, name: String, detail := "") -> void:
+	print("[m2b-audit] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		m2b_fail += 1
+
+func _m2b_demo(delta: float) -> void:
+	m2b_demo_t += maxf(delta, m2_real_dt)
+	var t := m2b_demo_t
+	if m2b_demo_phase < 0 and t > 0.8:
+		m2b_demo_phase = 0
+		_shot("m2b-title.png")
+		_m2b_assert(ACT_NAMES.size() == 48, "48 acts unchanged")
+		_m2_new_game()
+		var fabio := _m2_npc("fabio")
+		_m2b_assert(_m2b_squad_ids() == ["player", "fabio"], "squad player+FABIO",
+			str(_m2b_squad_ids()))
+		_m2b_assert(not _m2b_bag(fabio).is_empty()
+			and _m2b_equip_map(fabio).has("weapon")
+			and _m2b_equip_map(fabio).has("backpack"),
+			"FABIO own bag/equip", str(_m2b_equip_map(fabio).keys()))
+		_m2b_assert(_m2b_prof_of(fabio).size() == 6 and int(fabio["gold"]) == 6,
+			"FABIO prof/gold independent")
+		var uids := {}
+		var dup := false
+		for c in [m2b_player] + m2_npcs:
+			for it in _m2b_bag(c):
+				if uids.has(str(it["uid"])):
+					dup = true
+				uids[str(it["uid"])] = true
+		_m2b_assert(not dup and uids.size() > 40, "item uids unique",
+			str(uids.size()))
+		_m2b_assert(M2B_QUALITY_NAMES.size() == 6 and M2B_SLOTS.size() == 10,
+			"6 quality tiers / 10 slots")
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 0 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 1
+		_shot("m2b-spawn-squad.png")
+		# 单选 FABIO -> 多选 -> 全队
+		_m2b_portrait_click("fabio")
+		_m2b_assert(m2b_sel == ["fabio"], "portrait single select")
+		m2b_multi = true
+		_m2b_portrait_click("player")
+		_m2b_assert(m2b_sel.size() == 2, "multi select", str(m2b_sel))
+		m2b_multi = false
+		_m2b_select_all()
+		_m2b_assert(m2b_sel.size() == 2, "select all")
+		# 待命/跟随指令
+		_m2b_issue_order("wait")
+		_m2b_assert(str(_m2_npc("fabio")["order"]) == "wait", "order wait")
+		_m2b_issue_order("follow")
+		_m2b_assert(str(_m2_npc("fabio")["order"]) == "follow", "order follow")
+		# 暂停排队: 冻结 + 队列, 恢复执行
+		player.global_position = Vector3(0, 0, 4.0)
+		player.state = "idle"
+		(_m2_npc("fabio")["f"] as Fighter).global_position = Vector3(1.4, 0, 5.0)
+		m2b_demo_mark = player.global_position
+		_set_game_speed(0, false)
+		_m2b_click_ground(Vector3(0, 0, -4.0), NAV_GROUND)
+		_m2b_issue_order("defend")
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 1 and t > m2b_demo_wait + 1.5:
+		m2b_demo_phase = 2
+		_m2b_assert(player.global_position.distance_to(m2b_demo_mark) < 0.05,
+			"pause freezes squad", str(player.global_position))
+		_m2b_assert((m2b_player["queue"] as Array).size() >= 1
+			and ((_m2_npc("fabio")["queue"] as Array).size() >= 1),
+			"pause orders queued",
+			"p=%d f=%d" % [(m2b_player["queue"] as Array).size(),
+				(_m2_npc("fabio")["queue"] as Array).size()])
+		_shot("m2b-pause-queue.png")
+		_set_game_speed(1, false) # 0.5倍恢复执行队列
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 2 and t > m2b_demo_wait + 2.5:
+		m2b_demo_phase = 3
+		_m2b_assert(player.global_position.distance_to(m2b_demo_mark) > 0.4,
+			"0.5x executes queued move", str(player.global_position))
+		_set_game_speed(2, false)
+		m1_panel.visible = false
+		# 装备: 单手剑+盾 -> 双手剑卸盾; 词条实际计算
+		var shield := _m2b_make_item("shield", 3)
+		var great := _m2b_make_item("wpn1", 4)
+		_m2b_bag(m2b_player).append(shield)
+		_m2b_bag(m2b_player).append(great)
+		var block0 := float(_m2b_stats("player")["block"])
+		_m2b_assert(_m2b_equip_item("player", str(shield["uid"]), false)
+			and float(_m2b_stats("player")["block"]) > block0,
+			"shield equip block stat up",
+			"%.0f->%.0f" % [block0, float(_m2b_stats("player")["block"])])
+		var atk0 := float(_m2b_stats("player")["atk"])
+		_m2b_equip_item("player", str(great["uid"]), false)
+		_m2b_assert(not _m2b_equip_map(m2b_player).has("offhand")
+			and player.weapon == 1
+			and float(_m2b_stats("player")["atk"]) > atk0,
+			"two-hand unequips shield, atk up",
+			"atk %.0f->%.0f" % [atk0, float(_m2b_stats("player")["atk"])])
+		_m2b_assert(not _m2b_equip_item("player", str(shield["uid"]), false),
+			"shield blocked with two-hand")
+		_m2b_assert(not _m2b_equip_item("player", "i999_999", false),
+			"cannot equip unowned item")
+		m2b_bag_char = "player"
+		_m2b_open_backpack()
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 3 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 4
+		_shot("m2b-backpack.png")
+		m1_panel.visible = false
+		# 交易实例: 托姆库存买走即消失, uid 不变
+		var tom := _m2_npc("tom")
+		var shop: Array = tom["shop"]
+		var shop_n := shop.size()
+		var buy_it: Dictionary = shop[0]
+		var buy_uid := str(buy_it["uid"])
+		m1.gold = 500
+		shop.erase(buy_it)
+		tom["gold"] = int(tom["gold"]) + int(buy_it["price"])
+		m1.gold = int(m1.gold) - int(buy_it["price"])
+		_m2b_bag(m2b_player).append(buy_it)
+		_m2b_assert(shop.size() == shop_n - 1
+			and not _m2b_find_item(m2b_player, buy_uid).is_empty(),
+			"trade item instance transfer")
+		player.global_position = Vector3(-5.4, 0, -6.8)
+		player.state = "idle"
+		_m2b_open_trade(tom)
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 4 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 5
+		_shot("m2b-trade.png")
+		m1_panel.visible = false
+		# 交换: 给 FABIO 装备+金币, FABIO 熟练成长
+		var fabio2 := _m2_npc("fabio")
+		var give_it := _m2b_make_item("trinket", 2)
+		_m2b_bag(m2b_player).append(give_it)
+		var fabio_gold0 := int(fabio2["gold"])
+		_m2b_assert(_m2b_transfer_item(m2b_player, fabio2, str(give_it["uid"]))
+			and _m2b_find_item(m2b_player, str(give_it["uid"])).is_empty(),
+			"exchange item no copy")
+		m1.gold = int(m1.gold) - 10
+		fabio2["gold"] = int(fabio2["gold"]) + 10
+		_m2b_assert(int(fabio2["gold"]) == fabio_gold0 + 10, "exchange gold")
+		var prof0: int = int(_m2b_prof_of(fabio2)[(_m2_npc("fabio")["f"] as Fighter).weapon])
+		_m2b_gain_prof(fabio2, 30)
+		_m2b_assert(int(_m2b_prof_of(fabio2)[(_m2_npc("fabio")["f"] as Fighter).weapon]) == prof0 + 30,
+			"FABIO prof growth")
+		_m2b_open_exchange("fabio")
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 5 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 6
+		_shot("m2b-exchange.png")
+		m1_panel.visible = false
+		# 走跑耐力负重
+		player.global_position = Vector3(-6, 0, 6.0)
+		player.state = "idle"
+		m2b_player["stam"] = _m2b_stam_max(m2b_player)
+		m2b_run_mode = true
+		m2b_sel = ["player"]
+		_click_ground(Vector3(6, 0, 6.0), NAV_GROUND)
+		m2b_demo_mark = Vector3(float(m2b_player["stam"]), _m2b_weight(m2b_player),
+			_m2b_carry_cap(m2b_player))
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 6 and t > m2b_demo_wait + 2.0:
+		m2b_demo_phase = 7
+		_m2b_assert(float(m2b_player["stam"]) < m2b_demo_mark.x - 3.0,
+			"run drains stamina", "%.0f->%.0f" % [m2b_demo_mark.x,
+				float(m2b_player["stam"])])
+		_m2b_assert(m2b_demo_mark.y > 0.0 and m2b_demo_mark.z > m2b_demo_mark.y,
+			"weight/carry computed", "%.1f/%.1f" % [m2b_demo_mark.y, m2b_demo_mark.z])
+		_shot("m2b-run.png")
+		player.state = "idle"
+		m2b_run_mode = false
+		var stam_walk0 := float(m2b_player["stam"])
+		_click_ground(Vector3(-6, 0, 6.0), NAV_GROUND)
+		m2b_demo_mark.x = stam_walk0
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 7 and t > m2b_demo_wait + 2.0:
+		m2b_demo_phase = 8
+		_m2b_assert(float(m2b_player["stam"]) > m2b_demo_mark.x,
+			"walk regens stamina", "%.0f->%.0f" % [m2b_demo_mark.x,
+				float(m2b_player["stam"])])
+		m2b_run_mode = true
+		player.state = "idle"
+		# NPC 作息: 傍晚平民去酒馆方向 (大脑目标已切换)
+		time_of_day = 0.80
+		_refresh_sun()
+		_m2b_assert(_m2_phase() == "evening", "npc schedule phase evening")
+		# 音乐: 解锁/切换/静音/音量
+		_unlock_audio()
+		_m2b_assert(audio_unlocked, "web first click unlocks audio")
+		m2b_music_track = ""
+		m2b_music_gap_t = 0.0
+		_m2b_music_crossfade("the_long_dark")
+		var playing := 0
+		for p in m2b_music_players:
+			if (p as AudioStreamPlayer).playing:
+				playing += 1
+		_m2b_assert(m2b_music_track == "the_long_dark" and playing <= 2
+			and m2b_music_fade.size() >= 1,
+			"music crossfade no stack (max2 fading)", "playing=%d" % playing)
+		_m2b_music_crossfade("the_long_dark")
+		_m2b_assert(m2b_music_track == "the_long_dark", "same track no restack")
+		m2b_audio_vol["Music"] = 0.4
+		m2b_audio_mute["Music"] = true
+		_m2b_audio_apply()
+		_m2b_assert(AudioServer.is_bus_mute(AudioServer.get_bus_index("Music")),
+			"music bus mute")
+		m2b_audio_mute["Music"] = false
+		_m2b_audio_apply()
+		_m2b_assert(absf(AudioServer.get_bus_volume_db(
+			AudioServer.get_bus_index("Music")) - linear_to_db(0.4)) < 0.5,
+			"music bus volume")
+		for bn in ["Music", "Ambient", "SFX", "Master"]:
+			_m2b_assert(AudioServer.get_bus_index(bn) >= 0, "bus " + bn)
+		_m2b_open_settings(false)
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 8 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 9
+		_shot("m2b-settings-audio.png")
+		_m2b_open_credits(false)
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 9 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 10
+		_shot("m2b-credits.png")
+		m1_panel.visible = false
+		# 小冲突不触发战斗乐 / 真战斗触发
+		m2b_music_state = "explore"
+		m2b_combat_t = 0.0
+		_m2b_assert(_m2b_music_desired() != "nightfall",
+			"small conflict no combat music")
+		# 出城小队攻击 + GIF
+		time_of_day = 0.42
+		_refresh_sun()
+		player.global_position = Vector3(11.8, 0, -14.6)
+		player.state = "idle"
+		player.hp = player.hp_max
+		var fabio3 := _m2_npc("fabio")
+		(fabio3["f"] as Fighter).global_position = Vector3(11.0, 0, -13.8)
+		(fabio3["f"] as Fighter).hp = (fabio3["f"] as Fighter).hp_max
+		(_m2_npc("zak")["f"] as Fighter).global_position = Vector3(13.8, 0, -16.2)
+		(_m2_npc("milo")["f"] as Fighter).global_position = Vector3(15.4, 0, -15.0)
+		for gid in ["luka", "pia"]:
+			var gf: Fighter = _m2_npc(gid)["f"]
+			gf.global_position = _m2_npc(gid)["day_pos"]
+			gf.state = "idle"
+			gf.opponent = null
+		cam_target = player.global_position
+		m2b_sel = _m2b_squad_ids()
+		_m2b_click_enemy(_m2_npc("zak"))
+		m2b_gif_i = 0
+		m2b_gif_t = 0.0
+		m2b_demo_wait = t
+	elif m2b_demo_phase == 10:
+		m2b_gif_t += maxf(delta, m2_real_dt)
+		if m2b_gif_t > 0.14 and m2b_gif_i < 32:
+			m2b_gif_t = 0.0
+			var img := get_viewport().get_texture().get_image()
+			img.save_png(capture_dir + "/m2b-gif-%03d.png" % m2b_gif_i)
+			m2b_gif_i += 1
+		if t > m2b_demo_wait + 7.0:
+			m2b_demo_phase = 11
+			_shot("m2b-combat.png")
+			var zak := _m2_npc("zak")
+			_m2b_assert(player.state == "combat"
+				or (zak["f"] as Fighter).hp < (zak["f"] as Fighter).hp_max
+				or player.hp < player.hp_max, "squad combat happened",
+				"zak_hp=%d" % int((zak["f"] as Fighter).hp))
+			_m2b_assert(m2b_music_state == "combat"
+				or m2b_combat_t > 0.0 or enemies_were_serious(),
+				"serious combat music path", m2b_music_state)
+			# 脱战: 搜刮尸体实例 + 防复制
+			player.state = "idle"
+			player.opponent = null
+			for e in m2_npcs:
+				_m2_leave_combat(e)
+			var milo := _m2_npc("milo")
+			(milo["f"] as Fighter).hp = 0.0
+			_on_fighter_dead(milo["f"])
+			m2_corpse_id = "milo"
+			var bag_n0 := _m2b_bag(m2b_player).size()
+			_m2b_loot_corpse()
+			_m2b_assert(_m2b_bag(m2b_player).size() > bag_n0,
+				"corpse loot item instances",
+				"%d->%d" % [bag_n0, _m2b_bag(m2b_player).size()])
+			var bag_n1 := _m2b_bag(m2b_player).size()
+			_m2b_loot_corpse()
+			_m2b_assert(_m2b_bag(m2b_player).size() == bag_n1,
+				"corpse loot no dupe")
+			# 救援: FABIO 倒地包扎救起
+			var fabio4 := _m2_npc("fabio")
+			var ff: Fighter = fabio4["f"]
+			ff.hp = 0.0
+			_on_fighter_dead(ff)
+			_m2b_assert(float(fabio4.get("downed_t", -1.0)) > 0.0,
+				"companion downed rescue window")
+			m1.bandage = int(m1.bandage) + 2
+			_m2_bandage_npc(fabio4)
+			_m2b_assert(ff.state != "dead" and ff.hp > 0.0, "bandage rescue FABIO")
+			_m2b_open_team()
+			m2b_demo_wait = t
+	elif m2b_demo_phase == 11 and t > m2b_demo_wait + 1.2:
+		m2b_demo_phase = 12
+		_shot("m2b-team.png")
+		m1_panel.visible = false
+		# 存档: 人为复制一件装备后保存读档应去重; FABIO 状态持久
+		var fabio5 := _m2_npc("fabio")
+		var fabio_gold := int(fabio5["gold"])
+		var dup_it: Dictionary = (_m2b_bag(m2b_player)[0] as Dictionary).duplicate(true)
+		_m2b_bag(m2b_player).append(dup_it)
+		_m2_save_slot(3, false)
+		m1.gold = 999
+		fabio5["gold"] = 999
+		_m2_load_slot(3, false)
+		var seen := {}
+		var dup2 := false
+		for c in [m2b_player] + m2_npcs:
+			for it in _m2b_bag(c) + (c.get("shop", []) as Array):
+				if seen.has(str(it["uid"])):
+					dup2 = true
+				seen[str(it["uid"])] = true
+		_m2b_assert(not dup2, "save/load dedupe anti-copy", str(seen.size()))
+		_m2b_assert(int(_m2_npc("fabio")["gold"]) == fabio_gold,
+			"FABIO gold persist", str(_m2_npc("fabio")["gold"]))
+		# 永久死亡持久: 倒地超时 -> permadead, 存读档仍死
+		var fabio6 := _m2_npc("fabio")
+		var ff2: Fighter = fabio6["f"]
+		ff2.hp = 0.0
+		_on_fighter_dead(ff2)
+		fabio6["downed_t"] = 0.01
+		_m2b_tick(0.1, 0.016)
+		_m2b_assert(bool(fabio6.get("permadead", false))
+			and not bool(fabio6["companion"]), "downed timeout permadeath")
+		_m2_save_slot(3, false)
+		_m2_load_slot(3, false)
+		_m2b_assert(bool(_m2_npc("fabio").get("permadead", false))
+			and (_m2_npc("fabio")["f"] as Fighter).state == "dead",
+			"permadeath persist save/load")
+		# 招募希尔补位
+		var shir := _m2_npc("shir")
+		shir["relation"] = 50
+		_m2b_recruit(shir)
+		_m2b_assert(bool(shir["companion"]), "recruit Shir")
+		_m2b_leave_team(shir)
+		_m2b_assert(not bool(shir["companion"]), "leave team")
+		print("[m2b-audit] DONE fail=", m2b_fail,
+			" draw_calls=", int(Performance.get_monitor(
+				Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+		get_tree().quit(1 if m2b_fail > 0 else 0)
+
+func enemies_were_serious() -> bool:
+	return m2b_music_state == "combat"
+

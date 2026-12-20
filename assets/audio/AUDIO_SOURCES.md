@@ -30,3 +30,8 @@
 格式: 短音效单声道 WAV 44.1kHz/16bit, RMS 规范 (战斗 -15~-19dB,
 脚步 -21~-23dB, 衣布/装备 -23~-27dB), 软削波峰值 <=0.89;
 长氛围立体声 OGG Vorbis q3。总量约 4.4MB。
+
+## 音乐 (M2D)
+Scott Buckley CC BY 4.0 四首 (The Long Dark / The Distant Sun /
+Descent / Nightfall), 作者页源音频转 Ogg, 清单见
+assets/music/LICENSES.md, 游戏内设置页署名。
