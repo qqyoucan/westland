@@ -249,6 +249,12 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	role = role_name
 	body_type = body if body != "" else \
 		("male" if role == "player" else ("strong" if role == "enemy" else "female"))
+	# Character V3 样板 (MakeHuman CC0, tools/make_character_v3.py): 仅玩家
+	# 默认 v3male 轻装露脸发; enemy/npc 保持旧体型; --legacy-body 回退
+	# 旧 Body_male, --legacy-visual 仍回退旧程序化身体 (main.gd)。
+	if role == "player" and body_type == "male" \
+			and not ("--legacy-body" in OS.get_cmdline_user_args()):
+		body_type = "v3male"
 	var inst: Node3D = load("res://assets/models/Body_" + body_type + ".glb").instantiate()
 	add_child(inst)
 	sk = inst.find_child("Skeleton3D", true, false)
@@ -309,7 +315,7 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	inst.scale = Vector3.ONE # 体型差异在独立模型内, 不缩放 (IK 坐标空间根修)
 	_add_role_accessories()
 	# 默认套装突出体型辨识: 女轻装露脸发 / 强壮重甲 / 标准男标准甲
-	set_equipment(1 if body_type == "female" else (2 if body_type == "strong" else 0))
+	set_equipment(1 if body_type in ["female", "v3male"] else (2 if body_type == "strong" else 0))
 	_hide_legacy_body(f)
 
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
@@ -341,7 +347,9 @@ func _add_role_accessories() -> void:
 	var box := BoxMesh.new(); box.size = Vector3.ONE
 	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
 	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
-	if role == "player":
+	if role == "player" and body_type == "v3male":
+		pass # V3 样板露脸发, 不加天线/额条/不对称肩盒 (势力靠布料 tint)
+	elif role == "player":
 		mk.call(head_att, cyl, dark, Vector3(-0.11, 0.30, -0.03), Vector3(0, 0, 0.16), Vector3(0.016, 0.30, 0.016))
 		mk.call(head_att, box, accent, Vector3(0, 0.17, 0.115), Vector3.ZERO, Vector3(0.15, 0.022, 0.02))
 		mk.call(chest_att, box, dark, Vector3(-0.24, 0.17, 0), Vector3(0, 0, 0.18), Vector3(0.15, 0.045, 0.20))
@@ -379,7 +387,7 @@ func set_equipment(set_id: int) -> void:
 	if part_nodes.has("Hair"):
 		# 女长发标准甲盔外可见 (辨识度), 轻装全露, 重甲藏盔内
 		(part_nodes["Hair"] as MeshInstance3D).visible = \
-			equip_set == 1 or (equip_set == 0 and body_type == "female")
+			equip_set == 1 or (equip_set == 0 and body_type in ["female", "v3male"])
 	match equip_set:
 		0:
 			show.call(helm + chest + shoulder + limbs, true)
@@ -447,15 +455,27 @@ func _hide_legacy_body(f: Node3D) -> void:
 		if not kept:
 			(mi as MeshInstance3D).visible = false
 
+## 三层分离 (P0): L1 骨骼基础姿态 = 本层 dirs 段方向 + 头/手/脚终端基;
+## L2 握持 = 武器挂 pron 节点 (main.gd) + 本层手指 _apply_fingers,
+## 只读 draw_k/weapon/flourish, 不写骨骼基础姿态; L3 战斗动画 =
+## main.gd _pose 权威关节链 (idle<move<combat<攻防/受击/格挡, 出招
+## 覆盖 idle), 本层只重定向不反写。合成顺序固定: _pose(L3/L2 挂点)
+## -> update_from_fighter(L1 IK+终端基) -> _apply_fingers(L2)
+## -> _update_weapon_carry(拔收插值)。死亡倒地只转 visual_root,
+## 本层以 visual_root 为角色空间基准, 倒地不二次折叠骨骼。
+func _basis_root(f: Node3D) -> Basis:
+	var vr: Node3D = f.get("visual_root")
+	return (vr if vr else f).global_transform.basis
+
 func _dir(f: Node3D, a: Node3D, b: Node3D) -> Vector3:
-	# 世界方向 -> Fighter 局部 (角色空间 x右 y上 z前), 与骨骼空间一致
+	# 世界方向 -> visual_root 局部 (角色空间 x右 y上 z前), 与骨骼空间一致
 	var d: Vector3 = b.global_position - a.global_position
 	if d.length() < 0.001:
 		return Vector3.UP
-	return (f.global_transform.basis.inverse() * d).normalized()
+	return (_basis_root(f).inverse() * d).normalized()
 
 func _fwd(f: Node3D, n: Node3D) -> Vector3:
-	return (f.global_transform.basis.inverse() * n.global_transform.basis.z).normalized()
+	return (_basis_root(f).inverse() * n.global_transform.basis.z).normalized()
 
 
 func _set_dir(key: String, dir_skel: Vector3, desired: Dictionary) -> void:
@@ -477,7 +497,7 @@ func _set_basis(key: String, dg: Basis, desired: Dictionary) -> void:
 
 func _auth_basis(f: Node3D, n: Node3D) -> Basis:
 	# 权威节点基 -> Fighter 角色空间 (x右 y上 z前), 与骨骼空间一致
-	return (f.global_transform.basis.inverse() * n.global_transform.basis).orthonormalized()
+	return (_basis_root(f).inverse() * n.global_transform.basis).orthonormalized()
 
 ## 坐标空间 (body1 根修): 骨骼姿态/骨全局原点都在骨骼空间, 权威目标
 ## 在世界/fighter 空间。旧版 f.to_local() 目标直喂 _ik, 再叠非均匀
@@ -489,7 +509,7 @@ func _to_skel_pos(world: Vector3) -> Vector3:
 
 func _rel_basis(f: Node3D) -> Basis:
 	# fighter 空间 -> 骨骼空间的相对旋转 (无缩放时为单位阵附近)
-	return (f.global_transform.basis.inverse() * sk.global_transform.basis).orthonormalized()
+	return (_basis_root(f).inverse() * sk.global_transform.basis).orthonormalized()
 
 ## 双骨 IK: 根骨/中骨方向解到目标点 (手掌/脚踝), 极向量取当前中关节位置保弯曲面
 ## target 必须已是骨骼空间坐标
@@ -527,10 +547,10 @@ func update_from_fighter(f: Node3D) -> void:
 		"head": _fwd(f, f.head),
 		"larm": _dir(f, f.arm_l, f.fore_l),
 		"lfore": _dir(f, f.fore_l, f.hand_l),
-		"lhand": -(f.global_transform.basis.inverse() * f.hand_l.global_transform.basis.y).normalized(),
+		"lhand": -(_basis_root(f).inverse() * f.hand_l.global_transform.basis.y).normalized(),
 		"rarm": _dir(f, f.arm_r, f.fore_r),
 		"rfore": _dir(f, f.fore_r, f.hand_r),
-		"rhand": -(f.global_transform.basis.inverse() * f.hand_r.global_transform.basis.y).normalized(),
+		"rhand": -(_basis_root(f).inverse() * f.hand_r.global_transform.basis.y).normalized(),
 		"lup": _dir(f, f.leg_l, f.shin_l),
 		"lleg": _dir(f, f.shin_l, f.foot_l),
 		"lfoot": _fwd(f, f.foot_l),
