@@ -12812,6 +12812,15 @@ func _idle_audit_sample(delta: float) -> void:
 				idle_audit["foot_drift_max"] = maxf(
 					float(idle_audit.get("foot_drift_max", 0.0)), drift)
 			idle_prev_feet[key] = [cur, f.foot_swing[i]]
+		# body1: 逐体型骨骼 IK 贴合 + 鞋底接地 (坐标空间根修验收)
+		if visual_adapters.has(f):
+			var va = visual_adapters[f]
+			var e: Vector3 = va.ik_errors(f)
+			var bk: String = "ik_" + va.body_type
+			idle_audit[bk + "_wrist"] = maxf(float(idle_audit.get(bk + "_wrist", 0.0)), e.x)
+			idle_audit[bk + "_foot"] = maxf(float(idle_audit.get(bk + "_foot", 0.0)), e.y)
+			idle_audit[bk + "_sole_min"] = minf(float(idle_audit.get(bk + "_sole_min", 9.0)), e.z)
+			idle_audit[bk + "_sole_max"] = maxf(float(idle_audit.get(bk + "_sole_max", -9.0)), e.z)
 	# 收刀跑动摆臂: 腕不横扫中线 + 外展符号
 	if player.state == "move" and player.draw_k < 0.01 and player.trans_t >= player.trans_dur:
 		idle_audit["run_settled"] = float(idle_audit.get("run_settled", 0.0)) + delta
@@ -12847,6 +12856,30 @@ func _idle_demo(delta: float) -> void:
 		_capture_frame("frames_idle", idle_demo_frames)
 		idle_demo_frames += 1
 	match idle_demo_phase:
+		30: # 女性面部特写 (轻装露脸发)
+			cam_yaw = -0.08
+			cam_pitch_override = deg_to_rad(8.0)
+			cam_override_dist = 1.7
+			cam_dist_cur = 1.7
+			cam_focus_override = Vector3(-1.7, 1.42, 2.25)
+			cam_target = cam_focus_override
+			if idle_demo_t > 1.0:
+				_shot("body_female_face.png")
+				idle_demo_phase = 31
+				idle_demo_t = 0.0
+		31: # 强壮男面部/体型特写 (轻装)
+			cam_focus_override = Vector3(1.7, 1.40, 2.2)
+			cam_target = cam_focus_override
+			if idle_demo_t > 1.0:
+				_shot("body_strong_face.png")
+				cam_yaw = 0.0
+				cam_pitch_override = deg_to_rad(14.0)
+				cam_override_dist = 6.6
+				cam_dist_cur = 6.6
+				cam_focus_override = Vector3(0, 0.95, 2.05)
+				cam_target = cam_focus_override
+				idle_demo_phase = 0
+				idle_demo_t = 0.0
 		-1: # 布景: 四人一排 idle, 种子错开, 首次重心转换排进演示窗
 			time_of_day = 0.42
 			tod_target = 0.42
@@ -12899,7 +12932,7 @@ func _idle_demo(delta: float) -> void:
 			cam_dist_cur = 6.6
 			cam_focus_override = Vector3(0, 0.95, 2.05)
 			cam_target = cam_focus_override
-			idle_demo_phase = 0
+			idle_demo_phase = 30
 			idle_demo_t = 0.0
 			print("[idle-demo] start row=", row.size())
 		0: # 正面接触
@@ -13074,6 +13107,15 @@ func _idle_demo_finish() -> void:
 	_idle_assert(float(a.get("draw_end", 1.0)) < 0.05, "sheathed after disengage",
 		"draw_end=" + str(snappedf(float(a.get("draw_end", 1.0)), 0.01))
 		+ " state_end=" + str(a.get("state_end", "?")))
+	for bt in ["male", "female", "strong"]:
+		_idle_assert(float(a.get("ik_" + bt + "_wrist", 9.0)) < 0.03,
+			"IK wrist fit " + bt, "wrist=%.4f" % a.get("ik_" + bt + "_wrist", 9))
+		_idle_assert(float(a.get("ik_" + bt + "_foot", 9.0)) < 0.03,
+			"IK foot fit " + bt, "foot=%.4f" % a.get("ik_" + bt + "_foot", 9))
+		_idle_assert(float(a.get("ik_" + bt + "_sole_min", -9.0)) > -0.03
+			and float(a.get("ik_" + bt + "_sole_max", 9.0)) < 0.06,
+			"sole grounding " + bt, "sole=[%.3f,%.3f]" % [
+				a.get("ik_" + bt + "_sole_min", -9), a.get("ik_" + bt + "_sole_max", 9)])
 	_idle_assert(int(a.get("solid_violations", 0)) == 0, "no building penetration",
 		"violations=" + str(a.get("solid_violations", 0)))
 	_idle_assert(int(a.get("occluders_faded", 0)) >= 1, "stall occluder faded",
