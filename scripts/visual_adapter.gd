@@ -954,7 +954,7 @@ func _apply_fingers(f: Node3D) -> void:
 		elif w == 0 or w == 1 or w == 5:
 			target_l = lerpf(0.22, 0.96, drawn) # 双手握柄/杆
 		else:
-			target_l = lerpf(0.22, 0.38, drawn) # 单手剑后手自然半屈
+			target_l = lerpf(0.22, 0.28, drawn) # 单手剑护胸手手指放松微屈不握拳
 	# 匕首转刀: 转刀手手指松开拨动 (fu 0.10-0.55 松到 0.32) 再重握,
 	# 与 main.gd 腕部带动同一曲线; 另一手保持握紧
 	if w == 4 and float(f.get("flourish_t")) >= 0.0 and drawn > 0.9:
@@ -967,13 +967,13 @@ func _apply_fingers(f: Node3D) -> void:
 	grip_cur = grip_cur.lerp(Vector2(target_l, target_r), 0.45)
 	# grab2 形态键驱动 (仅主角义体佣兵有): grip_cur.x=游戏左手
 	# =解剖右裸手->Grip_R, grip_cur.y=游戏右手持械=解剖左义体
-	# ->Grip_L。映射按说明: 收刀放松 0.18, 单手剑后手自然 ~0.29,
+	# ->Grip_L。映射按说明: 收刀放松 0.18, 单手剑护胸手 ~0.17,
 	# 双手握柄 ~0.96, 持械手 1.0 (0.7~1 区间, 不全局永久握拳);
 	# 拔/收刀由 draw_k 目标 + grip_cur 平滑过渡, 转刀松指同步。
 	if blend_mesh and grip_blend_idx.size() == 2:
 		var bl := func(g: float) -> float:
 			# #10: 形态键只用 0..1, 禁外推变形; 放松 0.12,
-			# 持械 1.0 (单手剑后手约 0.30), 柄靠 IK 握点对齐
+			# 持械 1.0 (单手剑护胸手约 0.17), 柄靠 IK 握点对齐
 			return clampf(0.12 + 0.88 * pow(clampf((g - 0.22) / 0.78, 0.0, 1.0), 1.15), 0.0, 1.0)
 		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_L"], bl.call(grip_cur.y))
 		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_R"], bl.call(grip_cur.x))

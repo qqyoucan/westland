@@ -4003,7 +4003,7 @@ func _ga_palm_axis_dist(f: Fighter, left: bool) -> float:
 	var blade: Node3D = f.dagger2 if (left and f.weapon == 4) else f.sword
 	var axis: Vector3 = blade.global_transform.basis.y.normalized()
 	var rel: Vector3 = palm - blade.global_position
-	var along := clampf(rel.dot(axis), -0.22, 0.45)
+	var along := clampf(rel.dot(axis), -0.65, 0.65)
 	return (rel - axis * along).length()
 
 func _grip_audit_demo(delta: float) -> void:
@@ -4073,9 +4073,13 @@ func _grip_audit_demo(delta: float) -> void:
 			enemy.attack_t = -1.0
 			var palm_r2: Vector3 = player.pron_r.global_transform \
 				* Vector3(0, -0.075, 0.012)
-			_b_cam(palm_r2 + Vector3(0, 0.05, 0), 1.9 if ga_phase == 5 else 2.75, 16.0, 1.15 if ga_phase == 5 else 0.92)
+			# 武器近景: 侧前方看清刃形/弧度/双手握距 (旧俯拍掌心看不清)
+			var wdir: Vector3 = player.sword.global_transform.basis.y.normalized()
+			var wfocus: Vector3 = palm_r2 + wdir * (0.30 if ga_phase in [0, 1] else (0.45 if ga_phase == 5 else 0.05))
+			_b_cam(wfocus, player.rotation.y - 1.85, 12.0, 2.1 if ga_phase in [0, 1, 5] else 1.25)
 			if ga_t > 1.15:
 				_shot("grip_audit_w%d.png" % ga_phase)
+				_shot("weaponfix-w%d.png" % ga_phase)
 				var dr := _ga_palm_axis_dist(player, false)
 				_ga_assert(dr <= 0.020, "palm_grip_w%d" % ga_phase,
 					"right_axis_dist=%.3f" % dr)
@@ -4092,14 +4096,30 @@ func _grip_audit_demo(delta: float) -> void:
 					var lr: Vector3 = player.global_transform.inverse() * player.hand_r.global_position
 					_ga_assert(ll.z > lr.z + 0.25, "dagger_left_front_right_back",
 						"left_local=%s right_local=%s" % [str(ll.snapped(Vector3.ONE * 0.01)), str(lr.snapped(Vector3.ONE * 0.01))])
-					# 虎口贴柄口: 护手根 (武器 y+0.042) 距掌心 1.5-4cm
+					# 虎口贴柄口: 护手 (武器 y+0.055) 距掌心 1.5-4.5cm
 					for blade in [player.sword, player.dagger2]:
-						var guard_w: Vector3 = blade.global_transform * Vector3(0, 0.042, 0)
+						var guard_w: Vector3 = blade.global_transform * Vector3(0, 0.055, 0)
 						var pron_n: Node3D = player.pron_r if blade == player.sword else player.pron_l
 						var palm_w: Vector3 = pron_n.global_transform * Vector3(0, -0.075, 0.012)
 						var gd := guard_w.distance_to(palm_w)
-						_ga_assert(gd >= 0.015 and gd <= 0.040, "dagger_hukou_guard",
+						_ga_assert(gd >= 0.015 and gd <= 0.045, "dagger_hukou_guard",
 							"guard_palm=%.3f" % gd)
+				# 武器修量测: 刃向/握点沿轴位置
+				var axis_y: Vector3 = player.sword.global_transform.basis.y.normalized()
+				var palm_r3: Vector3 = player.pron_r.global_transform * Vector3(0, -0.075, 0.012)
+				var palm_l3: Vector3 = player.pron_l.global_transform * Vector3(0, -0.075, 0.012)
+				var along_r := (palm_r3 - player.sword.global_position).dot(axis_y)
+				var along_l := (palm_l3 - player.sword.global_position).dot(axis_y)
+				var fwd: Vector3 = player.global_transform.basis.z.normalized()
+				print("[weaponfix] w=", ga_phase, " along_r=", snappedf(along_r, 0.001), " along_l=", snappedf(along_l, 0.001), " blade_dir_local=", str((player.global_transform.basis.inverse() * axis_y).snapped(Vector3.ONE * 0.01)))
+				if ga_phase == 4:
+					_ga_assert(axis_y.y > 0.25 and axis_y.dot(fwd) > 0.55, "dagger_blade_up_lean_opponent", "dir_y=%.2f fwd=%.2f" % [axis_y.y, axis_y.dot(fwd)])
+				if ga_phase == 5:
+					_ga_assert(along_r < -0.18 and along_l > 0.22, "spear_tail_and_middle_grip", "along_r=%.2f along_l=%.2f" % [along_r, along_l])
+				if ga_phase == 0:
+					_ga_assert(along_l < -0.10 and along_r - along_l > 0.16, "katana_two_hand_spacing", "along_r=%.2f along_l=%.2f" % [along_r, along_l])
+				if ga_phase == 1:
+					_ga_assert(along_l < -0.08 and along_r - along_l > 0.14, "greatsword_two_hand_spacing", "along_r=%.2f along_l=%.2f" % [along_r, along_l])
 				if ga_phase == 3:
 					var palm_l: Vector3 = player.pron_l.global_transform \
 						* Vector3(0, -0.075, 0.012)
@@ -4129,7 +4149,7 @@ func _grip_audit_demo(delta: float) -> void:
 						player.pron_r.rotation.y])
 				ga_phase = 7
 				ga_t = 0.0
-		7: # 单手剑侧身 + 非持剑手后下方
+		7: # 单手剑护胸手: 视觉右手悬右胸前掌心朝己 (持剑手不变)
 			if ga_setup_phase != ga_phase:
 				ga_setup_phase = ga_phase
 				_set_weapon(player, 2, false)
@@ -4144,20 +4164,49 @@ func _grip_audit_demo(delta: float) -> void:
 				player.attack_cd = 99.0
 				player.kamae_t = 99.0
 				player.draw_k = 1.0
+				player.draw_target = 1.0
 				_apply_weapon_carry(player, true)
-			_b_cam(player.global_position + Vector3(0, 1.15, 0), 2.15, 18.0, 3.4)
-			if ga_t > 1.3:
+			player.global_position = Vector3(0, 0, 1.5)
+			enemy.global_position = Vector3(0, 0, 4.6)
+			enemy.state = "idle"
+			enemy.opponent = null
+			var chest_focus: Vector3 = player.torso.global_transform * Vector3(-0.14, 0.34, 0.22)
+			if ga_t < 1.3:
+				_b_cam(player.global_position + Vector3(0, 1.15, 0), 2.15, 18.0, 3.4)
+			elif ga_t < 2.1:
+				_b_cam(chest_focus, player.rotation.y - 0.55, 12.0, 1.55)
+			elif ga_t < 2.9:
+				_b_cam(chest_focus, player.rotation.y - 1.45, 10.0, 1.55)
+			else:
+				_b_cam(chest_focus, player.rotation.y + 2.75, 14.0, 1.55)
+			if ga_t > 1.25 and ga_trans_step == 0:
+				ga_trans_step = 1
 				_shot("grip_audit_fencing.png")
-				var local_hand: Vector3 = player.global_transform.inverse() \
+			if ga_t > 2.05 and ga_trans_step == 1:
+				ga_trans_step = 2
+				_shot("guardhand-front.png")
+			if ga_t > 2.85 and ga_trans_step == 2:
+				ga_trans_step = 3
+				_shot("guardhand-side.png")
+			if ga_t > 3.65:
+				_shot("guardhand-back.png")
+				ga_trans_step = 0
+				# 躯干系量测: 腕在右胸前 (x<0) 悬空 (z>胸面0.18+间隙),
+				# 掌面法线 (pron +Z) 朝躯干 (-Z) = 掌心朝自己
+				var torso_hand: Vector3 = player.torso.global_transform.affine_inverse() \
 					* player.hand_l.global_position
-				_ga_assert(player.hand_l.global_position.y
-					< player.arm_l.global_position.y + 0.05,
-					"fencing_offhand_low",
-					"hand_y=%.2f shoulder_y=%.2f" % [
-						player.hand_l.global_position.y,
-						player.arm_l.global_position.y])
-				_ga_assert(local_hand.z < 0.22, "fencing_offhand_back",
-					"local=%s" % str(local_hand.snapped(Vector3.ONE * 0.01)))
+				var palm_dir: Vector3 = (player.torso.global_transform.basis.inverse() \
+					* player.pron_l.global_transform.basis.z).normalized()
+				_ga_assert(torso_hand.x < 0.03 and torso_hand.x > -0.28
+					and torso_hand.y > 0.18 and torso_hand.y < 0.48,
+					"fencing_guardhand_right_chest",
+					"torso_hand=%s" % str(torso_hand.snapped(Vector3.ONE * 0.01)))
+				_ga_assert(torso_hand.z > 0.25 and torso_hand.z < 0.45,
+					"fencing_guardhand_hover_gap",
+					"torso_hand=%s gap=%.3f" % [str(torso_hand.snapped(Vector3.ONE * 0.01)), torso_hand.z - 0.18])
+				_ga_assert(palm_dir.z < -0.45,
+					"fencing_guardhand_palm_to_self",
+					"palm_dir_torso=%s" % str(palm_dir.snapped(Vector3.ONE * 0.01)))
 				ga_phase = 8
 				ga_t = 0.0
 		8: # 匕首转刀连续动作 (慢速捕获)
@@ -4229,6 +4278,41 @@ func _grip_audit_demo(delta: float) -> void:
 			if ga_t > 5.2:
 				_ga_assert(ga_max_pron_step < 7.0, "transition_no_wrist_flip",
 					"max_pron_rate=%.3f rad/s" % ga_max_pron_step)
+				ga_phase = 10
+				ga_t = 0.0
+				ga_trans_step = 0
+		10: # 整体视角倾角三选一同场景: 1初版原角度47°(现默认不改)/2 40°/3 33°更倾斜
+			if ga_setup_phase != ga_phase:
+				ga_setup_phase = ga_phase
+				_set_weapon(player, 2, false)
+				player.state = "combat"
+				player.opponent = enemy
+				player.kamae = 0
+				player.stance_from = 0
+				player.stance_blend = 1.0
+				player.attack_cd = 99.0
+				player.kamae_t = 99.0
+				player.draw_k = 1.0
+				player.draw_target = 1.0
+				_apply_weapon_carry(player, true)
+			if hud_layer:
+				hud_layer.visible = true
+			if banner_label:
+				banner_label.visible = false
+			player.global_position = Vector3(-1.25, 0, -2.0)
+			player.rotation.y = PI / 2.0
+			enemy.global_position = Vector3(1.25, 0, -2.0)
+			enemy.rotation.y = -PI / 2.0
+			enemy.state = "idle"
+			enemy.opponent = null
+			var pitches := [47.0, 40.0, 33.0]
+			var pi2 := mini(int(ga_t / 0.9), 2)
+			_b_cam(Vector3(0, 0.95, -2.0), 0.35, pitches[pi2], 8.6)
+			if ga_t > float(pi2) * 0.9 + 0.62 and ga_trans_step == pi2:
+				ga_trans_step += 1
+				_shot("camangle-%d.png" % (pi2 + 1))
+				print("[camangle] shot ", pi2 + 1, " pitch=", pitches[pi2])
+			if ga_t > 2.9:
 				print("[grip-audit] failures=", ga_fail)
 				get_tree().quit(1 if ga_fail > 0 else 0)
 
@@ -5003,7 +5087,7 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	f.dagger2 = hand2
 	f.dagger2_base_pos = hand2.position
 	f.dagger2_base_basis = hand2.transform.basis
-	f.dagger2_tip = node3d(hand2, Vector3(0, 0.278, 0))
+	f.dagger2_tip = node3d(hand2, Vector3(0, 0.23, 0))
 	f.dagger2.visible = f.weapon == 4
 	# 假阴影圆片（极速档）
 	var blob_merger := Merger.new()
@@ -5211,8 +5295,8 @@ func _grip_basis(_weapon: int) -> Basis:
 ## 匕首柄口(护手根+0.042)贴虎口: off=0.016 使护手距掌心2.6cm
 ## (食指根/虎口位), 柄尾帽 protrude 掌后4.6cm 不顶腕; 单手剑/长矛后手握柄中。
 func _grip_pos(weapon: int) -> Vector3:
-	var off: float = {0: 0.045, 1: 0.060, 2: 0.008, 3: 0.008, 4: 0.016,
-		5: 0.0}[weapon]
+	var off: float = {0: 0.045, 1: 0.060, 2: 0.008, 3: 0.008, 4: 0.025,
+		5: -0.26}[weapon] # 长枪右手握尾端 (杆尾-0.34, 掌在-0.26)
 	return Vector3(0, -0.075 + off, 0.012)
 
 ## 按武器重建右手武器网格：太刀/双手剑/单手剑/剑盾/匕首（短刃）/
@@ -5223,22 +5307,21 @@ func _grip_pos(weapon: int) -> Vector3:
 func _dagger_merger() -> Merger:
 	var wm := Merger.new()
 	var brass := Color(0.72, 0.58, 0.30)
-	# 柄尾帽在 -0.07 朝腕、小护手 +0.042、刃尖 +0.275 朝敌。
-	_add_sphere(wm, 0.021, Vector3(0, -0.062, 0), brass, 10) # 柄尾帽（朝腕）
-	_add_cyl(wm, 0.015, 0.017, 0.095, Vector3(0, -0.012, 0), Color(0.14, 0.10, 0.08), 8)
-	for i in 3:
-		_add_cyl(wm, 0.019, 0.019, 0.008, Vector3(0, -0.038 + i * 0.028, 0), Color(0.55, 0.16, 0.12), 8)
-	_add_box(wm, Vector3(0.088, 0.014, 0.028), Vector3(0, 0.042, 0), brass) # 小护手
-	_add_sphere(wm, 0.013, Vector3(0.046, 0.042, 0), brass, 8) # 护手端珠
-	_add_sphere(wm, 0.013, Vector3(-0.046, 0.042, 0), brass, 8)
-	_add_cyl(wm, 0.020, 0.020, 0.012, Vector3(0, 0.030, 0), brass, 10) # 柄首环
-	_add_box(wm, Vector3(0.012, 0.13, 0.012), Vector3(0, 0.125, 0),
-		Color(0.55, 0.58, 0.62)) # 刃面血槽
-	_add_box(wm, Vector3(0.040, 0.115, 0.010), Vector3(0, 0.107, 0), COL.metal) # 刃根段
-	_add_box(wm, Vector3(0.030, 0.075, 0.009), Vector3(0, 0.198, 0), COL.metal) # 刃中段收窄
-	_add_box(wm, Vector3(0.007, 0.165, 0.0105), Vector3(0.0145, 0.132, 0), Color(0.95, 0.97, 0.99))
-	_add_box(wm, Vector3(0.007, 0.165, 0.0105), Vector3(-0.0145, 0.132, 0), Color(0.88, 0.91, 0.95))
-	_add_cyl(wm, 0.001, 0.013, 0.055, Vector3(0, 0.250, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.30)) # 刃尖
+	# 真握短匕: 柄长11cm一拳握满, 柄尾帽-0.075/护手+0.055框住拳,
+	# 刃长约16cm刃尖+0.23 (旧刃23cm像短剑), 刃朝上稍倾对手由腕角定
+	_add_sphere(wm, 0.022, Vector3(0, -0.072, 0), brass, 10) # 柄尾帽（朝腕）
+	_add_cyl(wm, 0.016, 0.018, 0.11, Vector3(0, -0.008, 0), Color(0.14, 0.10, 0.08), 8)
+	for i in 4:
+		_add_cyl(wm, 0.020, 0.020, 0.008, Vector3(0, -0.048 + i * 0.027, 0), Color(0.55, 0.16, 0.12), 8)
+	_add_box(wm, Vector3(0.082, 0.014, 0.028), Vector3(0, 0.055, 0), brass) # 小护手贴食指
+	_add_sphere(wm, 0.013, Vector3(0.043, 0.055, 0), brass, 8)
+	_add_sphere(wm, 0.013, Vector3(-0.043, 0.055, 0), brass, 8)
+	_add_cyl(wm, 0.021, 0.021, 0.012, Vector3(0, 0.043, 0), brass, 10) # 柄首环
+	_add_box(wm, Vector3(0.038, 0.085, 0.010), Vector3(0, 0.104, 0), COL.metal) # 刃根段
+	_add_box(wm, Vector3(0.028, 0.060, 0.009), Vector3(0, 0.164, 0), COL.metal) # 刃中段收窄
+	_add_box(wm, Vector3(0.006, 0.125, 0.0105), Vector3(0.0135, 0.124, 0), Color(0.95, 0.97, 0.99)) # 刃口亮线
+	_add_box(wm, Vector3(0.010, 0.105, 0.011), Vector3(-0.004, 0.118, 0), Color(0.55, 0.58, 0.62)) # 血槽
+	_add_cyl(wm, 0.001, 0.012, 0.045, Vector3(0, 0.208, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.30)) # 刃尖+0.23
 	return wm
 
 ## Issue #10 武器分件: 按顶点色类别拆刃/护手配重/柄/缨四组网格,
@@ -5266,7 +5349,7 @@ func _part_weapon(parent: Node, wm: Merger) -> void:
 			gm.uvs.append(wm.uvs[vi])
 			gm.indices.append(base + k)
 	var mats := {
-		"blade": _pbr_mat("bare_steel", Vector2(1.5, 3.0), Color(1.85, 1.95, 2.05), 0.9),
+		"blade": _pbr_mat("bare_steel", Vector2(1.5, 3.0), Color(1.22, 1.27, 1.33), 0.9),
 		"guard": _pbr_mat("bare_steel", Vector2(2.0, 2.0), Color(1.65, 1.25, 0.68), 0.85),
 		"grip": _pbr_mat("leather", Vector2(2.0, 3.0), Color(0.62, 0.48, 0.38), 0.0),
 		"cloth": _pbr_mat("fabric", Vector2(2.0, 2.0), Color(0.85, 0.30, 0.24), 0.0)}
@@ -5283,56 +5366,58 @@ func _build_weapon_mesh(f: Fighter) -> void:
 	var grip_c := Color(0.20, 0.13, 0.08)
 	var brass := Color(0.72, 0.58, 0.30)
 	match f.weapon:
-		0: # 太刀：长柄缠绳、圆镡、刀身朝上弯曲（反弧明显）、比双手剑略短
-			_add_sphere(wm, 0.026, Vector3(0, -0.125, 0), brass, 10)
-			_add_cyl(wm, 0.018, 0.020, 0.26, Vector3(0, -0.01, 0), Color(0.16, 0.16, 0.24), 8)
-			for i in 6:
-				_add_cyl(wm, 0.022, 0.022, 0.011, Vector3(0, -0.11 + i * 0.04, 0), Color(0.30, 0.26, 0.38), 8)
-			_add_cyl(wm, 0.055, 0.055, 0.014, Vector3(0, 0.125, 0), Color(0.25, 0.22, 0.20), 16) # 圆镡
-			_add_cyl(wm, 0.024, 0.028, 0.035, Vector3(0, 0.150, 0), brass, 10) # 镡上铜套
-			_add_cyl(wm, 0.023, 0.023, 0.016, Vector3(0, 0.105, 0), brass, 10) # 缘头
-			for my in [-0.07, 0.01]:
+		0: # 太刀：长柄缠绳、圆镡、刀身朝上弯曲（刃口凸弧/刀尖回向刀背，不反弯）
+			_add_sphere(wm, 0.027, Vector3(0, -0.195, 0), brass, 10) # 柄头
+			_add_cyl(wm, 0.018, 0.020, 0.34, Vector3(0, -0.03, 0), Color(0.16, 0.16, 0.24), 8) # 长柄-0.20..0.14
+			for i in 8:
+				_add_cyl(wm, 0.022, 0.022, 0.011, Vector3(0, -0.17 + i * 0.04, 0), Color(0.30, 0.26, 0.38), 8)
+			_add_cyl(wm, 0.056, 0.056, 0.014, Vector3(0, 0.145, 0), Color(0.25, 0.22, 0.20), 16) # 圆镡
+			_add_cyl(wm, 0.024, 0.028, 0.035, Vector3(0, 0.170, 0), brass, 10) # 镡上铜套
+			_add_cyl(wm, 0.023, 0.023, 0.016, Vector3(0, 0.125, 0), brass, 10) # 缘头
+			for my in [-0.12, -0.02, 0.06]:
 				_add_sphere(wm, 0.009, Vector3(0, my, 0.019), brass, 8) # 目贯饰
-			for i in 5: # 五段弯刃：向刃口侧（+X）逐段弯，弧度肉眼可见
-				var u := float(i) / 5.0
-				var seg_y := 0.20 + i * 0.145
-				var bend := 0.115 * u * u + 0.012 * u
-				var tilt := -0.20 * u
-				_add_box(wm, Vector3(0.038 - i * 0.004, 0.155, 0.009),
-					Vector3(bend, seg_y, 0), COL.metal, Vector3(0, 0, tilt))
-				_add_box(wm, Vector3(0.008, 0.150, 0.0105),
-					Vector3(bend + 0.018 - i * 0.002, seg_y, 0), Color(0.94, 0.96, 0.98), Vector3(0, 0, tilt))
-			_add_cyl(wm, 0.001, 0.018, 0.12, Vector3(0.135, 0.95, 0), COL.metal, 4, Vector3(0, PI / 4, -0.30), Vector3(1, 1, 0.25))
-			f.sword_tip.position = Vector3(0.16, 1.00, 0) # 总长约1.13 < 双手剑1.49
-		1: # 双手剑：超长柄、大十字护手、宽长刃
-			_add_cyl(wm, 0.040, 0.040, 0.030, Vector3(0, -0.185, 0), brass, 14) # 配重盘
-			_add_sphere(wm, 0.026, Vector3(0, -0.205, 0), brass, 10) # 柄尾帽
-			_add_cyl(wm, 0.020, 0.022, 0.32, Vector3(0, -0.02, 0), grip_c, 10) # 皮革柄 -0.18..0.14
-			for i in 5:
-				_add_cyl(wm, 0.024, 0.024, 0.012, Vector3(0, -0.13 + i * 0.055, 0), Color(0.32, 0.22, 0.13), 8)
-			_add_box(wm, Vector3(0.24, 0.030, 0.05), Vector3(0, 0.145, 0), brass)
-			_add_box(wm, Vector3(0.20, 0.022, 0.04), Vector3(0, 0.128, 0), brass,
-				Vector3(0, 0, 0.10)) # 护手下弯弧
-			_add_box(wm, Vector3(0.052, 0.16, 0.016), Vector3(0, 0.24, 0),
-				Color(0.42, 0.45, 0.48)) # 刃根钝段
-			_add_cyl(wm, 0.026, 0.026, 0.02, Vector3(0, -0.155, 0), brass, 10) # 柄尾环
-			_add_sphere(wm, 0.026, Vector3(0.125, 0.145, 0), brass, 8)
-			_add_sphere(wm, 0.026, Vector3(-0.125, 0.145, 0), brass, 8)
-			_add_box(wm, Vector3(0.062, 1.02, 0.014), Vector3(0, 0.67, 0), COL.metal)
-			_add_box(wm, Vector3(0.011, 0.98, 0.016), Vector3(0.029, 0.67, 0), Color(0.92, 0.95, 0.98))
-			_add_box(wm, Vector3(0.014, 0.88, 0.015), Vector3(-0.005, 0.62, 0), Color(0.55, 0.58, 0.62))
-			_add_cyl(wm, 0.001, 0.032, 0.16, Vector3(0, 1.26, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.25))
-			f.sword_tip.position = Vector3(0, 1.34, 0)
+			for i in 6: # 六段弯刃: 中段向刃口(+X)凸出成弧, 刀尖回向刀背(-X)
+				var u := (float(i) + 0.5) / 6.0
+				var seg_y := 0.215 + i * 0.122
+				var bend := 0.052 * sin(u * PI * 0.82) - 0.010 * u
+				var tilt := lerpf(-0.10, 0.20, u) # 根部顺弧/尖部回弯, 不钩向刃口
+				var bw := 0.040 - i * 0.0035
+				_add_box(wm, Vector3(bw, 0.132, 0.009), Vector3(bend, seg_y, 0), COL.metal, Vector3(0, 0, tilt))
+				_add_box(wm, Vector3(0.007, 0.128, 0.0105), Vector3(bend + bw * 0.5 - 0.002, seg_y, 0), Color(0.94, 0.96, 0.98), Vector3(0, 0, tilt)) # 刃口沿弧
+				_add_box(wm, Vector3(0.009, 0.120, 0.010), Vector3(bend - bw * 0.28, seg_y, 0), Color(0.50, 0.53, 0.57), Vector3(0, 0, tilt)) # 樋血槽
+			_add_cyl(wm, 0.001, 0.016, 0.11, Vector3(0.012, 0.965, 0), COL.metal, 4, Vector3(0, PI / 4, 0.24), Vector3(1, 1, 0.25)) # 切先回向刀背
+			f.sword_tip.position = Vector3(0.0, 1.02, 0)
+		1: # 双手剑（恢复之前模型图样式）：宽刃收尖+血槽、大十字护手下弯、长柄圆盘配重
+			_add_cyl(wm, 0.042, 0.042, 0.032, Vector3(0, -0.185, 0), brass, 14) # 圆盘配重
+			_add_sphere(wm, 0.024, Vector3(0, -0.208, 0), brass, 10) # 柄尾帽
+			_add_cyl(wm, 0.020, 0.022, 0.32, Vector3(0, -0.02, 0), grip_c, 10) # 皮革长柄-0.18..0.14
+			for i in 6:
+				_add_cyl(wm, 0.024, 0.024, 0.011, Vector3(0, -0.145 + i * 0.052, 0), Color(0.32, 0.22, 0.13), 8) # 缠绳环
+			_add_box(wm, Vector3(0.27, 0.030, 0.052), Vector3(0, 0.150, 0), brass) # 十字护手
+			_add_box(wm, Vector3(0.11, 0.024, 0.044), Vector3(0.105, 0.138, 0), brass, Vector3(0, 0, 0.22)) # 护手右端下弯
+			_add_box(wm, Vector3(0.11, 0.024, 0.044), Vector3(-0.105, 0.138, 0), brass, Vector3(0, 0, -0.22)) # 护手左端下弯
+			_add_sphere(wm, 0.027, Vector3(0.142, 0.126, 0), brass, 8) # 护手端珠
+			_add_sphere(wm, 0.027, Vector3(-0.142, 0.126, 0), brass, 8)
+			_add_box(wm, Vector3(0.056, 0.15, 0.017), Vector3(0, 0.24, 0), Color(0.42, 0.45, 0.48)) # 刃根钝段
+			for i in 4: # 宽刃四段收窄 (0.078->0.048), 钢色刃面非荧光棒
+				var bw2 := 0.078 - i * 0.010
+				var seg_y2 := 0.425 + i * 0.215
+				_add_box(wm, Vector3(bw2, 0.225, 0.015), Vector3(0, seg_y2, 0), COL.metal)
+				_add_box(wm, Vector3(0.013, 0.215, 0.0165), Vector3(-0.006, seg_y2, 0), Color(0.48, 0.51, 0.55)) # 中央血槽
+				_add_box(wm, Vector3(0.007, 0.215, 0.016), Vector3(bw2 * 0.5 - 0.002, seg_y2, 0), Color(0.92, 0.95, 0.98)) # 刃口
+				_add_box(wm, Vector3(0.007, 0.215, 0.016), Vector3(-bw2 * 0.5 + 0.002, seg_y2, 0), Color(0.85, 0.88, 0.92))
+			_add_cyl(wm, 0.001, 0.024, 0.17, Vector3(0, 1.33, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.28)) # 剑尖
+			f.sword_tip.position = Vector3(0, 1.42, 0)
 		4: # 双匕首（正握刃朝敌）：右手一把，左手成对一把（见函数尾）
 			wm = _dagger_merger()
-			f.sword_tip.position = Vector3(0, 0.278, 0)
-		5: # 长矛：木杆全长约2.1m，右手后握原点、左手前握+0.58，红缨+叶形矛头
-			_add_cyl(wm, 0.020, 0.023, 2.02, Vector3(0, 0.42, 0), Color(0.16, 0.16, 0.18), 10) # 碳纤维杆
+			f.sword_tip.position = Vector3(0, 0.23, 0)
+		5: # 长矛：右手握尾端-0.26、左手握中段+0.24 (握距50cm)，红缨+叶形矛头
+			_add_cyl(wm, 0.020, 0.023, 1.77, Vector3(0, 0.545, 0), Color(0.16, 0.16, 0.18), 10) # 杆-0.34..1.43
 			for i in 7: # 杆身缠纹/握持标记（前手区更密）
 				_add_cyl(wm, 0.024, 0.024, 0.014, Vector3(0, -0.42 + i * 0.24, 0), Color(0.28, 0.18, 0.10), 8)
-			_add_cyl(wm, 0.027, 0.027, 0.12, Vector3(0, 0.26, 0), Color(0.20, 0.13, 0.08), 8) # 前手握区
-			_add_cyl(wm, 0.027, 0.027, 0.10, Vector3(0, 0.0, 0), Color(0.20, 0.13, 0.08), 8) # 后手握区
-			_add_sphere(wm, 0.030, Vector3(0, -0.60, 0), brass, 10) # 杆尾镦
+			_add_cyl(wm, 0.027, 0.027, 0.14, Vector3(0, 0.24, 0), Color(0.20, 0.13, 0.08), 8) # 前手握中段(+0.24)
+			_add_cyl(wm, 0.027, 0.027, 0.14, Vector3(0, -0.26, 0), Color(0.20, 0.13, 0.08), 8) # 后手握尾端(-0.26)
+			_add_sphere(wm, 0.030, Vector3(0, -0.34, 0), brass, 10) # 杆尾镦
 			_add_cyl(wm, 0.035, 0.016, 0.16, Vector3(0, 1.34, 0), Color(0.62, 0.14, 0.10), 10) # 红缨
 			for i in 5:
 				var ang := TAU * i / 5.0
@@ -5370,19 +5455,15 @@ func _build_weapon_mesh(f: Fighter) -> void:
 	# Issue #10: 取消整图 alpha 贴片, 刃/护手/柄/配重分件建模+PBR
 	# 武器微光刃线（图4 红刃/图3 冷光）：沿刃口一条细发光线，不抢战斗可读
 	var glow_key := "cyan" if (f.is_player or f.display_name == "队友") else ("red" if f.skill == 1 else "amber")
-	var strip_spec: Array = {0: [0.055, 0.58, 0.72, -0.10], 1: [0.036, 0.67, 1.0, 0.0],
-		2: [0.032, 0.44, 0.68, 0.0], 3: [0.032, 0.44, 0.68, 0.0],
-		4: [0.020, 0.14, 0.17, 0.0], 5: [0.030, 1.58, 0.24, 0.0]}[f.weapon]
-	# 荧光刃线加厚到 z=0.028（旧 0.012 被夹在贴皮双面片 z=±0.010 之间看不见，
-	# 荧光没体现的根因）；刃口线+刃脊能量线双细线，克制不光污染
-	var strip := mi(_unit_box(), mat_wpn_glow[glow_key], f.sword,
-		Vector3(strip_spec[0], strip_spec[1], 0), Vector3(0, 0, strip_spec[3]),
-		Vector3(0.007, strip_spec[2], 0.026))
-	strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var spine := mi(_unit_box(), mat_wpn_glow[glow_key], f.sword,
-		Vector3(strip_spec[0] * 0.25, strip_spec[1], 0), Vector3(0, 0, strip_spec[3]),
-		Vector3(0.0035, strip_spec[2] * 0.92, 0.022)) # 刃脊能量线（细于刃口线）
-	spine.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 荧光刃线只留单手剑/剑盾/矛头细线; 太刀/双手剑/匕首刃口亮线已在
+	# 网格内沿刃走, 不再叠直荧光棒盖住刃身弧度与钢色 (旧版像光剑棒)
+	if f.weapon in [2, 3, 5]:
+		var strip_spec: Array = {2: [0.032, 0.44, 0.68, 0.0], 3: [0.032, 0.44, 0.68, 0.0],
+			5: [0.030, 1.58, 0.24, 0.0]}[f.weapon]
+		var strip := mi(_unit_box(), mat_wpn_glow[glow_key], f.sword,
+			Vector3(strip_spec[0], strip_spec[1], 0), Vector3(0, 0, strip_spec[3]),
+			Vector3(0.004, strip_spec[2], 0.013))
+		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var gcore_y: float = {0: 0.125, 1: 0.145, 2: 0.065, 3: 0.065, 4: 0.045, 5: 1.44}[f.weapon]
 	var gcore := mi(_unit_sphere(10), mat_wpn_glow[glow_key], f.sword,
 		Vector3(0, gcore_y, 0), Vector3.ZERO, Vector3(0.020, 0.020, 0.020)) # 护手/套筒能量核心
@@ -5392,9 +5473,6 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			if ch is MeshInstance3D:
 				ch.queue_free()
 		_part_weapon(f.dagger2, _dagger_merger())
-		var strip2 := mi(_unit_box(), mat_wpn_glow[glow_key], f.dagger2,
-			Vector3(0.020, 0.14, 0), Vector3.ZERO, Vector3(0.007, 0.17, 0.026))
-		strip2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		f.dagger2.visible = f.weapon == 4
 
 func _tier_of(xp: int) -> int:
@@ -6649,8 +6727,14 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			p["alz"] = lerpf(float(p["alz"]), -0.55, k)
 			p["flx"] = lerpf(float(p["flx"]), -0.95, k)
 			p["ply"] = PI
-		p["alx"] = lerpf(float(p["alx"]), 0.55, k)
-		p["alz"] = lerpf(float(p["alz"]), -0.40 if f.weapon == 2 else 0.85, k) # 击剑破绽左手仍后侧不甩开
+		if f.weapon == 2: # 破绽护胸手松垂仍在右胸前, 不后甩
+			p["alx"] = lerpf(float(p["alx"]), -0.02, k)
+			p["alz"] = lerpf(float(p["alz"]), 0.30, k)
+			p["flx"] = lerpf(float(p["flx"]), -1.42, k)
+			p["wlx"] = lerpf(float(p["wlx"]), -0.55, k)
+		else:
+			p["alx"] = lerpf(float(p["alx"]), 0.55, k)
+			p["alz"] = lerpf(float(p["alz"]), 0.85, k)
 		p["tz"] = lerpf(float(p["tz"]), 0.22 * sin(t * 9.0 + f.sway_seed), k)
 		p["llx"] = lerpf(float(p["llx"]), 0.55, k)
 		p["lrx"] = lerpf(float(p["lrx"]), -0.65, k)
@@ -6763,17 +6847,17 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		f.pron_r.rotation.y = c["pry"]
 	# 双手武器左手 IK：左掌对准握柄轴（旧版摆角度凑，左掌离柄 0.10–0.20m 悬空，
 	# 是「持剑很怪」最显眼的一处）。CCD 数值求解肩 x/z + 肘 x，目标为柄尾段
-	# （太刀 along=-0.105、双手剑 -0.12，右手在柄首、左手低握柄尾段，双手不重合）。
-	var two_hand: bool = f.weapon <= 1 or f.weapon == 5 # 单手剑击剑后手平衡、剑盾左手持盾、匕首左手空着
+	# （太刀 along=-0.15、双手剑 -0.13、长枪中段 +0.38，双手握距分开不重合）。
+	var two_hand: bool = f.weapon <= 1 or f.weapon == 5 # 单手剑护胸空手、剑盾左手持盾、匕首左手空着
 	if two_hand and fighting and f.draw_k > 0.85 and f.recover_t <= 0.0 \
 			and not (f.attack_t >= 0.0 and f.act_kind in ["kick", "wild"]) \
 			and not (f.react_t >= 0.0 and f.react_kind in ["hit", "stumble", "dodge"]):
-		var along := -0.105 if f.weapon == 0 else (-0.10 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.14)) # Issue #10: 左掌落在可用柄区内; 长矛前手0.14 (0.24 超左臂可达, 掌离杆4.7cm 实测)
+		var along := -0.15 if f.weapon == 0 else (-0.13 if f.weapon == 1 else 0.24) # 太刀左手柄尾段/双手剑左手柄下段/长枪左手握中段+0.24 (右手尾端-0.26, 握距50cm)
 		if f.weapon == 5 and f.attack_t >= 0.0:
 			# 长矛突刺：后手送杆，杆身在前手掌中滑动，前手相对握点后移
 			var aa := clampf(f.attack_t / maxf(f.act_dur, 0.01), 0.0, 1.0)
 			var slide := sin(clampf((aa - 0.30) / 0.34, 0.0, 1.0) * PI)
-			along = lerpf(0.14, 0.08, slide) if f.act_kind in ["spear_thrust", "spear_lanna", "spear_ring", "spear_return"] else 0.20
+			along = lerpf(0.24, 0.18, slide) if f.act_kind in ["spear_thrust", "spear_lanna", "spear_ring", "spear_return"] else 0.30
 		if f.kamae == 2 and f.attack_t < 0.0 and f.weapon == 0:
 			along += 0.035 # 下段手位低、左臂够不到柄尾，握距收窄贴柄优先
 		var target: Vector3 = f.sword.global_position \
@@ -6803,6 +6887,24 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			var tr_f := f.fore_l.transform
 			tr_f.basis = _leg_basis_from_dir(fore_u)
 			f.fore_l.transform = tr_f
+			# 解析 IK 后 CCD 精修掌心到杆上握点 (掌偏移方向与前臂不共线)
+			for _it2 in 24:
+				var palm3: Vector3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
+				if palm3.distance_to(target) < 0.004:
+					break
+				for joint2 in [[f.arm_l, "x"], [f.arm_l, "z"], [f.arm_l, "y"], [f.fore_l, "x"]]:
+					var node2: Node3D = joint2[0]
+					var axis2: String = joint2[1]
+					var base2: float = node2.rotation[axis2]
+					palm3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
+					node2.rotation[axis2] = base2 + 0.03
+					var palm4: Vector3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
+					var jac2 := (palm4 - palm3) / 0.03
+					var denom2 := jac2.length_squared()
+					if denom2 < 0.0001:
+						node2.rotation[axis2] = base2
+						continue
+					node2.rotation[axis2] = base2 + clampf((target - palm3).dot(jac2) / denom2, -0.5, 0.5)
 		else:
 			for _it in 16:
 				var palm: Vector3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
@@ -7160,24 +7262,24 @@ func _dagger_stance(idx: int) -> Dictionary:
 	match idx:
 		1: # 右前左腰 (换手变式): 右拳身前刃低指敌腹, 左拳收左腰
 			return {"tx": 0.30, "ty": -0.20, "tz": 0.0, "hx": -0.12, "hy2": 0.20, "hy": -0.070,
-				"arx": -0.95, "arz": 0.26, "frx": -0.62, "wrx": -0.15, "pry": PI,
-				"alx": -0.30, "alz": -0.42, "flx": -1.25, "wlx": -0.15, "ply": PI,
+				"arx": -0.95, "arz": 0.26, "frx": -0.62, "wrx": -0.55, "pry": PI,
+				"alx": -0.30, "alz": -0.42, "flx": -1.25, "wlx": -0.55, "ply": PI,
 				"llx": -0.52, "lrx": 0.56, "slx": 0.40, "srx": 0.58}
 		2: # 右探左蓄：侧身右臂前探刃尖探距，左拳收左腰随时跟进划
-			return {"tx": 0.16, "ty": -0.38, "tz": -0.03, "hx": -0.04, "hy2": 0.30, "hy": -0.035,
+			return {"tx": 0.16, "ty": -0.55, "tz": -0.03, "hx": -0.04, "hy2": 0.30, "hy": -0.035,
 				"arx": -1.25, "arz": 0.10, "frx": -0.35, "wrx": -0.12, "pry": PI,
-				"alx": -0.30, "alz": -0.42, "flx": -1.25, "wlx": -0.15, "ply": PI,
-				"llx": -0.38, "lrx": 0.50, "slx": 0.38, "srx": 0.52}
+				"alx": -0.30, "alz": -0.42, "flx": -1.25, "wlx": -0.55, "ply": PI,
+				"llx": -0.55, "lrx": 0.50, "slx": 0.38, "srx": 0.52}
 		3: # 左前旋刀：左拳抬左肩侧刃仍指敌旋刀炫技，右拳收腰蓄势
 			return {"tx": 0.06, "ty": 0.14, "tz": -0.03, "hx": 0.02, "hy2": -0.08, "hy": -0.012,
-				"alx": -1.08, "alz": 0.05, "flx": -0.52, "wlx": -0.12, "ply": PI,
-				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.15, "pry": PI,
+				"alx": -1.08, "alz": 0.05, "flx": -0.52, "wlx": -0.55, "ply": PI,
+				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.55, "pry": PI,
 				"llx": -0.30, "lrx": 0.30, "slx": 0.36, "srx": 0.44}
 		_: # 左前右后 (主架势): 左拳胸前刃指敌喉封中线探距, 右拳收
 			# 右腰贴身蓄势 (更靠近自己), 左脚领步; 右手后发先至突刺/划
 			return {"tx": 0.18, "ty": 0.16, "tz": -0.04, "hx": -0.06, "hy2": -0.10, "hy": -0.045,
-				"alx": -1.08, "alz": 0.28, "flx": -0.52, "wlx": -0.15, "ply": PI,
-				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.15, "pry": PI,
+				"alx": -1.08, "alz": 0.28, "flx": -0.52, "wlx": -0.55, "ply": PI,
+				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.55, "pry": PI,
 				"llx": -0.40, "lrx": 0.42, "slx": 0.34, "srx": 0.52}
 
 func _dagger_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float) -> void:
@@ -7219,7 +7321,7 @@ func _dagger_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float) 
 	p["far"] = -float(p["lrx"]) - float(p["srx"]) + 0.12
 
 ## 长矛四架势：中平枪/拦拿架势/花枪绕环/拖枪回马。双手持杆：右手后握
-## 杆尾段、左手前握 +0.38m（IK 贴杆），杆身沿指向、矛头对敌喉胸。
+## 尾端(-0.26)、左手握中段 +0.24m（IK 贴杆），矛头对敌喉胸。
 func _spear_stance(idx: int) -> Dictionary:
 	match idx:
 		1: # 拦拿架势：杆斜封身前，拦外拿内拨开来袭武器后扎
@@ -7237,9 +7339,9 @@ func _spear_stance(idx: int) -> Dictionary:
 				"arx": 0.42, "arz": -0.82, "frx": -0.48, "wrx": -0.70, "pry": 0.0,
 				"alx": -0.55, "alz": 0.55, "flx": -0.85, "wlx": -0.50, "ply": 0.0,
 				"llx": 0.50, "lrx": -0.38, "slx": 0.52, "srx": 0.34}
-		_: # 中平枪：杆平指喉胸，后手贴腰、前手托杆，扎刺一触即发
+		_: # 中平枪：杆平指喉胸，右手握尾端贴腰后收、左手握中段托杆
 			return {"tx": 0.15, "ty": -0.38, "tz": 0.0, "hx": -0.05, "hy2": 0.18, "hy": -0.012,
-				"arx": -0.38, "arz": -0.62, "frx": -1.18, "wrx": -0.40, "pry": PI,
+				"arx": 1.10, "arz": -0.15, "frx": -1.90, "wrx": -1.00, "pry": PI,
 				"alx": -1.20, "alz": 0.16, "flx": -0.28, "wlx": -0.42, "ply": PI,
 				"llx": 0.44, "lrx": -0.44, "slx": 0.48, "srx": 0.34}
 
@@ -7441,47 +7543,46 @@ func _flow_next_stance(f: Fighter, dur := 0.55) -> void:
 	f.kamae_t = rng.randf_range(0.38, 0.62) if f.weapon == 4 else (rng.randf_range(0.45, 0.75) if f.skill == 1 else rng.randf_range(0.35, 0.60)) # 匕首换架势更快；必须短于出招间隔
 
 ## 单手剑击剑四架势：侧身站位（右肩对敌、躯干转开减小受击面）、
-## 持剑手刃尖对敌人、另一手朝后伸展平衡；前腿（右）屈膝、后腿
-## （左）蹬直，攻击胯部向前送弓步突刺。横砍保留，从击剑架势发出。
+## 持剑手刃尖对敌人；前腿（右）屈膝、后腿（左）蹬直，攻击胯部
+## 向前送弓步突刺。横砍保留，从击剑架势发出。
+## Hao 2026-12-20 护胸手: 视觉模型右手 (= 游戏左臂 alx/alz/flx,
+## 持剑手按现有不变) 放身前护住右边胸口悬空、掌心朝自己。
+## 躯干系量测目标: 腕约 (-0.12, 0.28, 0.32), 即右胸前约 14cm
+## 悬空不贴胸; 上臂内收下垂 (alx≈-0.16/alz≈+0.42 肘在肋下),
+## 肘屈 flx≈-1.60 前臂斜上前送, 腕 wlx≈-0.70 指尖斜上、
+## 掌面法线朝躯干 (-Z) 即掌心朝自己, ply≈0.05 不旋腕翻掌。
 func _fencing_stance(idx: int) -> Dictionary:
-	# Issue #7 真正西洋剑 en garde (右手持剑, 非骑士/太刀换模型):
-	# 身体斜侧约 48° (ty=-0.84, 45-70° 区间), 右肩领前、右脚前脚尖朝敌、左脚后横置
-	# (步伐层 L 形), 双膝略弯重心在双脚间; 持剑肘自然弯 (frx=-0.62)
-	# 不夹死不耸肩, 剑尖指敌上身; 左手在后侧自然平衡: 肩下沉、上臂
-	# 靠后下垂 (alx=0.52), 肘微弯 (flx=-0.35), 掌放松低于肩约半米,
-	# 随重心小幅平衡。禁旧版 alx~1.68/alz~1.0/flx~0.92 固定高举反关节
-	# 僵直后甩 (重定向后手过头)。弓步时左臂才自然向后伸展到肩下,
-	# 收势回同一 en garde 不换腿。头颈直立看敌 (hy2 由 _fencing_pose
-	# 按 ty 补偿, 净朝向对敌)。腿角: 负=大腿前伸 (右前 lrx 负/左后 llx 正)。
+	# Issue #7 西洋剑 en garde + Hao 护胸空手 (持剑手不变):
+	# 身体斜侧约 48° (ty=-0.84), 右肩领前、右脚前、左脚后横置,
+	# 双膝略弯重心在双脚间; 持剑肘自然弯, 剑尖指敌上身。
+	# 空手不再后甩平衡, 全程护右胸悬空 (见上量测), 弓步时只
+	# 收紧贴近胸口不后展。收势回同一 en garde 不换腿。
+	# 头颈直立看敌 (hy2 由 _fencing_pose 按 ty 补偿)。
 	match idx:
-		1: # 弓步前压: 胯前送、剑臂伸展、左臂向后自然伸展平衡 (不举过头)
+		1: # 弓步前压: 胯前送、剑臂伸展、护胸手收紧不后展
 			return {"tx": 0.14, "ty": -0.78, "tz": 0.01, "hx": -0.04, "hy2": 0.72, "hy": -0.070,
 				"arx": -1.32, "arz": 0.60, "frx": -0.24, "wrx": -0.08, "pry": PI,
-				"alx": 1.16, "alz": -0.52, "flx": -0.14, "wlx": -0.06, "ply": 0.10,
+				"alx": -0.08, "alz": 0.46, "flx": -1.70, "wlx": -0.76, "ply": 0.05,
 				"llx": 0.78, "lrx": -0.92, "slx": 0.10, "srx": 0.88, "hipfz": 0.14}
-		2: # 高位指喉: 剑手在胸前刃尖指喉, 左手后侧低位平衡
+		2: # 高位指喉: 剑手在胸前刃尖指喉, 护胸手略抬
 			return {"tx": 0.08, "ty": -0.84, "tz": 0.01, "hx": -0.02, "hy2": 0.77, "hy": -0.035,
 				"arx": -1.12, "arz": 0.64, "frx": -0.48, "wrx": -0.26, "pry": PI,
-				"alx": 0.58, "alz": -0.56, "flx": -0.38, "wlx": -0.10, "ply": 0.15,
+				"alx": -0.22, "alz": 0.40, "flx": -1.54, "wlx": -0.66, "ply": 0.05,
 				"llx": 0.54, "lrx": -0.62, "slx": 0.36, "srx": 0.60, "hipfz": 0.05}
-		3: # 低位指腹: 剑手压低刃尖指腹诱敌, 左手后侧低位平衡
+		3: # 低位指腹: 剑手压低刃尖指腹诱敌, 护胸手略沉
 			return {"tx": 0.16, "ty": -0.84, "tz": -0.01, "hx": -0.05, "hy2": 0.77, "hy": -0.055,
 				"arx": -0.88, "arz": 0.62, "frx": -0.58, "wrx": 0.04, "pry": PI,
-				"alx": 0.48, "alz": -0.54, "flx": -0.34, "wlx": -0.08, "ply": 0.15,
+				"alx": -0.10, "alz": 0.44, "flx": -1.66, "wlx": -0.74, "ply": 0.05,
 				"llx": 0.60, "lrx": -0.68, "slx": 0.32, "srx": 0.66, "hipfz": 0.06}
 		_: # 实战姿势 en garde: 斜侧身、右肩领前、剑尖指敌上身,
-			# 左手后侧肩下自然平衡, 双膝略弯重心居中
-			# 肩肘腕局部轴独立校准 (Issue #7): 躯干斜侧 ty=-0.84 后, 敌方向
-			# 在躯干系为右前方, 持剑臂 arz 必须为正 (+0.66) 剑尖才指敌上身
-			# (旧 arz 负值剑尖偏离约 80°); 后手 alz 必须为负 (-0.58) 左手
-			# 才落在身后左后侧肩下 (旧 alz 正值左手绕到身体右侧异常扭转)。
+			# 视觉右手护右胸前悬空掌心朝己, 双膝略弯重心居中
 			return {"tx": 0.10, "ty": -0.84, "tz": 0.01, "hx": -0.03, "hy2": 0.77, "hy": -0.045,
 				"arx": -0.98, "arz": 0.66, "frx": -0.56, "wrx": -0.08, "pry": PI,
-				"alx": 0.52, "alz": -0.58, "flx": -0.34, "wlx": -0.08, "ply": 0.15,
+				"alx": -0.16, "alz": 0.42, "flx": -1.60, "wlx": -0.70, "ply": 0.05,
 				"llx": 0.58, "lrx": -0.66, "slx": 0.34, "srx": 0.62, "hipfz": 0.06}
 
 ## 击剑姿态: en garde 架势流动 + 轻微重心转换 (非弹跳) + 刃尖微晃寻隙;
-## 左手随重心小幅平衡摆动, 头颈直立看敌。进退滑步由步伐层落脚点
+## 护胸手随重心小幅微摆, 头颈直立看敌。进退滑步由步伐层落脚点
 ## 钉地驱动 (前进前脚先/后退后脚先, 见 _apply_gait), 不靠腿角正弦滑。
 func _fencing_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float) -> void:
 	var step := sin(ph)
@@ -7511,11 +7612,11 @@ func _fencing_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float)
 	var micro := 1.0 if master else 1.7
 	p["arx"] = float(p["arx"]) + 0.022 * micro * sin(t * 3.1 + f.sway_seed) # 刃尖微晃
 	p["arz"] = float(p["arz"]) + 0.024 * micro * cos(t * 2.7 + f.sway_seed)
-	# 左手平衡微摆: 上臂/肘/腕小幅随重心, 始终在肩下后侧
-	p["alx"] = float(p["alx"]) + 0.035 * micro * sin(t * 1.6 + f.sway_seed + 0.6)
-	p["alz"] = float(p["alz"]) + 0.020 * micro * cos(t * 1.3 + f.sway_seed)
-	p["flx"] = float(p["flx"]) + 0.045 * micro * sin(t * 1.9 + f.sway_seed + 1.1)
-	p["wlx"] = float(p["wlx"]) + 0.05 * sin(t * 2.3 + f.sway_seed)
+	# 护胸手微摆: 幅度收小, 始终悬在右胸前不贴胸不后甩
+	p["alx"] = float(p["alx"]) + 0.014 * micro * sin(t * 1.6 + f.sway_seed + 0.6)
+	p["alz"] = float(p["alz"]) + 0.010 * micro * cos(t * 1.3 + f.sway_seed)
+	p["flx"] = float(p["flx"]) + 0.018 * micro * sin(t * 1.9 + f.sway_seed + 1.1)
+	p["wlx"] = float(p["wlx"]) + 0.02 * sin(t * 2.3 + f.sway_seed)
 	# 头颈直立看敌: 头 yaw 补偿躯干侧转约 92%, 净朝向对敌不低头不歪头
 	p["hy2"] = clampf(-float(p["ty"]), 0.45, 1.05) * 0.92
 	p["hx"] = -float(p["tx"]) * 0.55
@@ -7668,9 +7769,8 @@ func _knight_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float) 
 
 ## Issue #7 单手剑西洋剑出招姿态 (仅 weapon==2 覆盖): 与骑士刺击收势
 ## 腿角/躯干骑士式彻底分离。共同原则: 剑手先伸、前脚落地、后腿蹬伸
-## 成弓步, 躯干保持斜侧不拧正 (ty 约 -0.92 -> -0.80), 左臂由 en garde
-## 低位平衡自然向后伸展到肩下 (alx 0.52 -> 1.22, flx 微弯), 不高举
-## 不反关节不甩胸前; 收势前脚回撤恢复同一 en garde 不换腿 (右前左后)。
+## 成弓步, 躯干保持斜侧不拧正 (ty 约 -0.92 -> -0.80), 护胸手全程
+## 悬在右胸前掌心朝己, 弓步时只收紧不后展; 收势回同一 en garde。
 ## 各招轨迹不同: 直刺中线伸臂弓步 / 连续刺小幅再伸不收满 / 绕刺剑尖
 ## 小圆绕过对方剑/盾缘 / 牛式高位指喉短刺 (非耳侧蓄力) / 卷杆贴杆
 ## 螺旋压开后刺 / 飞身刺跃步长弓步 / 横斩次要小幅从架势出发回架 /
@@ -7678,10 +7778,10 @@ func _knight_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float) 
 ## 与其他武器完全不变, 只改单手剑姿态轨迹。
 func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: float, rec: float) -> void:
 	var eg := _fencing_stance(0) # en garde 基准 (收势回到这里)
-	# 弓步终点 (直刺): 剑臂伸展肘近直不锁死, 左臂后伸肩下, 深弓步
+	# 弓步终点 (直刺): 剑臂伸展肘近直不锁死, 护胸手收紧, 深弓步
 	var lunge := {"tx": 0.16, "ty": -0.74, "tz": 0.01, "hy": 0.825,
 		"arx": -1.40, "arz": 0.58, "frx": -0.10, "wrx": -0.08,
-		"alx": 1.22, "alz": -0.50, "flx": -0.12, "wlx": -0.05,
+		"alx": -0.06, "alz": 0.48, "flx": -1.74, "wlx": -0.78, "ply": 0.05,
 		"llx": 0.86, "slx": 0.06, "lrx": -1.00, "srx": 0.90, "hipfz": 0.20}
 	var kind := f.act_kind
 	if kind in ["thrust", "fence_remise", "ox", "disengage", "bind_thrust", "fence_flunge"]:
@@ -7702,7 +7802,7 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 		var hit := lunge.duplicate()
 		if kind == "fence_remise": # 连续刺: 不收满再伸, 小弓步快速再刺
 			hit["hy"] = 0.845; hit["lrx"] = -0.88; hit["llx"] = 0.76
-			hit["hipfz"] = 0.15; hit["alx"] = 1.05
+			hit["hipfz"] = 0.15; hit["alx"] = -0.12
 		elif kind == "ox": # 牛式突刺: 高位短刺脸喉, 弓步较浅手更高
 			hit["arx"] = -1.50; hit["frx"] = -0.16; hit["wrx"] = -0.20
 			hit["hy"] = 0.845; hit["lrx"] = -0.90; hit["llx"] = 0.78
@@ -7712,10 +7812,10 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 		elif kind == "bind_thrust": # 卷杆突刺: 螺旋压开后中线刺入, 手位略低
 			hit["arx"] = -1.34; hit["arz"] = 0.62; hit["wrx"] = 0.06
 			hit["hy"] = 0.832
-		elif kind == "fence_flunge": # 飞身刺: 跃步长弓步, 后腿全蹬伸左臂后展
+		elif kind == "fence_flunge": # 飞身刺: 跃步长弓步, 后腿全蹬伸护胸手收紧
 			hit["hy"] = 0.805; hit["lrx"] = -1.08; hit["srx"] = 0.96
 			hit["llx"] = 0.94; hit["slx"] = 0.04; hit["hipfz"] = 0.26
-			hit["alx"] = 1.34; hit["tx"] = 0.20
+			hit["alx"] = -0.04; hit["tx"] = 0.20
 		if strike <= 0.0:
 			for key in prep:
 				if key == "hy":
@@ -7745,7 +7845,7 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 			elif kind == "fence_flunge": # 跃步腾空微升后落地弓步
 				p["hy"] = float(p["hy"]) + 0.055 * sin(strike * PI)
 		else:
-			# 收势: 前脚回撤、剑手收回肘弯、左臂回低位平衡 -> 同一 en garde
+			# 收势: 前脚回撤、剑手收回肘弯、护胸手回悬空位 -> 同一 en garde
 			for key in hit:
 				var to_v := float(eg.get(key, hit[key]))
 				if key == "hy":
@@ -7754,7 +7854,7 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 			p["pry"] = PI
 	elif kind == "slash":
 		# 横斩次要: 从 en garde 小幅横扫 (非骑士大抡), 结束回架势;
-		# 躯干只转到约 -0.35 不拧正过头, 左臂后侧平衡不甩胸前
+		# 躯干只转到约 -0.35 不拧正过头, 护胸手悬右胸前不甩开
 		var mir := f.act_mirror
 		var arz_from := 1.00 if mir > 0.0 else 0.30 # 正手外侧起/反手内侧起
 		var arz_to := 0.20 if mir > 0.0 else 0.98
@@ -7763,7 +7863,7 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 			p["arz"] = lerpf(float(p["arz"]), arz_from, wind)
 			p["frx"] = lerpf(float(p["frx"]), -0.34, wind)
 			p["ty"] = lerpf(float(p["ty"]), -0.96, wind)
-			p["alx"] = lerpf(float(p["alx"]), 0.62, wind)
+			p["alx"] = lerpf(float(p["alx"]), -0.12, wind)
 			p["hy"] = lerpf(float(p["hy"]), 0.862, wind)
 		elif rec <= 0.0:
 			p["arx"] = lerpf(-1.18, -1.24, strike)
@@ -7776,9 +7876,9 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 			p["srx"] = lerpf(0.62, 0.74, strike)
 			p["llx"] = lerpf(0.58, 0.70, strike)
 			p["slx"] = lerpf(0.34, 0.24, strike)
-			p["alx"] = lerpf(0.62, 0.92, strike) # 左臂后展平衡
-			p["alz"] = lerpf(-0.58, -0.50, strike)
-			p["flx"] = lerpf(-0.35, -0.20, strike)
+			p["alx"] = lerpf(-0.12, -0.04, strike) # 护胸手收紧
+			p["alz"] = lerpf(0.42, 0.48, strike)
+			p["flx"] = lerpf(-1.60, -1.72, strike)
 			p["hipfz"] = lerpf(0.06, 0.13, strike)
 		else:
 			p["arx"] = lerpf(-1.24, -0.98, rec)
@@ -7789,11 +7889,11 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 			p["hy"] = lerpf(0.848, 0.860, rec)
 			p["lrx"] = lerpf(-0.82, -0.66, rec)
 			p["llx"] = lerpf(0.70, 0.58, rec)
-			p["alx"] = lerpf(0.92, 0.52, rec)
-			p["flx"] = lerpf(-0.20, -0.35, rec)
+			p["alx"] = lerpf(-0.04, -0.16, rec)
+			p["flx"] = lerpf(-1.72, -1.60, rec)
 			p["hipfz"] = lerpf(0.13, 0.06, rec)
 	elif kind in ["halfsword", "pommel", "feint", "overhead"]:
-		# 近身/试探仍保持侧身右前左后: 只修正躯干/腿/左臂到击剑线,
+		# 近身/试探仍保持侧身: 只修正躯干/腿/护胸手到击剑线,
 		# 右臂轨迹保留各招特征 (半剑左手握刃除外, 不强改握刃手)
 		p["ty"] = lerpf(float(p["ty"]), -0.78, 0.85)
 		p["lrx"] = lerpf(float(p["lrx"]), -0.80, 0.8)
@@ -7801,9 +7901,11 @@ func _fence_act_pose(f: Fighter, p: Dictionary, a: float, wind: float, strike: f
 		p["llx"] = lerpf(float(p["llx"]), 0.66, 0.8)
 		p["slx"] = lerpf(float(p["slx"]), 0.26, 0.8)
 		if kind != "halfsword":
-			p["alx"] = lerpf(float(p["alx"]), 0.78, 0.8)
-			p["alz"] = lerpf(float(p["alz"]), -0.48, 0.8)
-			p["flx"] = lerpf(float(p["flx"]), -0.26, 0.8)
+			p["alx"] = lerpf(float(p["alx"]), -0.14, 0.8)
+			p["alz"] = lerpf(float(p["alz"]), 0.44, 0.8)
+			p["flx"] = lerpf(float(p["flx"]), -1.64, 0.8)
+			p["wlx"] = lerpf(float(p["wlx"]), -0.72, 0.8)
+			p["ply"] = lerpf(float(p["ply"]), 0.05, 0.8)
 		if kind == "overhead": # 单手剑不再高举过顶骑士劈: 降为高位斜切
 			p["arx"] = maxf(float(p["arx"]), -1.95)
 	# 头颈直立看敌 (所有单手剑出招)
@@ -7978,7 +8080,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				p["llx"] = lerpf(-0.44, -0.78, strike)
 				p["slx"] = lerpf(0.38, 0.10, strike)
 				if f.weapon == 2:
-					p["alx"] = lerpf(0.38, 0.85, strike) # 左臂后甩配平
+					p["alx"] = lerpf(-0.16, -0.06, strike) # 护胸手收紧
 			else:
 				p["arx"] = lerpf(-1.52, -0.72, rec)
 				p["frx"] = lerpf(-0.06, -0.72, rec)
@@ -7987,13 +8089,15 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				p["hy"] = lerpf(0.84, 0.875, rec)
 				p["lrx"] = lerpf(0.85, 0.40, rec)
 				p["llx"] = lerpf(-0.78, -0.44, rec)
-			if f.weapon == 2: # 击剑弓步突刺：胯部向前送、后腿蹬直、后手朝后拉满平衡
+			if f.weapon == 2: # 击剑弓步突刺：胯部向前送、后腿蹬直、护胸手悬右胸前
 				var lk := strike if rec <= 0.0 else 1.0 - rec
 				p["hipfz"] = lerpf(0.06, 0.20, lk)
 				p["ty"] = lerpf(-0.88, -0.62, lk) # 侧身不转正，右肩领刺
-				p["alx"] = lerpf(1.68, 1.90, lk)
-				p["alz"] = lerpf(1.00, 0.98, lk)
-				p["flx"] = lerpf(0.92, 1.05, lk) # 非执剑手抬起在头部附近平衡
+				p["alx"] = lerpf(-0.16, -0.06, lk)
+				p["alz"] = lerpf(0.42, 0.48, lk)
+				p["flx"] = lerpf(-1.60, -1.74, lk) # 护胸手掌心朝己
+				p["wlx"] = lerpf(-0.70, -0.78, lk)
+				p["ply"] = 0.05
 				if rec <= 0.0 and strike > 0.0:
 					p["lrx"] = lerpf(-0.74, -1.02, strike) # 右前腿深弓步
 					p["srx"] = lerpf(0.64, 0.82, strike)
@@ -8040,12 +8144,14 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				if horiz:
 					p["alx"] = lerpf(0.55, -0.30, rec)
 					p["alz"] = lerpf(0.95, 0.55, rec)
-			if f.weapon == 2: # 横砍从击剑架势发出：胯前压、后手朝后平衡不甩到身前
+			if f.weapon == 2: # 横砍从击剑架势发出：胯前压、护胸手悬右胸前
 				var sk := strike if rec <= 0.0 else 1.0 - rec
 				p["hipfz"] = lerpf(0.06, 0.16, sk)
-				p["alx"] = lerpf(1.68, 1.84, sk)
-				p["alz"] = lerpf(1.00, 0.99, sk)
-				p["flx"] = lerpf(0.92, 1.02, sk) # 非执剑手头部附近平衡
+				p["alx"] = lerpf(-0.16, -0.04, sk)
+				p["alz"] = lerpf(0.42, 0.48, sk)
+				p["flx"] = lerpf(-1.60, -1.72, sk) # 护胸手掌心朝己
+				p["wlx"] = lerpf(-0.70, -0.76, sk)
+				p["ply"] = 0.05
 				p["lrx"] = lerpf(-0.74, -0.88, sk) # 右脚在前压步横砍
 				p["llx"] = lerpf(0.64, 0.84, sk) # 左脚在后蹬地
 		"overhead": # 屋顶劈：高举过顶→踏步劈下，单手发力盾护身
@@ -8248,7 +8354,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			p["srx"] = maxf(0.0, sin(run_ph - 0.7)) * 1.1 + 0.1
 			p["hx"] = 0.30
 		"dagger_stab": # 双匕交刺 (左前右后): 左前手虚刺探距, 右后手蓄势突刺, 收势回左前右后
-			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
+			p["wlx"] = -0.52; p["wrx"] = -0.52; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
 				p["alx"] = lerpf(float(p["alx"]), -0.95, wind) # 左前手探敌
 				p["alz"] = lerpf(float(p["alz"]), 0.28, wind)
@@ -8282,7 +8388,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				p["tx"] = lerpf(0.40, 0.20, rec)
 				p["hy"] = lerpf(0.79, 0.84, rec)
 		"dagger_slash", "dagger_hamstring": # 双匕双划/割腱 (左前右后): 左前封线, 右后手横划过中线, 左前手跟进反划
-			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
+			p["wlx"] = -0.52; p["wrx"] = -0.52; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
 				p["alx"] = lerpf(float(p["alx"]), -0.95, wind) # 左前手封线
 				p["alz"] = lerpf(float(p["alz"]), 0.30, wind)
@@ -8318,7 +8424,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				p["tx"] = lerpf(0.32, 0.20, rec)
 				p["hy"] = lerpf(0.79, 0.84, rec)
 		"dagger_lunge", "dagger_slide": # 后手突袭/贴杆滑入 (左前右后): 左前探敌封线, 右后手箭步突入上挑腹胸
-			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
+			p["wlx"] = -0.52; p["wrx"] = -0.52; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
 				p["alx"] = lerpf(float(p["alx"]), -1.10, wind) # 左前手探敌封线
 				p["alz"] = lerpf(float(p["alz"]), 0.15, wind)
@@ -8362,7 +8468,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			p["alx"] = -1.05 - 0.42 * fl # 左反相：右收左刺
 			p["alz"] = 0.05 + 0.30 * sin(a * PI * 6.0 + PI + 1.2)
 			p["flx"] = -0.60 + 0.45 * fl
-			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
+			p["wlx"] = -0.52; p["wrx"] = -0.52; p["pry"] = PI; p["ply"] = PI
 			p["ty"] = 0.38 * sin(a * PI * 6.0 + 0.6) # 拧腰带双手
 			p["tx"] = 0.34
 			p["hy"] = 0.80 - 0.025 * absf(fl)
@@ -8374,7 +8480,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			p["ty"] = -0.30 + a * TAU
 			p["arx"] = -1.32; p["arz"] = 0.72; p["frx"] = -0.28
 			p["alx"] = -1.32; p["alz"] = -0.55; p["flx"] = -0.28 # 双刃同高外扫
-			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
+			p["wlx"] = -0.52; p["wrx"] = -0.52; p["pry"] = PI; p["ply"] = PI
 			p["tx"] = 0.28
 			p["hy"] = 0.82 + 0.10 * sin(a * PI)
 			p["llx"] = -0.45 + 0.45 * sin(a * TAU)
@@ -8385,7 +8491,7 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			var air3 := sin(clampf(a / 0.80, 0.0, 1.0) * PI)
 			p["hy"] = 0.78 + 0.30 * air3
 			p["ty"] = -0.65 + a * PI * 1.35
-			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
+			p["wlx"] = -0.52; p["wrx"] = -0.52; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
 				p["arx"] = lerpf(float(p["arx"]), -0.55, wind) # 双拳收腰蓄势跃起
 				p["arz"] = lerpf(float(p["arz"]), 0.50, wind)
@@ -8679,29 +8785,29 @@ func _guard_pose(f: Fighter, p: Dictionary, kind: String, k: float) -> void:
 				g["arz"] = 0.62; g["ty"] = 0.44; g["alz"] = 0.42
 	if f.weapon == 2:
 		# Issue #7 击剑格挡: 简洁内外线拨挡 (quarte 内线/sixte 外线),
-		# 剑尖留敌附近及时回刺, 无大幅挥砍/背剑/双手转圈; 左手后侧
-		# 肩下平衡 (alx~0.6), 躯干保持斜侧, 头直立看敌。上劈才举剑
+		# 剑尖留敌附近及时回刺, 无大幅挥砍/背剑/双手转圈; 护胸手
+		# 悬右胸前掌心朝己, 躯干保持斜侧, 头直立看敌。上劈才举剑
 		# 过头封顶, 且手不贴头旁甩。
 		match dir:
 			"overhead":
 				g = {"arx": -1.78, "arz": 0.55, "frx": -0.92, "wrx": 0.18, "pry": PI,
-					"alx": 0.66, "alz": -0.50, "flx": -0.30, "wlx": -0.10,
+					"alx": -0.14, "alz": 0.44, "flx": -1.62, "wlx": -0.72, "ply": 0.05,
 					"tx": 0.04, "ty": -0.76, "tz": 0.02, "hy": -0.035, "hx": 0.04, "hipfz": 0.04}
 			"left": # 内线 quarte: 剑身小幅内拨, 尖仍指敌
 				g = {"arx": -1.10, "arz": 0.42, "frx": -0.52, "wrx": -0.10, "pry": PI,
-					"alx": 0.56, "alz": -0.54, "flx": -0.34, "wlx": -0.08,
+					"alx": -0.14, "alz": 0.44, "flx": -1.62, "wlx": -0.72, "ply": 0.05,
 					"tx": 0.10, "ty": -0.80, "tz": -0.01, "hy": -0.035, "hx": -0.03, "hipfz": 0.05}
 			"right": # 外线 sixte: 剑身小幅外拨, 尖仍指敌
 				g = {"arx": -1.10, "arz": 0.82, "frx": -0.52, "wrx": -0.10, "pry": PI,
-					"alx": 0.56, "alz": -0.54, "flx": -0.34, "wlx": -0.08,
+					"alx": -0.14, "alz": 0.44, "flx": -1.62, "wlx": -0.72, "ply": 0.05,
 					"tx": 0.10, "ty": -0.88, "tz": 0.01, "hy": -0.035, "hx": -0.03, "hipfz": 0.05}
 			"low": # 低位下压拨挡 (septime 方向), 尖回指腹胸
 				g = {"arx": -0.92, "arz": 0.50, "frx": -0.64, "wrx": -0.02, "pry": PI,
-					"alx": 0.52, "alz": -0.54, "flx": -0.34, "wlx": -0.08,
+					"alx": -0.14, "alz": 0.44, "flx": -1.62, "wlx": -0.72, "ply": 0.05,
 					"tx": 0.16, "ty": -0.82, "tz": 0.0, "hy": -0.045, "hx": -0.04, "hipfz": 0.05}
 			_: # thrust 中线小拨: 剑尖偏开中线少许即回刺位
 				g = {"arx": -1.12, "arz": 0.60, "frx": -0.50, "wrx": -0.10, "pry": PI,
-					"alx": 0.56, "alz": -0.54, "flx": -0.34, "wlx": -0.08,
+					"alx": -0.14, "alz": 0.44, "flx": -1.62, "wlx": -0.72, "ply": 0.05,
 					"tx": 0.10, "ty": -0.84, "tz": 0.01, "hy": -0.035, "hx": -0.03, "hipfz": 0.06}
 		if parry: # 拨挡幅度克制: 只偏开来袭线, 剑尖不离敌身
 			g["arz"] = float(g["arz"]) + (-0.16 if dir in ["left", "thrust"] else 0.16)
@@ -8742,7 +8848,8 @@ func _guard_pose(f: Fighter, p: Dictionary, kind: String, k: float) -> void:
 			g[bk] = lerpf(float(g.get(bk, base[bk])), float(base[bk]), 0.55)
 	var pry_t := float(g.get("pry", 0.0))
 	p["pry"] = lerpf(float(p["pry"]), pry_t, k) # 刃口按方向朝敌
-	p["ply"] = lerpf(float(p["ply"]), pry_t, k)
+	# 单手剑护胸手掌心朝己 ply≈0.05, 不跟剑刃滚转翻掌
+	p["ply"] = lerpf(float(p["ply"]), 0.05 if f.weapon == 2 else pry_t, k)
 	g.erase("pry")
 	for key in g:
 		if key == "hy":
@@ -8813,7 +8920,7 @@ func _react_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				p["alx"] = lerpf(-0.90, -1.15, k)
 				p["alz"] = lerpf(-0.45, -0.70, k)
 				p["flx"] = lerpf(-0.80, -0.65, k)
-				p["wlx"] = -0.12
+				p["wlx"] = -0.36
 				p["ply"] = PI
 			p["hy"] = float(p["hy"]) - 0.085 * k
 			p["llx"] = lerpf(float(p["llx"]), 0.42, k)
@@ -8837,7 +8944,7 @@ func _react_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				p["alx"] = lerpf(-0.90, -1.35, k)
 				p["alz"] = lerpf(-0.45, -0.70, k)
 				p["flx"] = lerpf(-0.80, -0.55, k)
-				p["wlx"] = -0.12
+				p["wlx"] = -0.36
 				p["ply"] = PI
 			p["llx"] = lerpf(float(p["llx"]), 0.65, k)
 			p["lrx"] = lerpf(float(p["lrx"]), -0.70, k)
@@ -9466,7 +9573,7 @@ func _start_act(f: Fighter, kind: String, counter := false) -> void:
 			else:
 				f.kamae = 1
 		"halfsword", "pommel":
-			f.act_dur = 0.50 if kind == "halfsword" else 0.44
+			f.act_dur = 0.50 if kind == "halfsword" else 0.30
 			f.act_hit_at = f.act_dur * 0.52
 		"shield_bash":
 			f.act_dur = 0.50
@@ -10143,7 +10250,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		defender.guard_side = float(incoming["side"])
 		defender.react_kind = "parry"
 		defender.react_t = 0.0
-		defender.react_dur = 0.30 if defender.style == 2 else 0.40 # 死守恢复更快
+		defender.react_dur = 0.30 if defender.style == 2 else 0.30 # 死守恢复更快
 		_pose(defender, 0.08, false)
 		_cut_trail(attacker)
 		_emit_guard_sparks(attacker, defender, "parry", 1.0, inc_dir)
@@ -10177,7 +10284,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		defender.guard_side = float(incoming["side"])
 		defender.react_kind = "block"
 		defender.react_t = 0.0
-		defender.react_dur = 0.33 if defender.style == 2 else 0.44
+		defender.react_dur = 0.33 if defender.style == 2 else 0.30
 		var shield_guard: bool = defender.weapon == 3 or kind in ["shield_bash", "shield_charge"]
 		_pose(defender, 0.08, false)
 		_cut_trail(attacker)
@@ -11573,7 +11680,7 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 				if f.ai_t <= 0.0 and f.attack_t < 0.0 and f.recover_t <= 0.0:
 					f.ai_t = rng.randf_range(0.7, 1.3)
 					if f.style != 2 and not f.reposition and f.probe_cd <= 0.0 and f.attack_cd > 0.55 and dist > 1.7 and dist < 3.4 \
-							and rng.randf() < ((0.80 if f.style == 1 else 0.40) if f.skill == 1 else 0.30):
+							and rng.randf() < ((0.80 if f.style == 1 else 0.30) if f.skill == 1 else 0.30):
 						f.probe_cd = rng.randf_range(2.2, 3.6)
 						_start_act(f, "spear_flower" if f.weapon == 5 else "feint")
 						if f.weapon == 5:
