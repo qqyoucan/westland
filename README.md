@@ -9,6 +9,33 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-grab2 — 主角手部开合 morph (Grip_L/R)
+
+Hao 附件 Westland-548c17a1.zip: cyberpunk-character-grip.glb
+替换主角 cyberpunk-character-optimized (同 24 骨/mesh/UV/权重/
+走跑动画, 仅追加两组 POSITION morph Grip_L/Grip_R, 解剖左右:
+L=左义体手=游戏右手持械, R=右裸手=游戏左手; CC0 AI-assisted
+许可同 grab1, 对照图 screenshots/grip2-reference.png)。
+队友 hooded-rogue 不动。仅 visual_adapter: 遍历 blend shape
+名字找索引 (count=2), 按持握状态驱动 (收刀放松 0.18/单手剑
+后手 0.30/双手握柄 0.95/持械手 1.0/双匕转刀松指同步, 拔收
+平滑过渡, 不全局握拳); 持械手手骨平移吸附柄轴校准掌心接触
+(本模型手长 ~23cm, 包柄中心腕下 ~11cm; 偏移钳制 7.5cm,
+袖口遮盖, 不硬旋转手腕)。main.gd/48 招/判定/操作/建筑未动,
+不重制人体/手指骨骼。
+验证 Xvfb: 手部近景 放松/单手剑/双手大剑/双匕 x 正侧背
+screenshots/grip2-contact.png 亲眼核对 (手指在柄处弯曲包柄,
+大剑右手偏护手/左手掌心托握为 morph 与姿态上限, 如实标注);
+--grip-audit-demo exit=0 failures=0 (23 PASS, 掌距右手
+0.2-1.6cm/左手双手类 0.2-1.4cm, grab1 为 failures=9 掌距
+3.3-7.6cm 超标); --fencing-demo exit=0 正式战斗 101 帧+
+五武器回归, GIF screenshots/grip2-combat.gif。
+托管包 export/hosting-grab2 替换同一 slug
+kuang-ye-yu-jin-godotxiao-yang 不重新 share; 增量包
+westland-increment-grab2.zip 解压到项目根目录。
+已知: morph 近景局部不自然 (拇指/指节), iPad 真机未测
+不宣称流畅。下一步: Hao 验收后转玩法/NPC 社会/势力/剧情。
+
 ## v2026.12.20-grab1 — Grab3D CC0 两模型主角/队友
 
 Hao 附件 Westland.zip: cyberpunk-character-optimized.glb

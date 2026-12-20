@@ -59,7 +59,12 @@ const ROCKET_HAND_CALIB := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3(1
 # 匪徒深色夹克男04 / 商贩平民女 / 守卫军人女 / 工人 / 医生 / 平民男04。
 # 军警仅罕见旧文明遗迹精锐储备, 非默认近战人物。
 # Grab3D CC0 候选 (Hao 附件 Westland.zip, AI-assisted 见 license):
-# 主角 cyberpunk / 队友 hooded-rogue; 24 骨无指骨, 静态手掌。
+# 主角 cyberpunk / 队友 hooded-rogue; 24 骨无指骨。
+# grab2 (Hao 附件 Westland-548c17a1.zip): 主角换手部开合版
+# cyberpunk-character-grip (同 24 骨/mesh/UV/权重, 仅追加两组
+# POSITION morph Grip_L/Grip_R, 解剖左右: L=左义体手=游戏右手
+# 持械手, R=右裸手=游戏左手; 0=展开 0.5=半握 1=闭合候选),
+# 按持握状态驱动, 不重制人体/手指骨骼; 队友 hooded-rogue 不动。
 const GRAB_BONE := {
 	"hips": "Hips", "spine": "Spine", "chest": "Spine02", "head": "Head",
 	"larm": "RightArm", "lfore": "RightForeArm", "lhand": "RightHand",
@@ -69,7 +74,7 @@ const GRAB_BONE := {
 }
 const GRAB_HAND_CALIB := Basis(Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1))
 const GRAB_MODELS := {
-	"grab_cyber": "cyberpunk-character-optimized",
+	"grab_cyber": "cyberpunk-character-grip",
 	"grab_rogue": "hooded-rogue-optimized",
 }
 const ROCKET_MODELS := {
@@ -122,6 +127,9 @@ var finger_idx := {} # Issue #10: "index1-1" 等 -> bone idx
 var finger_axis := {} # Issue #10: bone idx -> rest 局部 flex_axis (逐关节缓存)
 var faction := "town" # legion/barbarian/town, 由 team 派发不按 body_type
 var grip_cur := Vector2(0.25, 0.25) # 左右手当前握紧度 (平滑) # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
+var blend_mesh: MeshInstance3D # grab2 手部开合 morph 所在网格 (无则 null)
+var grip_blend_idx := {} # "Grip_L"/"Grip_R" -> blend shape 索引 (遍历名字找, 不写死)
+var hand_snap := [Vector3.ZERO, Vector3.ZERO] # grab2 左右手柄校准偏移 (世界, 上帧已施加量)
 # 审计: 实际被权威时钟驱动过的招式 / 手脚贴合误差
 var acts_seen := {}
 var last_act := ""
@@ -427,6 +435,13 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m2 := mi as MeshInstance3D
 		part_nodes[m2.name] = m2
+		# grab2: 发现 Grip_L/Grip_R 形态键 (实际 get_blend_shape_count=2)
+		if m2.get_blend_shape_count() > 0 and m2.mesh:
+			for bi in m2.mesh.get_blend_shape_count():
+				var bname: String = str(m2.mesh.get_blend_shape_name(bi))
+				if bname in ["Grip_L", "Grip_R"]:
+					blend_mesh = m2
+					grip_blend_idx[bname] = bi
 		if (m2.name.begins_with("Abdominal") or m2.name.begins_with("Belt")
 				or m2.name.begins_with("Hip pouch") or m2.name.begins_with("Utility")):
 			m2.visible = false # 小件减 draw call (游戏距离不可见), 剪影件保留
@@ -452,6 +467,9 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 					_mat_cache[cache_key] = null
 			if _mat_cache[cache_key]:
 				m2.material_override = _mat_cache[cache_key]
+	if not grip_blend_idx.is_empty():
+		print("[visual] grip blend shapes=", grip_blend_idx,
+			" count=", blend_mesh.get_blend_shape_count())
 	# 骨骼映射与 rest 姿态
 	for k in bone_map:
 		idx[k] = sk.find_bone(bone_map[k])
@@ -876,6 +894,8 @@ func update_from_fighter(f: Node3D) -> void:
 	var hand_calib_l: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]])
 	_set_basis("rhand", _auth_basis(f, f.pron_r) * hand_calib_r, desired)
 	_set_basis("lhand", _auth_basis(f, f.pron_l) * hand_calib_l, desired)
+	if blend_mesh:
+		_snap_hands_to_grip(f)
 	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
 	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
 	_apply_fingers(f)
@@ -895,6 +915,46 @@ func update_from_fighter(f: Node3D) -> void:
 		hand_err_n += 1
 	var foot_world: Vector3 = sk.global_transform * sk.get_bone_global_pose(idx["lfoot"]).origin
 	foot_err_max = maxf(foot_err_max, foot_world.distance_to(f.foot_l.global_position))
+
+## grab2 握柄校准 (仅形态键主角, 视觉层): 腕 IK 够不到权威 pron
+## 时掌心离柄轴 2-9cm (grab1 审计), 手指卷在柄外悬空。持械手
+## 手骨沿"掌心估计->柄轴最近点"平移贴柄 (钳制 7.5cm, 袖口/义体
+## 腕关节遮盖), 使 morph 卷指真正包住柄; 不改武器挂点/判定/
+## 48 招, 不硬旋转手腕。非持械/收刀时偏移归零 (拔收平滑由
+## draw_k 门控 + 偏移逐帧重算)。hand_snap 记上帧已施加量,
+## 计算时扣除防自激振荡。
+func _snap_hands_to_grip(f: Node3D) -> void:
+	var drawn: float = clampf(float(f.get("draw_k")), 0.0, 1.0)
+	var w: int = int(f.get("weapon"))
+	for si in 2: # 0=游戏左手 1=游戏右手
+		var key := "lhand" if si == 0 else "rhand"
+		var hi: int = idx[key]
+		var holding: bool = drawn > 0.85 and (si == 1 or w in [0, 1, 4, 5])
+		var offset := Vector3.ZERO
+		if holding:
+			var pron: Node3D = f.pron_l if si == 0 else f.pron_r
+			var blade: Node3D = f.dagger2 if (si == 0 and w == 4) else f.sword
+			if blade:
+				# 本模型手长 ~23cm, 掌心/卷指包柄中心在腕下 ~11cm
+				# (顶点统计 centroid 腕下 13cm), 非权威掌偏移 7.5cm
+				var palm_auth: Vector3 = pron.global_position \
+					+ pron.global_transform.basis * Vector3(0, -0.11, 0.01)
+				var wrist: Vector3 = sk.global_transform \
+					* sk.get_bone_global_pose(hi).origin - hand_snap[si]
+				var palm: Vector3 = wrist + (palm_auth - pron.global_position)
+				var axis: Vector3 = blade.global_transform.basis.y.normalized()
+				var rel: Vector3 = palm - blade.global_position
+				var along := clampf(rel.dot(axis), -0.22, 0.45)
+				offset = (blade.global_position + axis * along) - palm
+				if offset.length() > 0.075:
+					offset = offset.normalized() * 0.075
+		hand_snap[si] = offset
+		# 世界偏移 -> 骨骼空间 (含 cm 0.01 缩放) -> 父骨局部
+		var par := sk.get_bone_parent(hi)
+		var par_basis: Basis = sk.get_bone_global_pose(par).basis if par >= 0 else Basis.IDENTITY
+		var local_off: Vector3 = par_basis.inverse() \
+			* (sk.global_transform.basis.inverse() * offset)
+		sk.set_bone_pose_position(hi, sk.get_bone_rest(hi).origin + local_off)
 
 ## Issue #10 手指握姿: 放松半屈 / 单手握剑 / 双手握柄 / 盾握持。
 ## 握紧度由 draw_k 与武器类型决定并平滑 (拔刀收刀过渡), 指节骨
@@ -921,6 +981,16 @@ func _apply_fingers(f: Node3D) -> void:
 		else:
 			target_r = lerpf(target_r, 0.30, release)
 	grip_cur = grip_cur.lerp(Vector2(target_l, target_r), 0.45)
+	# grab2 形态键驱动 (仅主角义体佣兵有): grip_cur.x=游戏左手
+	# =解剖右裸手->Grip_R, grip_cur.y=游戏右手持械=解剖左义体
+	# ->Grip_L。映射按说明: 收刀放松 0.18, 单手剑后手自然 ~0.29,
+	# 双手握柄 ~0.96, 持械手 1.0 (0.7~1 区间, 不全局永久握拳);
+	# 拔/收刀由 draw_k 目标 + grip_cur 平滑过渡, 转刀松指同步。
+	if blend_mesh and grip_blend_idx.size() == 2:
+		var bl := func(g: float) -> float:
+			return 0.18 + 0.82 * pow(clampf((g - 0.22) / 0.78, 0.0, 1.0), 1.2)
+		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_L"], bl.call(grip_cur.y))
+		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_R"], bl.call(grip_cur.x))
 	# 逐武器指节弯曲: 匕首细柄卷紧, 长矛粗杆略松, 单手剑食指伸直贴护手
 	# (击剑捏握), 剑盾左手握盾把横杆卷紧, 双手剑/太刀中卷
 	var curl_scale: float = {0: 1.0, 1: 0.97, 2: 0.94, 3: 0.94, 4: 1.10,
