@@ -9,6 +9,47 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-clothingrebuild1 — Character V3 Clothing Rebuild (独立服装)
+
+Polish1 美术验收不通过后按 Hao 细则重做: 停用人体表面挤出服装,
+改用 MakeHuman 官方 CC0 系统资产包 (makehuman_system_assets_cc0.zip
+sha256 b542127a..., 每件 .mhclo/.mhmat 头注明 CC0) 真实独立网格:
+male_casualsuit02 长袖上衣+长裤 / shoes03 完整黑靴 / short04 短发 /
+young_asian_male 皮肤。tools/rebuild_clothing_v3.py: 服装顶点位置=
+.mhclo 三个原始 hm08 人体顶点 (asian/caucasian-male-young 各 0.5
+同锁定人体) 重心混合 + mhclo offset 按 x/y/z_scale 参考距缩放;
+权重=同一重心混合原始人体权重转现有 45 骨; 再经与锁定人体相同
+逐骨 rest 重定向进游戏姿态。禁止索引直套减面人体、禁加厚、禁缩
+人体: 骨架节点/IBM 与 Polish1 逐项一致 (脚本校验), 皮肤位置未动。
+body masking: suit+boots 的 mhclo delete_verts 转移到减面皮肤
+(最近原始顶点) + 几何距离/肩缝补充, 遮挡面组独立 "Skin masked"
+761 三角装备状态隐藏, --show-masked-body 可恢复。第一阶段只有
+短发+长袖+长裤+完整靴, 无盔甲/背包/围巾/绑带装饰, 只一名角色,
+main.gd/48 招/判定/操作/Buildings1 未动, 旧模型保留回退
+(backup/pre-clothing-rebuild-2026-12-20/)。
+总三角 9996 -> 9097 (<=10000): 可见皮肤 2273 + 遮挡 761 +
+服装 3274 + 靴 1748 + 发 801 + 眼 240。贴图 1024: 服装自带
+diffuse/normal/AO 派生 (去橙色 logo/条纹, 低饱和灰褐旧布),
+靴皮革, 发 alpha-scissor, 真皮肤 diffuse (不再叠顶点色)。
+源数据: MH_DIR=/tmp/mh (base.obj 8e761e66.../default_weights.mhw
+0f3641d6.../双 target), MH_SYS=/tmp/mhassets/sys (系统包解压);
+改 GLB 后 godot --headless --import。
+
+验证 (Xvfb 软件渲染 960x540, 0 脚本错误): --idle-demo fail=0
+(呼吸/走跑/拔刀战斗收刀, ik 腕 3.7mm/踝 10.5mm/鞋底 -10..-3mm);
+--fencing-demo exit=0 正式自动战斗 101 帧; --p0-demo 20 次死亡
+重生 failures=0; --buildings-demo failures=0; --grip-audit-demo
+failures=2 (单手剑右掌距 3.8cm/剑盾 2.8cm 既存, 六武器/双匕转刀/
+大剑握持其余 pass)。同 demo/光照/机位新旧对比
+screenshots/clothingrebuild-compare.png (正/侧/背/俯, 头皮肩背
+小腿无露肤), 战斗 GIF screenshots/clothingrebuild-combat.gif
+(51 帧正式自动战斗)。已知: 肩缝极端姿态仍可能小肤斑, 脸低模,
+手部近景偏白, 单手剑/剑盾掌距既存超标, iPad 真机未测不宣称流畅。
+托管包 export/hosting-clothingrebuild (pck 41.2MB, 12 分片重组
+校验一致) 替换 slug kuang-ye-yu-jin-godotxiao-yang, 公开链接不
+重新 share; 二进制增量包 westland-increment-clothingrebuild.zip
+(<=25MB, 解压到项目根目录)。
+
 ## v2026.12.20-charv3polish1 — Character V3 Polish (锁定人体局部增量)
 
 基础技术验收通过后锁定人体不重建: 骨架 45 骨/IBM/原 16 网格权重/

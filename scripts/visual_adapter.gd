@@ -203,9 +203,15 @@ static func skin_mat(body: String) -> StandardMaterial3D:
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
 	# diffuse 为近白肤质变化图, 肤色/唇色走顶点色 (不双重压暗)
-	m.albedo_texture = _tex("res://assets/pbr/skin/skin_" + body + "_diffuse.png")
-	m.albedo_color = Color(0.80, 0.78, 0.76) # 压过曝, 肤色顶点色承担色相
-	m.vertex_color_use_as_albedo = true
+	if body == "v3male":
+		# Clothing Rebuild: MakeHuman CC0 young_asian_male 真皮肤贴图
+		# (原 UV), 不再叠顶点色双重压暗
+		m.albedo_texture = _tex(PBR_DIR + "charv3/skin_diffuse.jpg")
+		m.albedo_color = Color(0.74, 0.72, 0.70)
+	else:
+		m.albedo_texture = _tex("res://assets/pbr/skin/skin_" + body + "_diffuse.png")
+		m.albedo_color = Color(0.80, 0.78, 0.76) # 压过曝, 肤色顶点色承担色相
+		m.vertex_color_use_as_albedo = true
 	m.normal_enabled = true
 	m.normal_texture = _tex("res://assets/pbr/skin/skin_" + body + "_normal.png")
 	m.normal_scale = 0.55
@@ -259,7 +265,51 @@ static func detail_mat(kind: String) -> StandardMaterial3D:
 	_mat_cache[key] = m
 	return m
 
+## Clothing Rebuild (MakeHuman CC0 独立网格): 服装/靴/发用资产自带
+## diffuse/normal/AO 派生 1024 贴图 (tools/rebuild_clothing_v3.py),
+## 低饱和灰褐, 不走 atlas/挤出壳材质。
+static func cloth_rebuild_mat(kind: String) -> StandardMaterial3D:
+	var key := "clothrebuild|" + kind
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex(PBR_DIR + "charv3/" + kind + "_diffuse." +
+		("png" if kind == "hair" else "jpg"))
+	m.albedo_color = Color(0.92, 0.90, 0.88)
+	m.roughness = 0.88
+	m.metallic = 0.0
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if kind == "suit":
+		m.normal_enabled = true
+		m.normal_texture = _tex(PBR_DIR + "charv3/suit_normal.jpg")
+		m.normal_scale = 0.45
+		_apply_orm(m, PBR_DIR + "charv3/suit_orm.png")
+		m.roughness = 1.0
+	elif kind == "boots":
+		m.normal_enabled = true
+		m.normal_texture = _tex(PBR_DIR + "leather_normal.jpg")
+		m.normal_scale = 0.45
+		_apply_orm(m, PBR_DIR + "leather_orm.png")
+		m.roughness = 1.0
+		m.uv1_scale = Vector3(2.0, 2.0, 1)
+	elif kind == "hair":
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		m.alpha_scissor_threshold = 0.26
+		m.albedo_color = Color(0.78, 0.76, 0.74)
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.roughness = 0.72
+	_mat_cache[key] = m
+	return m
+
 func _equip_material(mesh_name: String) -> Material:
+	if mesh_name == "Garment suit":
+		return cloth_rebuild_mat("suit")
+	if mesh_name == "Boots":
+		return cloth_rebuild_mat("boots")
+	if mesh_name == "Hair" and body_type == "v3male":
+		return cloth_rebuild_mat("hair")
+	if mesh_name == "Skin masked":
+		return skin_mat(body_type)
 	if mesh_name.begins_with("Strap") or mesh_name.begins_with("Pouch"):
 		return detail_mat("strap")
 	if mesh_name.begins_with("Wrap") or mesh_name.begins_with("Scarf") \
@@ -425,9 +475,15 @@ func set_equipment(set_id: int) -> void:
 	for hn in role_head_nodes:
 		(hn as MeshInstance3D).visible = equip_set != 1
 	if part_nodes.has("Hair"):
-		# 女长发标准甲盔外可见 (辨识度), 轻装全露, 重甲藏盔内
+		# 女长发标准甲盔外可见 (辨识度), 轻装全露, 重甲藏盔内;
+		# v3male 本轮无盔, 短发常显防露头皮
 		(part_nodes["Hair"] as MeshInstance3D).visible = \
-			equip_set == 1 or (equip_set == 0 and body_type in ["female", "v3male"])
+			body_type == "v3male" or equip_set == 1 \
+			or (equip_set == 0 and body_type == "female")
+	if part_nodes.has("Skin masked"):
+		# body masking: 装备状态下遮挡面组隐藏, --show-masked-body 恢复
+		(part_nodes["Skin masked"] as MeshInstance3D).visible = \
+			"--show-masked-body" in OS.get_cmdline_user_args()
 	match equip_set:
 		0:
 			show.call(helm + chest + shoulder + limbs, true)
