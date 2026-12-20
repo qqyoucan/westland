@@ -2,12 +2,148 @@
 
 ## 项目规矩（Hao 2026-12-20 定）
 
-1. 每次开发更新同步 GitHub `qqyoucan/westland`，提交注明：版本号、修改内容、测试结果、已知问题、下一步计划，并更新本 README。
+1. 开发更新是否同步 GitHub `qqyoucan/westland` 由 Hao 每次选择（2026-12-20 新规矩，暂停自动上传）；上传时提交注明版本号、修改内容、测试结果、已知问题、下一步计划，并更新本 README。
 2. 新增/修改的二进制资产单独做增量资产包，不重复全打包。
 3. 完成 GitHub Issues 技术任务后，更新对应任务状态（评论反馈结果/测试数据/未解决项）。
 4. 每轮开发前检查 GitHub Issues；ChatGPT 负责技术支持/代码审查/技术验收，Muse 负责主要开发/整合/发布。
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
+
+## v2026.12.20-nav1 — 分层 navmesh/楼梯屋顶通行/raycast 落点 (Issue #1) + 删双塔
+
+未托管未推 GitHub (先截图/GIF 给 Hao 确认, 是否上传由 Hao 当次选择)。
+正式玩法基准不变: 点击移动/点敌人自动战斗/48 招判定伤害时钟未改,
+无摇杆。仅新增跨层规则: 高度差 >1.1m 不出招 (够不着), 跨层沿
+nav 路径追击/走位。
+
+修改内容:
+- 分层 navmesh (scripts/main.gd 分层导航段): 6 层可走面各自栅格化
+  (地面 3641 / 楼梯1 52 / 露台 46 / 楼梯2 52 / 天桥 36 / 屋顶 178
+  自由节点), 层间只经 5 个 portal (楼梯口/天桥口) 连接, A* 寻路 +
+  视线拉直 (跨高差/两楼梯间不斜切, 保留楼梯中线与露台落点)。
+  路线: 地面 -> 左栋现成外楼梯 -> 露台 (y2.85) -> 新增外挂楼梯
+  (模块 Stair_3m_Rise, 露台南侧) -> 天桥 (桥面/栏杆/支柱, 新增
+  几何) -> 屋顶 (y5.7) -> 原路返回。楼梯减速 0.52, 双脚各贴
+  支撑面高度, 支撑判定/边缘下落/防卡死/掉层重寻路齐全。
+- 点击改物理 raycast 真落点: StaticBody3D 简化碰撞体 (layer 2,
+  可走面 6 + 墙体 47), 点地面/楼梯/露台/屋顶去对应层, 点墙体/
+  屋顶障碍按高度带吸附最近可达点 (净空 > 碰撞半径)。点敌人
+  优先接战不变; raycast 未命中回退原地面平面投射。
+- 建筑简化碰撞: 47 个 OBB (6 程序化房屋/6 摊位/掩体/残墙/平台/
+  废墟柱/车骸/城墙/门柱/篝火/左右 GLB 楼体/走廊/屋顶障碍/支柱)
+  xz 推挤, 按高度层过滤 (屋顶上不被楼体推出, 露台不穿墙),
+  替代旧两栋 GLB AABB 推挤。地面可走北界放宽到城墙前 (z-11.9)。
+- Hao 追加删双塔: 原版谷仓样中世纪双塔 (圆塔身/锥顶/塔影/塔灯)
+  删除, 换细钢门柱 + 青色霓虹边撑门梁/「余烬市集」招牌; 塔的
+  碰撞/导航引用一并清除 (只剩门柱小碰撞), 截图
+  screenshots/nav_gate_no_towers.png 确认无残留。
+
+测试结果 (Xvfb 软件渲染 960x540, --nav-demo, 软件 FPS 约 2 不代表真机):
+- 自动断言 35 PASS / 0 FAIL, 退出码 0: 5 条路径 (地面->屋顶
+  27.5m / 屋顶->地面 / 地面->露台 / 敌人跨层追击路径 / 地面绕
+  掩体) 逐段采样断言不穿墙 (blocked=0)、全程有支撑、不跳层
+  (max_sample_dy<=0.134); 6 项 raycast 落点层断言 (露台/屋顶/
+  楼梯1/楼梯2/地面/右栋屋顶吸附地面); 真实点击全程实走
+  点墙吸附->露台->屋顶->地面返回, 逐帧审计层高连续/不进墙
+  (violations=0), 六层全 visited; 返回地面点敌人自动战斗
+  回归掉血 (hp 215->约176, 多招命中格挡反击)。
+- GIF screenshots/nav-traversal.gif (90 帧实走录制压缩),
+  接触表 screenshots/nav-contact.png (城门无双塔/点墙/露台/
+  屋顶/返回/战斗), 单图 nav_*.png。
+- 回归 --real-demo 真实自动战斗跑通退出码 0, 无脚本错误
+  (仅软件 GL 退出泄漏警告, 既有)。
+
+已知问题:
+- 右栋模块建筑楼梯与走廊错位且隔城墙, 屋顶/走廊不可达, 点击
+  吸附城墙南侧地面 (如实标注, 未硬接假路径); 左栋为完整路线。
+- 台阶平台 (东北/西北) 简化为障碍不可站; 摊位/掩体等不可攀爬。
+- 敌人跨层追击已接路径跟随, 本轮以路径断言验证, 未做敌人
+  上楼实录; 战斗中被挤下露台/屋顶会坠落地面 (无坠落伤害)。
+- 西侧建筑群走廊窄, 点击西侧目标可能绕行较远 (navmesh 按
+  障碍净空如实绕行); 生活 NPC 仍走原直线作息不走 nav。
+- 真机 FPS/触摸手感未测, 不宣称流畅; 软件渲染帧时大, 低帧率
+  大步切角已做支撑贴合/防卡死, 真机 60fps 步长更小。
+
+下一步: Hao 看 GIF/接触表确认路线与删塔效果; 点头后托管试玩
+回收真机手感; 后续可接右栋走廊/屋顶 (需改楼梯位置或加外挂梯)、
+敌人上楼实录、台阶平台可站。
+
+## v2026.12.20-atlas-orm1 — 角色 atlas + ORM 打包 + texel 密度统一 (任务B)
+
+未托管未推 GitHub (父级统一推)。正式玩法基准不变: 点击移动/点敌人
+自动战斗/48 招判定伤害时钟未改, 无摇杆。回退 backup/pre-atlas-orm-2026-12-20/。
+
+模型 UV 现状 (实测 GLB, 如实标注):
+- WastelandWarrior.glb 与 WastelandWarrior_uv.glb 均为 28 个蒙皮网格,
+  全部带 TEXCOORD_0, 无一部位缺 UV (城镇/模块 GLB 499/163 prim
+  同样全带 UV)。原版 UV 为逐部位 0..1 归一化; _uv 版 (现行) 为
+  tools/make_uv_glb.py 前投影: 甲片类 norm 映射贴图子区, 服装/靴/
+  腰带类世界尺度平铺 2.4 uv/m。原始密度极不统一: uv/m x 向
+  胸甲 1.58 / 肩甲 4.24 / 胫甲 6.85 / 面罩 4.22 / 服装 2.4, 且
+  各向异性大 (胫甲 x6.85/y2.69, 面罩 x4.22/y6.67); 前投影使侧面/
+  背面 z 向塌陷拉伸 (checker 背面服装格子横向拉长即此, 非 atlas
+  引入, 根治需重做展开 UV, 本轮不改 GLB)。
+- 代码配件 (天线/宽檐/兜帽/背包 Box/Cylinder) 用图元原始 UV 0..1;
+  Thin visor light 走源自发光材质不进 atlas。
+
+修改内容:
+- 角色 atlas (tools/make_atlas_orm.py 可复现生成): player/enemy/npc
+  各一张 1024 diffuse (assets/pbr/atlas/atlas_<role>_diffuse.png,
+  现有 CC0 素材按部位区域拼: paint 448x512 / helm 288x512 /
+  steel 288x512 / leather 256x256 / rubber 256x512 / cloth 320x320 /
+  visor 192x192, 势力 tint 烘入), normal/ORM 三角色共用同一布局
+  (atlas_normal.png / atlas_orm.png, tint 不影响故不存三份)。
+  visual_adapter.gd 按部位 UV 区域采样: uv1_scale/offset 把部位
+  原始有界 UV 映射进 atlas 子区域 (scripts/atlas_layout.gd 生成表,
+  左右件 UV 范围不同逐件算, 如 Chest plate -1/1 offset 差 0.30)。
+  texture_repeat 关闭 + 子区域内缩 8px gutter 防 mip 跨区渗色。
+- texel density 统一: 子区域像素 = 部位世界尺寸 x 1500 tex/m
+  (钳制于区域内: 头盔 x 向 1478, 面甲 1148, 腰带 698 为仅有例外,
+  腰带/腹甲/腰包现隐藏), 各向异性被子区域宽高比纠正。例:
+  胸甲 uv1_scale (0.928,0.824), 肩甲 (0.346,0.606), 胫甲
+  (0.214,0.544), 前臂 (0.345,0.327), 头盔 (0.415,0.538),
+  面罩 (0.348,0.220), 靴 (0.507,0.610)。全表见
+  assets/pbr/atlas/atlas_layout.json。
+- 连续服装例外 (说明): Continuous 服装是世界尺度平铺 UV
+  (u -1.38..3.72 / v 0.29..3.72), 进 atlas 区域会毁掉 repeat
+  且密度崩塌, 故保留 fabric 平铺材质 + fabric_orm.png,
+  uv1_scale 0.6104 = 同一 1500 tex/m 目标换算, 与 atlas 统一。
+  配件布/钢采样 atlas cloth/steel 区域子块。
+- ORM 打包: 11 类 assets/pbr/<cat>_orm.png (512, R=AO G=rough
+  B=metal, 无损 PNG, 读回逐像素校验; 源 ao/rough/metal 为 JPG,
+  PNG 只保证此后不再有损)。金属掩膜不再走 JPG: visual_adapter
+  与 main.gd _pbr_mat 全部改 ORM, 通道 ao=RED / roughness=GREEN /
+  metallic=BLUE (ao_texture_channel 等), 导入 compress/mode=0
+  无损 + mipmap。旧 *_ao/_rough/_metal.jpg 不再被代码引用 (保留
+  文件作源)。atlas_orm 源 512 放大至 1024 布局, 有效密度减半。
+- checker 演示改沿用每部位自己的 uv1_scale/offset (旧版全员
+  0.35 只能看原始密度差): 密度统一时棋盘格世界尺寸处处一致。
+  --pbr-demo 新增肩/肘/膝 checker 近景 + atlas 肩近景机位。
+
+测试结果 (Xvfb 软件渲染 960x540, --pbr-demo=d, wall_fps 约 1.4
+不代表真机):
+- 接触表 screenshots/atlas-orm-contact.png (atlas 正/侧/背三角色,
+  checker 正/侧/背 + 肩/肘/膝近景, atlas 肩近景, 真实战斗,
+  atlas 图面); 真实自动战斗 GIF screenshots/atlas-orm-combat.gif
+  (22 帧, 正常 AI 非摆拍)。
+- 战斗回归 7 秒: slash/thrust/feint/overhead/shield_bash/
+  shield_whirl 多招, parry/block/counter/guard_break 触发,
+  player_hp 100->58, 0 脚本错误; draw_calls 404, prims 221k
+  (与 cc0pbr1 的 403-411 同量级, atlas 未增加 draw call)。
+- 新增纹理: ORM 11 张 + atlas 5 张共约 9.1MB (PNG 无损代价,
+  旧 JPG 掩膜约 0.9MB; 托管 pck 将相应增大, 父级统一处理)。
+
+已知问题:
+- 前投影 UV 侧/背面拉伸仍在 (checker 肩侧/背面可见), atlas
+  只统一了正面密度与各向异性; 根治需重新展开 GLB UV。
+- 1500 tex/m 低于旧平铺的 4000-17000 tex/m, 近景材质细节变软
+  (换取统一与单图集); 服装 fabric 平铺周期由 14cm 变 68cm,
+  图案尺度变大, 待 Hao 真机判断是否回调目标密度。
+- NPC 背包/敌人旗布区图案仍偏粗粒; 肘部近景机位偏 torso,
+  前臂在画面左侧。真机 FPS/手感未测, 不宣称流畅。
+
+下一步: Hao 看接触表/GIF 点头后由父级托管+推 GitHub; 按反馈
+调目标密度/tint; 后续 GLB 重展开 UV 根治侧面拉伸。
 
 ## v2026.12.20-cc0pbr1 — 真实 CC0 PBR 材质 + 灰绿氛围 (Issue #8)
 

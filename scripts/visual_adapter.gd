@@ -74,65 +74,100 @@ static func _tex(path: String) -> Texture2D:
 		_tex_cache[path] = load(path)
 	return _tex_cache[path]
 
-## PBR 材质工厂 (共享缓存): diffuse sRGB + normal OpenGL + rough/AO/metal
-## 线性灰度。roughness/metallic 标量与贴图相乘: 涂漆甲 metallic=0.9 但
-## metal 掩膜涂漆区=0/刮擦露钢区=1, 故涂漆面实际非金属、露钢处金属。
-static func pbr_mat(cache_key: String, pbr_name: String, tint: Color,
-		metallic: float, uv_scale: float, rough_mul := 1.0) -> StandardMaterial3D:
-	if _mat_cache.has(cache_key):
-		return _mat_cache[cache_key]
+## ORM 通道接入: R=AO G=rough B=metal (无损 PNG, tools/make_atlas_orm.py)。
+## 金属掩膜不再走 JPG。ao/rough/metal 共用同一张 ORM 纹理, 靠
+## *_texture_channel 选通道 (RED=0 GREEN=1 BLUE=2)。
+static func _apply_orm(m: StandardMaterial3D, orm_path: String) -> void:
+	var orm := _tex(orm_path)
+	m.ao_enabled = true
+	m.ao_texture = orm
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	m.roughness_texture = orm
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.metallic_texture = orm
+	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+
+const AtlasLayout := preload("res://scripts/atlas_layout.gd")
+const ATLAS_DIR := "res://assets/pbr/atlas/"
+
+## 角色 atlas 材质 (任务B): player/enemy/npc 各一张 1024 diffuse
+## (CC0 素材按部位区域拼 + 势力 tint 烘入), normal/ORM 三角色共用
+## 同一布局。部位原始 UV 有界, uv1_scale/offset 把它映射进 atlas
+## 子区域; 子区域像素 = 世界尺寸 * 1500 tex/m, 各部位密度统一且
+## 原始 UV 各向异性 (如胫甲 uv/m x6.85/y2.69) 被子区域宽高比纠正。
+## texture_repeat 关闭防跨区域环绕渗色, 子区域内缩 gutter 防 mip 渗色。
+static func atlas_mat(role_name: String, part: String) -> StandardMaterial3D:
+	var key := "atlas|" + role_name + "|" + part
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var t: Array = AtlasLayout.PART_UV[part]
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = _tex(PBR_DIR + pbr_name + "_diffuse.jpg")
+	m.albedo_texture = _tex(ATLAS_DIR + "atlas_" + role_name + "_diffuse.png")
+	m.normal_enabled = true
+	m.normal_texture = _tex(ATLAS_DIR + "atlas_normal.png")
+	m.normal_scale = 0.85
+	m.roughness = 1.0
+	m.metallic = t[4] # 与 ORM B 通道相乘: 涂漆区掩膜 0 非金属, 露钢区金属
+	_apply_orm(m, ATLAS_DIR + "atlas_orm.png")
+	m.set("texture_repeat", 0) # DISABLED: atlas 区域采样不环绕
+	m.uv1_scale = Vector3(t[0], t[1], 1)
+	m.uv1_offset = Vector3(t[2], t[3], 0)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_mat_cache[key] = m
+	return m
+
+## 连续服装是世界尺度平铺 UV (u -1.38..3.72 / v 0.29..3.72, 2.4/m),
+## 进 atlas 区域会毁掉 repeat 且密度崩塌, 故保留 fabric 平铺材质;
+## uv1_scale 按同一 1500 tex/m 目标换算 (0.6104), 与 atlas 部位统一。
+static func garment_mat(role_name: String) -> StandardMaterial3D:
+	var key := "garment|" + role_name
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex(PBR_DIR + "fabric_diffuse.jpg")
+	m.albedo_color = ROLE_TINT[role_name].cloth
+	m.normal_enabled = true
+	m.normal_texture = _tex(PBR_DIR + "fabric_normal.jpg")
+	m.normal_scale = 0.85
+	m.roughness = 1.0
+	m.metallic = 0.0
+	_apply_orm(m, PBR_DIR + "fabric_orm.png")
+	m.set("texture_repeat", 1) # ENABLED 平铺
+	var gs: float = AtlasLayout.GARMENT_UV1_SCALE
+	m.uv1_scale = Vector3(gs, gs, 1)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_mat_cache[key] = m
+	return m
+
+## 配件 (Box/Cylinder 原始 UV 0..1) 采样 atlas 布/钢区域中央子块
+static func acc_mat(role_name: String, kind: String, tint: Color,
+		metallic: float) -> StandardMaterial3D:
+	var key := "acc|" + role_name + "|" + kind + "|" + tint.to_html()
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var t: Array = AtlasLayout.ACC_CLOTH if kind == "cloth" else AtlasLayout.ACC_STEEL
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex(ATLAS_DIR + "atlas_" + role_name + "_diffuse.png")
 	m.albedo_color = tint
 	m.normal_enabled = true
-	m.normal_texture = _tex(PBR_DIR + pbr_name + "_normal.jpg")
+	m.normal_texture = _tex(ATLAS_DIR + "atlas_normal.png")
 	m.normal_scale = 0.85
-	m.roughness = rough_mul
-	m.roughness_texture = _tex(PBR_DIR + pbr_name + "_rough.jpg")
+	m.roughness = 1.0
 	m.metallic = metallic
-	m.metallic_texture = _tex(PBR_DIR + pbr_name + "_metal.jpg")
-	m.ao_enabled = true
-	m.ao_texture = _tex(PBR_DIR + pbr_name + "_ao.jpg")
-	m.set("texture_repeat", 1) # TextureRepeat.ENABLED
-	m.uv1_scale = Vector3(uv_scale, uv_scale, 1)
+	_apply_orm(m, ATLAS_DIR + "atlas_orm.png")
+	m.set("texture_repeat", 0)
+	m.uv1_scale = Vector3(t[0], t[1], 1)
+	m.uv1_offset = Vector3(t[2], t[3], 0)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_mat_cache[cache_key] = m
+	_mat_cache[key] = m
 	return m
 
 func _equip_material(mesh_name: String) -> Material:
-	var t: Dictionary = ROLE_TINT[role]
-	# 部位 -> (PBR 类, tint, metallic, uv 平铺) 甲片 2-3 次平铺保 texel 密度
-	var cat := ""
-	var pbr := ""
-	var tint: Color = t.paint
-	var metallic := 0.0
-	var uv := 2.0
-	if mesh_name.begins_with("Chest plate") or mesh_name.begins_with("Abdominal") \
-			or mesh_name.begins_with("Shoulder shell") \
-			or mesh_name.begins_with("Shin guard") or mesh_name.begins_with("Thigh armor"):
-		cat = "paint"; pbr = "painted_metal"; metallic = 0.9; uv = 2.5
-	elif mesh_name.begins_with("Fitted helmet"):
-		cat = "helm"; pbr = "painted_metal"; tint = t.paint.darkened(0.18)
-		metallic = 0.9; uv = 2.0
-	elif mesh_name.begins_with("Forearm vambrace") or mesh_name.begins_with("Chest trim") \
-			or mesh_name.begins_with("Shin marking") or mesh_name.begins_with("Belt buckle"):
-		cat = "steel"; pbr = "bare_steel"
-		tint = t.paint.lerp(Color(0.95, 0.96, 0.98), 0.72) # 裸钢带一点势力色
-		metallic = 0.85; uv = 2.0
-	elif mesh_name.begins_with("Angular mask"):
-		cat = "mask"; pbr = "leather"; tint = t.leather.darkened(0.25); uv = 1.6
-	elif mesh_name.begins_with("Continuous"):
-		cat = "cloth"; pbr = "fabric"; tint = t.cloth; uv = 3.0
-	elif mesh_name.begins_with("Boot"):
-		cat = "rubber"; pbr = "rubber"; tint = Color(0.30, 0.30, 0.29); uv = 1.8 # 橡胶靴哑光无反光
-	elif mesh_name.begins_with("Utility belt") or mesh_name.begins_with("Hip pouch"):
-		cat = "leather"; pbr = "leather"; tint = t.leather; uv = 1.8
-	elif mesh_name.begins_with("Recessed visor"):
-		cat = "visor"; pbr = "bare_steel"; tint = Color(0.16, 0.17, 0.19)
-		metallic = 0.6; uv = 1.0
-	if cat == "":
-		return null # Thin visor light 等走源材质 (保留自发光)
-	return pbr_mat(role + "|" + cat, pbr, tint, metallic, uv)
+	if mesh_name.begins_with("Continuous"):
+		return garment_mat(role)
+	if AtlasLayout.PART_UV.has(mesh_name):
+		return atlas_mat(role, mesh_name)
+	return null # Thin visor light 等走源材质 (保留自发光)
 
 ## f: main.gd Fighter (旧关节代理); role_name: player/npc/enemy
 func setup(f: Node3D, role_name: String) -> void:
@@ -198,14 +233,13 @@ func setup(f: Node3D, role_name: String) -> void:
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
 ## NPC 兜帽+背包卷。低面数共享材质, 远距离靠剪影辨认势力。
 func _add_role_accessories() -> void:
-	var dark := pbr_mat("acc|dark", "bare_steel", Color(0.30, 0.31, 0.33), 0.7, 1.5)
+	var dark := acc_mat(role, "steel", Color(0.30, 0.31, 0.33), 0.7)
 	var accent := StandardMaterial3D.new()
 	accent.albedo_color = Color(0.1, 0.8, 0.9) if role == "player" else Color(0.85, 0.2, 0.14)
 	accent.emission_enabled = true
 	accent.emission = accent.albedo_color
 	accent.emission_energy_multiplier = 1.6
-	var cloth := pbr_mat("acc|cloth|" + role, "fabric",
-		Color(0.80, 0.72, 0.55) if role == "npc" else Color(0.62, 0.42, 0.36), 0.0, 2.0)
+	var cloth := acc_mat(role, "cloth", Color(0.58, 0.53, 0.45), 0.0) # tint 已烘进 atlas 布区, 再压暗去噪
 	var head_att := BoneAttachment3D.new()
 	head_att.bone_name = BONE["head"]
 	sk.add_child(head_att)

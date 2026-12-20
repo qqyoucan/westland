@@ -329,6 +329,7 @@ var visual_adapters := {} # Fighter -> VisualAdapter
 var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
 var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
 var integrated_demo := false # 原版玩法+新美术整合验收录制
+var nav_demo := false # Issue #1 分层导航验收: raycast 点击 地面->楼梯->露台->屋顶->地面 + 战斗回归
 var _glb_mat_cache := {} # 源材质 -> 去重副本 (遮挡材质不再逐面复制)
 # 节流计时
 var sun_accum := 1.0
@@ -365,6 +366,16 @@ class Fighter:
 	var speed := 4.3
 	var state := "idle" # idle / move / combat / dead
 	var move_target := Vector3.ZERO
+	# ---- 分层导航 (Issue #1): 当前层/支撑高度/nav 路径 ----
+	var nav_y := 0.0
+	var nav_layer := 0
+	var nav_vy := 0.0
+	var nav_path := PackedVector3Array()
+	var nav_path_i := 0
+	var nav_target_layer := 0
+	var nav_repath_t := 0.0
+	var nav_stuck_t := 0.0
+	var nav_last_pos := Vector3.ZERO
 	var reposition := false # 战斗走位：保持对战架势朝敌移动到点击点（非逃跑）
 	var reposition_target := Vector3.ZERO
 	var opponent: Fighter = null
@@ -680,11 +691,16 @@ func _pbr_mat(pbr_name: String, repeat := Vector2.ONE, tint := Color.WHITE,
 	m.normal_texture = load(base + "_normal.jpg")
 	m.normal_scale = 0.9
 	m.roughness = 1.0
-	m.roughness_texture = load(base + "_rough.jpg")
+	# ORM 无损 PNG: R=AO G=rough B=metal, 金属掩膜不再走 JPG (任务B)
+	var orm: Texture2D = load(base + "_orm.png")
+	m.roughness_texture = orm
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 	m.metallic = metallic
-	m.metallic_texture = load(base + "_metal.jpg")
+	m.metallic_texture = orm
+	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
 	m.ao_enabled = true
-	m.ao_texture = load(base + "_ao.jpg")
+	m.ao_texture = orm
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	m.set("texture_repeat", 1)
 	m.uv1_scale = Vector3(repeat.x, repeat.y, 1)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -1130,6 +1146,7 @@ func _ready() -> void:
 	carry_demo = "--carry-demo" in args
 	balance_demo = "--balance-demo" in args
 	integrated_demo = "--integrated-demo" in args
+	nav_demo = "--nav-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args)
@@ -1144,7 +1161,7 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1154,6 +1171,7 @@ func _ready() -> void:
 	_build_audio()
 	_build_environment()
 	_build_town()
+	_nav_build() # Issue #1 分层 navmesh + 物理 raycast 碰撞体 (城镇建成后)
 	player = _make_fighter(true, "你", Color(0.15, 0.23, 0.30), Color(0.16, 0.14, 0.12), COL.skin)
 	player.team = 0
 	player.skill = player_skill
@@ -1186,6 +1204,7 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_milestone")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_fencing")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_pbr")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_nav")
 		print("[demo] start quality=", QUALITY_NAMES[quality])
 
 func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
@@ -1313,7 +1332,7 @@ func _update_town_npcs(delta: float) -> void:
 			visual_adapters[f].update_from_fighter(f)
 		_update_weapon_carry(f, delta)
 		if f.blob and f.blob.visible:
-			f.blob.global_position = Vector3(f.global_position.x, 0.06, f.global_position.z)
+			f.blob.global_position = Vector3(f.global_position.x, f.nav_y + 0.06, f.global_position.z)
 			f.blob.global_rotation = Vector3.ZERO
 
 func _refresh_fighters() -> void:
@@ -1834,6 +1853,16 @@ func _glb_buildings_main() -> void:
 		ol.omni_attenuation = 1.6
 		neon_lights.append(ol)
 	_register_glb_occluder(town, AABB(Vector3(-10.6, 0, -17.3), Vector3(8.2, 5.6, 5.4)))
+	# Issue #1 分层导航简化碰撞: 左栋楼体/楼梯下空间/屋顶障碍
+	_nav_solid(-6.5, -14.5, 4.3, 2.95, 0.0, 0.0, 5.7) # 左栋楼体 (露台/屋顶在其外/上)
+	_nav_solid(-2.51, -9.0, 0.62, 1.55, 0.0, 0.0, 2.85, [NAV_GROUND]) # 外楼梯下不可钻
+	_nav_solid(-3.48, -15.07, 0.88, 0.88, 0.0, 5.7, 7.4) # 屋顶维修棚
+	_nav_solid(-8.93, -16.5, 1.46, 0.38, 0.0, 5.7, 6.45) # 屋顶种植床西
+	_nav_solid(-5.07, -16.5, 0.65, 0.38, 0.0, 5.7, 6.45) # 屋顶种植床东
+	_nav_solid(-6.5, -13.94, 1.05, 0.35, 0.0, 5.7, 6.5) # 屋顶餐桌
+	_nav_solid(-9.35, -17.05, 0.4, 0.22, 0.0, 5.7, 6.4) # 屋顶通风口
+	_nav_solid(-6.5, -17.05, 0.4, 0.22, 0.0, 5.7, 6.4)
+	_nav_solid(-3.65, -17.05, 0.4, 0.22, 0.0, 5.7, 6.4)
 	var kit := Node3D.new()
 	add_child(kit)
 	var bx := 6.5
@@ -1859,36 +1888,570 @@ func _glb_buildings_main() -> void:
 	_kit_module_main(kit, "Outdoor_Table_Benches", Vector3(bx + 0.4, 6.2, bz - 0.9))
 	_kit_module_main(kit, "Wall_Condenser", Vector3(bx + 3.6, 4.6, bz + 0.3))
 	_kit_module_main(kit, "Outdoor_Table_Benches", Vector3(bx - 3.4, 0.12, bz + 1.9))
+	# Issue #1: 露台->屋顶外挂楼梯 (模块楼梯, 低端东/高端西, 露台南侧) + 天桥
+	_kit_module_main(kit, "Stair_3m_Rise", Vector3(-1.9, 2.64, -9.85), -90)
+	var steel_c := Color(0.23, 0.25, 0.26)
+	_add_box(_batch("vc"), Vector3(1.2, 0.12, 3.05), Vector3(-6.22, 5.64, -10.82), steel_c) # 天桥桥面
+	_add_box(_batch("neon"), Vector3(0.05, 0.04, 3.05), Vector3(-6.8, 5.72, -10.82), COL.neon_amber.darkened(0.3))
+	_add_box(_batch("neon"), Vector3(0.05, 0.04, 3.05), Vector3(-5.64, 5.72, -10.82), COL.neon_amber.darkened(0.3))
+	for px in [-6.75, -5.7]: # 天桥栏杆 (东西两侧, 南端开口接楼梯)
+		_add_box(_batch("vc"), Vector3(0.05, 0.05, 2.3), Vector3(px, 6.62, -11.2), steel_c)
+		for pz in [-12.25, -11.2, -10.15]:
+			_add_box(_batch("vc"), Vector3(0.05, 0.92, 0.05), Vector3(px, 6.16, pz), steel_c)
+	for px in [-6.75, -5.7]: # 天桥支柱落露台北缘 (不截断露台动线)
+		_add_box(_batch("vc"), Vector3(0.14, 2.73, 0.14), Vector3(px, 4.21, -11.32), steel_c)
+		_nav_solid(px, -11.32, 0.1, 0.1, 0.0, 2.85, 5.58)
+	for spec in [[-4.2, 4.15], [-5.9, 5.3]]: # 外挂楼梯南侧支柱 (北侧/低端不设柱, 防截断露台动线)
+		for pz in [-9.38]:
+			_add_box(_batch("vc"), Vector3(0.12, spec[1], 0.12),
+				Vector3(spec[0], spec[1] * 0.5, pz), steel_c)
+			_nav_solid(spec[0], pz, 0.09, 0.09, 0.0, 0.0, spec[1])
+	# Issue #1 右栋简化碰撞 (楼体/走廊/错位楼梯; 不可达, 点击吸附墙前地面)
+	_nav_solid(6.5, -15.7, 4.5, 1.5, 0.0, 0.0, 6.34)
+	_nav_solid(6.5, -13.35, 4.5, 0.63, 0.0, 3.1, 3.35)
+	_nav_solid(11.1, -13.7, 0.62, 2.2, 0.0, 0.0, 3.2)
 	_register_glb_occluder(kit, AABB(Vector3(bx - 4.6, 0, bz - 3.1), Vector3(9.2, 6.2, 3.4)))
 	# 局部动态霓虹光: 青蓝轮廓 / 橙红店铺 / 暖黄生活 (克制, 无 Bloom 堆叠)
 	_neon_light(Vector3(-6.5, 3.4, -11.2), Color(0.25, 0.85, 1.0), 0.55)
 	_neon_light(Vector3(6.5, 3.0, -11.6), Color(1.0, 0.42, 0.25), 0.5)
 	_neon_light(Vector3(-9.5, 2.4, 7.5), Color(1.0, 0.78, 0.45), 0.4)
 
-## 建筑碰撞: xz 平面 AABB 推挤 (地面层不可穿墙; 屋顶/楼梯动线未接, 见 Issue #1)
+## ---------------------------------------------------------------- 分层导航 (Issue #1)
+## 分层 navmesh: 每层可走面 (地面/楼梯斜面/露台/天桥/屋顶) 各自栅格化,
+## 层间只经 portal (楼梯口/天桥口) 连接, A* 寻路 + 视线拉直。点击走物理
+## raycast (StaticBody3D 简化碰撞体, layer 2) 得真落点: 点中可走面去该层,
+## 点中墙体/屋顶障碍吸附到最近可达点。建筑简化碰撞 = OBB 推挤 (按高度层
+## 过滤, 屋顶上不被楼体推出)。原点击移动/点敌人自动战斗/48 招判定不变;
+## 仅新增: 跨层时沿 nav 路径追击/走位, 高度差 >1.1m 不出招 (够不着)。
+## 可达路线 (左栋 GLB): 地面 -> 现成外楼梯 -> 露台 -> 新增外挂楼梯 ->
+## 天桥 -> 屋顶 -> 原路返回。右栋模块楼梯与走廊错位且隔城墙, 不可达,
+## 点击吸附到城墙南侧地面 (已知问题, 见 README)。
+const NAV_GROUND := 0
+const NAV_STAIR1 := 1
+const NAV_BALCONY := 2
+const NAV_STAIR2 := 3
+const NAV_BRIDGE := 4
+const NAV_ROOF := 5
+var nav_surfaces: Array = [] # {name,rect,kind,ha,hb,cell,nx,nz,blocked}
+var nav_solids: Array = [] # {c:Vector2,half:Vector2,yaw,y0,y1,layers:Array}
+var nav_portal_edges := {} # node_key -> [[node_key,cost],...]
+var nav_built := false
+
+func _nav_solid(cx: float, cz: float, hx: float, hz: float, yaw: float,
+		y0: float, y1: float, layers: Array = []) -> void:
+	nav_solids.append({"c": Vector2(cx, cz), "half": Vector2(hx, hz),
+		"yaw": yaw, "y0": y0, "y1": y1, "layers": layers})
+
+func _nav_surf_height(s: Dictionary, p: Vector2) -> float:
+	var r: Rect2 = s["rect"]
+	match str(s["kind"]):
+		"ramp_z":
+			var t := clampf((p.y - r.position.y) / maxf(r.size.y, 0.01), 0.0, 1.0)
+			return lerpf(float(s["ha"]), float(s["hb"]), t)
+		"ramp_x":
+			var t := clampf((p.x - r.position.x) / maxf(r.size.x, 0.01), 0.0, 1.0)
+			return lerpf(float(s["ha"]), float(s["hb"]), t)
+		_:
+			return float(s["ha"])
+
+func _nav_in_rect(r: Rect2, p: Vector2, grow := 0.0) -> bool:
+	return p.x >= r.position.x - grow and p.x <= r.position.x + r.size.x + grow \
+		and p.y >= r.position.y - grow and p.y <= r.position.y + r.size.y + grow
+
+## 点是否被某简化碰撞体挡住 (fighter 中心, 半径 expand; 高度带过滤)
+func _nav_solid_blocks(solid: Dictionary, p: Vector2, feet_y: float,
+		expand: float, layer: int) -> bool:
+	var layers: Array = solid["layers"]
+	if not layers.is_empty() and not (layer in layers):
+		return false
+	if float(solid["y1"]) <= feet_y + 0.35 or float(solid["y0"]) >= feet_y + 1.6:
+		return false
+	var d: Vector2 = p - (solid["c"] as Vector2)
+	var yaw := float(solid["yaw"])
+	if absf(yaw) > 0.0001:
+		var cs := cos(yaw)
+		var sn := sin(yaw)
+		d = Vector2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) # world->local
+	var half: Vector2 = solid["half"]
+	return absf(d.x) <= half.x + expand and absf(d.y) <= half.y + expand
+
+func _nav_point_blocked(layer: int, p: Vector2, feet_y: float, expand := 0.32) -> bool:
+	for solid in nav_solids:
+		if _nav_solid_blocks(solid, p, feet_y, expand, layer):
+			return true
+	return false
+
+func _nav_build() -> void:
+	if nav_built:
+		return
+	nav_built = true
+	# 可走面定义 (坐标由 GLB 模块 AABB 实测换算, 见 README Issue #1)
+	var defs := [
+		["ground", Rect2(-19.0, -11.9, 38.0, 26.9), "flat", 0.0, 0.0, 0.45],
+		["stair1", Rect2(-3.05, -10.55, 1.08, 4.35), "ramp_z", 2.85, 0.05, 0.36],
+		["balcony", Rect2(-10.6, -11.5, 8.65, 0.95), "flat", 2.85, 2.85, 0.36],
+		["stair2", Rect2(-6.22, -10.42, 4.32, 1.14), "ramp_x", 5.7, 2.85, 0.36],
+		["bridge", Rect2(-6.82, -12.35, 1.2, 3.05), "flat", 5.7, 5.7, 0.36],
+		["roof", Rect2(-10.6, -17.25, 8.25, 5.5), "flat", 5.7, 5.7, 0.4],
+	]
+	for d in defs:
+		var r: Rect2 = d[1]
+		var cell := float(d[5])
+		var nx := maxi(int(ceil(r.size.x / cell)), 1)
+		var nz := maxi(int(ceil(r.size.y / cell)), 1)
+		nav_surfaces.append({"name": d[0], "rect": r, "kind": d[2],
+			"ha": d[3], "hb": d[4], "cell": cell, "nx": nx, "nz": nz,
+			"blocked": PackedByteArray()})
+	for li in nav_surfaces.size():
+		var s: Dictionary = nav_surfaces[li]
+		var blocked := PackedByteArray()
+		blocked.resize(int(s["nx"]) * int(s["nz"]))
+		for j in int(s["nz"]):
+			for i in int(s["nx"]):
+				var p := _nav_node_pos(li, i, j)
+				var h := _nav_surf_height(s, Vector2(p.x, p.z))
+				if _nav_point_blocked(li, Vector2(p.x, p.z), h, 0.30):
+					blocked[j * int(s["nx"]) + i] = 1
+		s["blocked"] = blocked
+	# portal: [层A, 点A, 层B, 点B] 层间唯一通道 (楼梯口/天桥口)
+	var portals := [
+		[NAV_GROUND, Vector3(-2.51, 0, -5.8), NAV_STAIR1, Vector3(-2.51, 0.25, -6.5)],
+		[NAV_STAIR1, Vector3(-2.51, 2.8, -10.4), NAV_BALCONY, Vector3(-2.7, 2.85, -11.0)],
+		[NAV_BALCONY, Vector3(-2.1, 2.85, -10.95), NAV_STAIR2, Vector3(-2.2, 2.95, -9.85)],
+		[NAV_STAIR2, Vector3(-6.05, 5.62, -9.85), NAV_BRIDGE, Vector3(-6.22, 5.7, -9.7)],
+		[NAV_BRIDGE, Vector3(-6.22, 5.7, -12.1), NAV_ROOF, Vector3(-6.22, 5.7, -12.6)],
+	]
+	for portal in portals:
+		var ka := _nav_nearest_node(int(portal[0]), portal[1])
+		var kb := _nav_nearest_node(int(portal[2]), portal[3])
+		if ka < 0 or kb < 0:
+			push_warning("[nav] portal node missing: " + str(portal))
+			continue
+		var cost: float = (portal[1] as Vector3).distance_to(portal[3]) + 0.3
+		if not nav_portal_edges.has(ka):
+			nav_portal_edges[ka] = []
+		if not nav_portal_edges.has(kb):
+			nav_portal_edges[kb] = []
+		nav_portal_edges[ka].append([kb, cost])
+		nav_portal_edges[kb].append([ka, cost])
+	_nav_build_physics()
+	var counts := []
+	for li in nav_surfaces.size():
+		var s: Dictionary = nav_surfaces[li]
+		var free_n := 0
+		for b in (s["blocked"] as PackedByteArray):
+			if b == 0:
+				free_n += 1
+		counts.append(str(s["name"]) + "=" + str(free_n))
+	print("[nav] layered navmesh built surfaces: ", " ".join(counts),
+		" solids=", nav_solids.size())
+
+func _nav_node_pos(layer: int, i: int, j: int) -> Vector3:
+	var s: Dictionary = nav_surfaces[layer]
+	var r: Rect2 = s["rect"]
+	var cell := float(s["cell"])
+	var x := clampf(r.position.x + (float(i) + 0.5) * cell,
+		r.position.x + 0.18, r.position.x + r.size.x - 0.18)
+	var z := clampf(r.position.y + (float(j) + 0.5) * cell,
+		r.position.y + 0.18, r.position.y + r.size.y - 0.18)
+	return Vector3(x, _nav_surf_height(s, Vector2(x, z)), z)
+
+func _nav_key(layer: int, i: int, j: int) -> int:
+	return (layer << 20) | (j << 10) | i
+
+func _nav_key_layer(key: int) -> int:
+	return key >> 20
+
+func _nav_key_pos(key: int) -> Vector3:
+	return _nav_node_pos(key >> 20, key & 1023, (key >> 10) & 1023)
+
+func _nav_node_free(layer: int, i: int, j: int) -> bool:
+	var s: Dictionary = nav_surfaces[layer]
+	if i < 0 or j < 0 or i >= int(s["nx"]) or j >= int(s["nz"]):
+		return false
+	return (s["blocked"] as PackedByteArray)[j * int(s["nx"]) + i] == 0
+
+func _nav_nearest_node(layer: int, p: Vector3) -> int:
+	var s: Dictionary = nav_surfaces[layer]
+	var r: Rect2 = s["rect"]
+	var cell := float(s["cell"])
+	var ci := clampi(int((p.x - r.position.x) / cell), 0, int(s["nx"]) - 1)
+	var cj := clampi(int((p.z - r.position.y) / cell), 0, int(s["nz"]) - 1)
+	for rad in range(0, 14):
+		var best := -1
+		var best_d := 1e9
+		for j in range(cj - rad, cj + rad + 1):
+			for i in range(ci - rad, ci + rad + 1):
+				if maxi(absi(i - ci), absi(j - cj)) != rad:
+					continue
+				if not _nav_node_free(layer, i, j):
+					continue
+				var d := _nav_node_pos(layer, i, j).distance_squared_to(p)
+				if d < best_d:
+					best_d = d
+					best = _nav_key(layer, i, j)
+		if best >= 0:
+			return best
+	return -1
+
+## A* 分层寻路; 返回拉直后的路点 (含起点/终点), 不可达返回空
+func _nav_find_path(from_p: Vector3, from_layer: int, to_p: Vector3,
+		to_layer: int) -> PackedVector3Array:
+	if not nav_built:
+		return PackedVector3Array()
+	var start := _nav_nearest_node(from_layer, from_p)
+	var goal := _nav_nearest_node(to_layer, to_p)
+	if start < 0 or goal < 0:
+		return PackedVector3Array()
+	var open: Array = [start] # 简单数组优先队列 (节点数千级, 点击频率低)
+	var g_score := {start: 0.0}
+	var f_score := {start: _nav_key_pos(start).distance_to(_nav_key_pos(goal))}
+	var came := {}
+	var closed := {}
+	var goal_pos := _nav_key_pos(goal)
+	var found := false
+	while not open.is_empty():
+		var bi := 0
+		var bf := 1e18
+		for idx in open.size():
+			var k: int = open[idx]
+			var f := float(f_score.get(k, 1e18))
+			if f < bf:
+				bf = f
+				bi = idx
+		var cur: int = open[bi]
+		open.remove_at(bi)
+		if cur == goal:
+			found = true
+			break
+		if closed.has(cur):
+			continue
+		closed[cur] = true
+		var layer := _nav_key_layer(cur)
+		var ci := cur & 1023
+		var cj := (cur >> 10) & 1023
+		var cur_pos := _nav_key_pos(cur)
+		var neigh: Array = []
+		for dir in [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]:
+			var ni: int = ci + dir[0]
+			var nj: int = cj + dir[1]
+			if not _nav_node_free(layer, ni, nj):
+				continue
+			if dir[0] != 0 and dir[1] != 0 and (not _nav_node_free(layer, ci + dir[0], cj)
+					or not _nav_node_free(layer, ci, cj + dir[1])):
+				continue # 防斜穿墙角
+			neigh.append(_nav_key(layer, ni, nj))
+		if nav_portal_edges.has(cur):
+			for e in nav_portal_edges[cur]:
+				neigh.append(int(e[0]))
+		for nk in neigh:
+			if closed.has(nk):
+				continue
+			var step := cur_pos.distance_to(_nav_key_pos(nk))
+			var ng := float(g_score[cur]) + step
+			if ng < float(g_score.get(nk, 1e18)):
+				g_score[nk] = ng
+				f_score[nk] = ng + _nav_key_pos(nk).distance_to(goal_pos)
+				came[nk] = cur
+				if not (nk in open):
+					open.append(nk)
+	if not found and not came.has(goal) and goal != start:
+		return PackedVector3Array()
+	var keys: Array = [goal]
+	var k := goal
+	while k != start and came.has(k):
+		k = int(came[k])
+		keys.append(k)
+	keys.reverse()
+	var pts := PackedVector3Array()
+	pts.append(from_p)
+	for key in keys:
+		pts.append(_nav_key_pos(int(key)))
+	pts.append(to_p)
+	return _nav_smooth(pts)
+
+## 视线拉直: 只在同层/相邻支撑连续时抄近路, 不跨层跳跃不穿墙
+func _nav_smooth(pts: PackedVector3Array) -> PackedVector3Array:
+	if pts.size() <= 2:
+		return pts
+	var out := PackedVector3Array()
+	out.append(pts[0])
+	var i := 0
+	while i < pts.size() - 1:
+		var j := pts.size() - 1
+		while j > i + 1 and not _nav_segment_clear(pts[i], pts[j]):
+			j -= 1
+		out.append(pts[j])
+		i = j
+	return out
+
+func _nav_segment_clear(a: Vector3, b: Vector3) -> bool:
+	var dist := a.distance_to(b)
+	if absf(a.y - b.y) > 0.45 and dist > 0.75:
+		return false # 跨高差长抄近路会切楼梯边角/绕过 portal, 保留楼梯中线节点
+	var la := _nav_layer_at(a, a.y)
+	var lb := _nav_layer_at(b, b.y)
+	if (la == NAV_STAIR1 and lb == NAV_STAIR2) or (la == NAV_STAIR2 and lb == NAV_STAIR1):
+		return false # 两段楼梯之间必须经露台落点, 不斜切悬空
+	var n := maxi(int(ceil(dist / 0.18)), 1)
+	var prev_y := a.y
+	for s_i in range(1, n):
+		var t := float(s_i) / float(n)
+		var p := a.lerp(b, t)
+		if absf(p.y - prev_y) > 0.42:
+			return false # 不跳层
+		prev_y = p.y
+		var support_layer := -1
+		var support_d := 1e9
+		for li in nav_surfaces.size():
+			var s: Dictionary = nav_surfaces[li]
+			if _nav_in_rect(s["rect"], Vector2(p.x, p.z), 0.05):
+				var hd := absf(_nav_surf_height(s, Vector2(p.x, p.z)) - p.y)
+				if hd < 0.5 and hd < support_d:
+					support_d = hd
+					support_layer = li
+		if support_layer < 0:
+			return false
+		if _nav_point_blocked(support_layer, Vector2(p.x, p.z), p.y, 0.34):
+			return false
+	return true
+
+## 某 xz 处与参考高度最接近的支撑面高度 (脚步 IK/支撑判定)
+func _nav_height_near(p: Vector3, ref_y: float, grow := 0.05) -> float:
+	var best := 0.0
+	var best_d := 1e9
+	for li in nav_surfaces.size():
+		var s: Dictionary = nav_surfaces[li]
+		if _nav_in_rect(s["rect"], Vector2(p.x, p.z), grow):
+			var h := _nav_surf_height(s, Vector2(p.x, p.z))
+			if absf(h - ref_y) < best_d:
+				best_d = absf(h - ref_y)
+				best = h
+	return best
+
+func _nav_layer_at(p: Vector3, ref_y: float) -> int:
+	var best := NAV_GROUND
+	var best_d := 1e9
+	for li in nav_surfaces.size():
+		var s: Dictionary = nav_surfaces[li]
+		if _nav_in_rect(s["rect"], Vector2(p.x, p.z), 0.05):
+			var h := _nav_surf_height(s, Vector2(p.x, p.z))
+			if absf(h - ref_y) < best_d:
+				best_d = absf(h - ref_y)
+				best = li
+	return best
+
+## 每子步支撑: 站在当前层可达的最高支撑面; 边缘外则下落 (战斗被挤下露台)
+func _nav_apply_support(f: Fighter, delta: float) -> void:
+	if f.state == "dead":
+		return
+	var p := f.global_position
+	var best_h := -1e9
+	var best_layer := NAV_GROUND
+	for li in nav_surfaces.size():
+		var s: Dictionary = nav_surfaces[li]
+		var r: Rect2 = s["rect"]
+		# 楼梯斜面沿坡向外扩 0.38: 进楼梯口先切层, 防楼梯下实体推挤堵门
+		var gx := 0.38 if str(s["kind"]) == "ramp_x" else 0.02
+		var gz := 0.38 if str(s["kind"]) == "ramp_z" else 0.02
+		if p.x >= r.position.x - gx and p.x <= r.position.x + r.size.x + gx \
+				and p.z >= r.position.y - gz and p.z <= r.position.y + r.size.y + gz:
+			var h := _nav_surf_height(s, Vector2(p.x, p.z))
+			if h <= f.nav_y + 0.55 and h > best_h:
+				best_h = h
+				best_layer = li
+	if best_h <= -1e8:
+		best_h = 0.0
+	if not f.nav_path.is_empty() and f.nav_path_i < f.nav_path.size():
+		# 沿路径行进时贴合路径支撑面 (低帧率大步切角不掉层; 无路径战斗仍可被挤落)
+		# 参考高度用当前路点: 用 nav_y 会误选邻近低层 (楼梯2入口旁的楼梯1)
+		var wp_y: float = f.nav_path[f.nav_path_i].y
+		var desired := _nav_height_near(p, wp_y, 0.7)
+		if absf(desired - wp_y) < 0.85:
+			best_h = desired # 路径层优先 (楼梯1/2 xz 重叠区不站错层)
+			best_layer = _nav_layer_at(p, desired)
+	if f.nav_y > best_h + 0.9: # 小高差走下 (楼梯/落点过渡), 大高差才坠落
+		if demo and f.nav_y > 1.0 and f.nav_vy == 0.0:
+			print("[nav] FALL start pos=", p, " nav_y=", f.nav_y, " best_h=", best_h,
+				" layer=", f.nav_layer, " path_i=", f.nav_path_i, "/", f.nav_path.size(),
+				" wp=", f.nav_path[f.nav_path_i] if f.nav_path_i < f.nav_path.size() else Vector3.INF)
+		f.nav_vy = minf(f.nav_vy + 22.0 * delta, 9.0)
+		f.nav_y = maxf(f.nav_y - f.nav_vy * delta, best_h)
+		if f.nav_y <= best_h + 0.001:
+			f.nav_vy = 0.0
+			f.nav_layer = best_layer
+	else:
+		f.nav_vy = 0.0
+		f.nav_y = move_toward(f.nav_y, best_h, delta * 3.4) # 上/下楼梯贴合斜面
+		f.nav_layer = best_layer
+	f.global_position.y = f.nav_y
+
+## 建筑简化碰撞: OBB xz 推挤, 按高度层过滤 (替代旧两栋 GLB AABB 推挤)
 func _collide_buildings(f: Fighter) -> void:
 	if f.state == "dead":
 		return
 	var r := 0.35
-	for aabb_v in building_aabbs:
-		var aabb: AABB = aabb_v
-		var p := f.global_position
-		if p.x > aabb.position.x - r and p.x < aabb.position.x + aabb.size.x + r \
-				and p.z > aabb.position.z - r and p.z < aabb.position.z + aabb.size.z + r:
-			var dxl := p.x - (aabb.position.x - r)
-			var dxr := (aabb.position.x + aabb.size.x + r) - p.x
-			var dzl := p.z - (aabb.position.z - r)
-			var dzr := (aabb.position.z + aabb.size.z + r) - p.z
-			var m := minf(minf(dxl, dxr), minf(dzl, dzr))
-			if m == dxl:
-				p.x = aabb.position.x - r
-			elif m == dxr:
-				p.x = aabb.position.x + aabb.size.x + r
-			elif m == dzl:
-				p.z = aabb.position.z - r
-			else:
-				p.z = aabb.position.z + aabb.size.z + r
-			f.global_position = p
+	for solid in nav_solids:
+		var layers: Array = solid["layers"]
+		if not layers.is_empty() and not (f.nav_layer in layers):
+			continue
+		if float(solid["y1"]) <= f.nav_y + 0.35 or float(solid["y0"]) >= f.nav_y + 1.6:
+			continue
+		var c: Vector2 = solid["c"]
+		var half: Vector2 = solid["half"]
+		var yaw := float(solid["yaw"])
+		var p := Vector2(f.global_position.x, f.global_position.z)
+		var d := p - c
+		var local := d
+		if absf(yaw) > 0.0001:
+			var cs := cos(yaw)
+			var sn := sin(yaw)
+			local = Vector2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) # world->local
+		if absf(local.x) >= half.x + r or absf(local.y) >= half.y + r:
+			continue
+		var push_x := half.x + r - absf(local.x)
+		var push_z := half.y + r - absf(local.y)
+		if push_x < push_z:
+			local.x = signf(local.x if absf(local.x) > 0.001 else 1.0) * (half.x + r)
+		else:
+			local.y = signf(local.y if absf(local.y) > 0.001 else 1.0) * (half.y + r)
+		if absf(yaw) > 0.0001:
+			var cs2 := cos(yaw)
+			var sn2 := sin(yaw)
+			d = Vector2(local.x * cs2 + local.y * sn2, -local.x * sn2 + local.y * cs2) # local->world
+		else:
+			d = local
+		f.global_position.x = c.x + d.x
+		f.global_position.z = c.y + d.y
+
+## 物理 raycast 简化碰撞体 (layer 2): 可走面 + 墙体, 点击真落点
+func _nav_build_physics() -> void:
+	var root := Node3D.new()
+	root.name = "NavCollision"
+	add_child(root)
+	# [中心, 尺寸, 旋转, 层id]
+	var walk_shapes := [
+		[Vector3(0, -0.05, 1.55), Vector3(38, 0.1, 26.9), Vector3.ZERO, NAV_GROUND],
+		[Vector3(-2.51, 1.36, -8.37), Vector3(1.08, 0.12, 5.3),
+			Vector3(atan2(2.8, 4.35), 0, 0), NAV_STAIR1],
+		[Vector3(-6.27, 2.83, -11.02), Vector3(8.65, 0.12, 0.95), Vector3.ZERO, NAV_BALCONY],
+		[Vector3(-4.06, 4.2, -9.85), Vector3(5.15, 0.12, 1.14),
+			Vector3(0, 0, -atan2(2.85, 4.32)), NAV_STAIR2],
+		[Vector3(-6.22, 5.68, -10.82), Vector3(1.2, 0.12, 3.05), Vector3.ZERO, NAV_BRIDGE],
+		[Vector3(-6.37, 5.68, -14.5), Vector3(8.25, 0.12, 5.5), Vector3.ZERO, NAV_ROOF],
+	]
+	for ws in walk_shapes:
+		_nav_phys_box(root, ws[0], ws[1], ws[2], int(ws[3]), -1)
+	for si in nav_solids.size():
+		var solid: Dictionary = nav_solids[si]
+		if not (solid["layers"] as Array).is_empty():
+			continue # 仅导航层实体 (如楼梯下空间) 不做物理盒, 防遮挡楼梯落点
+		var c: Vector2 = solid["c"]
+		var half: Vector2 = solid["half"]
+		var y0 := float(solid["y0"])
+		var y1 := float(solid["y1"])
+		_nav_phys_box(root, Vector3(c.x, (y0 + y1) * 0.5, c.y),
+			Vector3(half.x * 2.0, maxf(y1 - y0, 0.05), half.y * 2.0),
+			Vector3(0, float(solid["yaw"]), 0), -1, si)
+
+func _nav_phys_box(parent: Node, center: Vector3, size: Vector3, rot: Vector3,
+		surface_id: int, solid_idx: int) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 2
+	body.collision_mask = 0
+	body.position = center
+	body.rotation = rot
+	body.set_meta("nav_surface", surface_id)
+	body.set_meta("nav_solid", solid_idx)
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	body.add_child(shape)
+	parent.add_child(body)
+
+## 点击 raycast: 返回 {point, layer} 或 {} (未命中)
+func _nav_raycast(screen_pos: Vector2) -> Dictionary:
+	var origin := camera.project_ray_origin(screen_pos)
+	var dir := camera.project_ray_normal(screen_pos)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 90.0, 2)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return {}
+	var body := hit["collider"] as StaticBody3D
+	var surface_id := int(body.get_meta("nav_surface", -1))
+	var point: Vector3 = hit["position"]
+	if surface_id >= 0:
+		var s: Dictionary = nav_surfaces[surface_id]
+		var r: Rect2 = s["rect"]
+		point.x = clampf(point.x, r.position.x + 0.25, r.position.x + r.size.x - 0.25)
+		point.z = clampf(point.z, r.position.y + 0.25, r.position.y + r.size.y - 0.25)
+		point.y = _nav_surf_height(s, Vector2(point.x, point.z))
+		if _nav_point_blocked(surface_id, Vector2(point.x, point.z), point.y):
+			point = _nav_nearest_free_point(surface_id, point)
+		return {"point": point, "layer": surface_id}
+	# 点中墙体/障碍: 按障碍高度带吸附到同层最近可达点, 否则地面墙前
+	var solid_idx := int(body.get_meta("nav_solid", -1))
+	var snap_layer := NAV_GROUND
+	if solid_idx >= 0:
+		var y0 := float(nav_solids[solid_idx]["y0"])
+		if y0 >= 5.4:
+			snap_layer = NAV_ROOF
+		elif y0 >= 2.5 and y0 <= 3.4:
+			snap_layer = NAV_BALCONY
+	var s2: Dictionary = nav_surfaces[snap_layer]
+	var r2: Rect2 = s2["rect"]
+	point.x = clampf(point.x, r2.position.x + 0.3, r2.position.x + r2.size.x - 0.3)
+	point.z = clampf(point.z, r2.position.y + 0.3, r2.position.y + r2.size.y - 0.3)
+	point.y = _nav_surf_height(s2, Vector2(point.x, point.z))
+	point = _nav_nearest_free_point(snap_layer, point)
+	return {"point": point, "layer": snap_layer}
+
+func _nav_nearest_free_point(layer: int, p: Vector3) -> Vector3:
+	# 落点净空须大于碰撞半径 0.35, 否则走到墙角推挤平衡永远到不了点
+	if not _nav_point_blocked(layer, Vector2(p.x, p.z), p.y, 0.38):
+		return p
+	var s: Dictionary = nav_surfaces[layer]
+	var best := p
+	var best_d := 1e18
+	for j in int(s["nz"]):
+		for i in int(s["nx"]):
+			if not _nav_node_free(layer, i, j):
+				continue
+			var np := _nav_node_pos(layer, i, j)
+			if _nav_point_blocked(layer, Vector2(np.x, np.z), np.y, 0.38):
+				continue
+			var d := np.distance_squared_to(p)
+			if d < best_d:
+				best_d = d
+				best = np
+	return best
+
+## 给 fighter 设定 nav 路径 (点击移动/走位/跨层追击共用)
+func _nav_set_path(f: Fighter, target: Vector3, target_layer: int) -> bool:
+	var path := _nav_find_path(f.global_position, f.nav_layer, target, target_layer)
+	if path.is_empty():
+		return false
+	f.nav_path = path
+	f.nav_path_i = 1 if path.size() > 1 else 0
+	f.nav_target_layer = target_layer
+	return true
+
+## 当前路点 (到达自动推进); 无路径返回 Vector3.INF
+func _nav_waypoint(f: Fighter) -> Vector3:
+	while f.nav_path_i < f.nav_path.size():
+		var wp: Vector3 = f.nav_path[f.nav_path_i]
+		var d := wp - f.global_position
+		d.y = 0.0
+		var arrive := 0.30 if f.nav_path_i >= f.nav_path.size() - 1 else 0.42
+		if d.length() < arrive and absf(wp.y - f.nav_y) < 0.65:
+			f.nav_path_i += 1
+			continue
+		return wp
+	return Vector3.INF
+
+func _nav_is_ramp(layer: int) -> bool:
+	return layer == NAV_STAIR1 or layer == NAV_STAIR2
 
 ## 远景废土天际线（图2）：暗色高楼剪影+零星霓虹窗+红障碍灯，雾里若隐若现
 func _skyline() -> void:
@@ -1911,6 +2474,7 @@ func _skyline() -> void:
 
 ## 市场摊位（图1）：柜台+篷布+货箱+霓虹招牌字+灯串光晕，沿街外围
 func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
+	_nav_solid(pos.x, pos.z, 1.55, 0.95, yaw, 0.0, 2.45) # Issue #1 简化碰撞
 	var xf := _xf(pos, Vector3(0, yaw, 0))
 	var m := _batch("vc")
 	_add_box(m, Vector3(2.6, 0.95, 1.0), Vector3(0, 0.48, 0.35), Color(0.20, 0.17, 0.14), Vector3.ZERO, xf) # 柜台
@@ -1965,6 +2529,7 @@ func _tactical_terrain() -> void:
 	var ruin_cycle := ["ruin_brick.webp", "ruin_concrete.webp", "ruin_metal.webp", "ruin_brick.webp"]
 	var cover_i := 0
 	for spec in [[-8.2, -4.6, 0.7], [8.4, -4.2, -0.65], [-8.6, 5.8, -0.55], [8.8, 6.2, 0.6]]:
+		_nav_solid(spec[0], spec[1], 1.7, 0.28, spec[2], 0.0, 1.09) # Issue #1 掩体碰撞
 		var xf := _xf(Vector3(spec[0], 0, spec[1]), Vector3(0, spec[2], 0))
 		_add_box(m, Vector3(3.4, 0.95, 0.45), Vector3(0, 0.48, 0), cover_c, Vector3.ZERO, xf)
 		_add_box(_batch("vc"), Vector3(3.5, 0.14, 0.58), Vector3(0, 1.02, 0), cover_c.darkened(0.25), Vector3.ZERO, xf)
@@ -1977,6 +2542,7 @@ func _tactical_terrain() -> void:
 		_add_blob(_batch("blob"), Vector3(0, 0.05, 0), 2.1, 0.8, 0.30, xf)
 	# 巷口残墙：两面错位高墙形成窄巷入口（卡位点），在北侧建筑之间
 	for spec in [[-6.8, -11.8, 0.15, 3.2], [-3.4, -12.6, -0.1, 2.4], [7.2, -11.6, -0.2, 2.8]]:
+		_nav_solid(spec[0], spec[1], 1.3, 0.28, spec[2], 0.0, spec[3]) # Issue #1 残墙碰撞
 		var xf2 := _xf(Vector3(spec[0], 0, spec[1]), Vector3(0, spec[2], 0))
 		_add_box(m, Vector3(2.6, spec[3], 0.5), Vector3(0, spec[3] / 2, 0), COL.plaster2, Vector3.ZERO, xf2)
 		_add_box(_batch("vc"), Vector3(1.4, 0.7, 0.55), Vector3(-0.5, spec[3] + 0.3, 0), COL.plaster2.darkened(0.2),
@@ -1987,6 +2553,7 @@ func _tactical_terrain() -> void:
 			spec[2], true) # 巷口残墙废墟贴图（三型轮换）
 	# 台阶平台（高低差）：东北/西北边缘两级台+平台，边缘霓虹防跌线
 	for spec in [[10.6, -8.8, -0.5], [-10.8, -8.4, 0.5]]:
+		_nav_solid(spec[0], spec[1], 2.1, 1.6, spec[2], 0.0, 0.72) # Issue #1 台阶平台碰撞 (简化为障碍)
 		var xf3 := _xf(Vector3(spec[0], 0, spec[1]), Vector3(0, spec[2], 0))
 		_add_box(m, Vector3(4.2, 0.36, 3.2), Vector3(0, 0.18, 0), cover_c.darkened(0.1), Vector3.ZERO, xf3)
 		_add_box(m, Vector3(3.4, 0.36, 2.5), Vector3(0, 0.54, -0.3), cover_c, Vector3.ZERO, xf3)
@@ -1999,6 +2566,7 @@ func _tactical_terrain() -> void:
 			Vector3(0, 0.3, 0), xf3) # 平台货箱
 	# 废墟柱/断梁（障碍绕行）+ 瓦砾堆
 	for spec in [[-9.6, -1.5, 2.6], [9.8, 0.6, 1.9], [-7.4, 10.8, 2.2], [7.6, 11.4, 1.6]]:
+		_nav_solid(spec[0], spec[1], 0.42, 0.42, 0.0, 0.0, spec[2]) # Issue #1 废墟柱碰撞
 		_add_cyl(m, 0.34, 0.42, spec[2], Vector3(spec[0], spec[2] / 2, spec[1]), COL.stone, 10,
 			Vector3(rng.randf_range(-0.05, 0.05), 0, rng.randf_range(-0.05, 0.05)))
 		for i in 5:
@@ -2006,6 +2574,7 @@ func _tactical_terrain() -> void:
 				Vector3(spec[0] + rng.randf_range(-0.9, 0.9), 0.12, spec[1] + rng.randf_range(-0.9, 0.9)),
 				COL.stone_dark, 8, Vector3(rng.randf(), rng.randf() * TAU, 0), Vector3(1, 0.6, 1))
 	# 车骸（西南边缘）：锈蚀车体+轮胎+破碎挡风，绕行障碍
+	_nav_solid(-9.8, 8.6, 1.8, 0.85, 0.65, 0.0, 1.35) # Issue #1 车骸碰撞
 	var car_xf := _xf(Vector3(-9.8, 0, 8.6), Vector3(0, 0.65, 0.03))
 	_add_box(_batch("vc"), Vector3(3.6, 0.62, 1.6), Vector3(0, 0.52, 0), Color(0.30, 0.20, 0.14), Vector3.ZERO, car_xf)
 	_add_box(_batch("vc"), Vector3(1.9, 0.55, 1.45), Vector3(-0.25, 1.08, 0), Color(0.26, 0.18, 0.13), Vector3.ZERO, car_xf)
@@ -2099,6 +2668,7 @@ func _tactical_terrain() -> void:
 
 
 func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Color, roof_c: Color) -> void:
+	_nav_solid(pos.x, pos.z, w * 0.5 + 0.1, d * 0.5 + 0.1, yaw, 0.0, h + 0.28) # Issue #1 简化碰撞
 	var root := node3d(self, pos)
 	root.rotation.y = yaw
 	var root_xf := _xf(pos, Vector3(0, yaw, 0))
@@ -2258,14 +2828,19 @@ func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Colo
 func _gate_wall() -> void:
 	for sx in [-1.0, 1.0]:
 		_add_box(_batch("vc_tex"), Vector3(11.0, 2.6, 0.9), Vector3(sx * 8.3, 1.3, -12.5), COL.stone)
+		_nav_solid(sx * 8.3, -12.5, 5.5, 0.45, 0.0, 0.0, 2.95) # Issue #1 城墙碰撞
+		_nav_solid(sx * 2.9, -12.5, 0.14, 0.14, 0.0, 0.0, 4.56) # 钢门柱碰撞 (双塔已删)
 		_add_box(_batch("vc"), Vector3(11.2, 0.35, 1.15), Vector3(sx * 8.3, 2.78, -12.5), COL.stone_dark)
 		for i in 7:
 			_add_box(_batch("vc"), Vector3(0.7, 0.55, 1.0), Vector3(sx * (3.6 + i * 1.55), 3.2, -12.5), COL.stone_dark)
-		_add_cyl(_batch("vc_tex"), 1.25, 1.45, 4.6, Vector3(sx * 2.9, 2.3, -12.5), COL.stone, 14)
-		_add_cyl(_batch("vc"), 0.15, 1.75, 1.5, Vector3(sx * 2.9, 5.35, -12.5), COL.roof, 14)
+		# Hao 2026-12-20: 谷仓样中世纪双塔删除 (圆塔/锥顶/塔灯), 改细钢门柱+霓虹边
+		_add_box(_batch("vc"), Vector3(0.22, 4.56, 0.22), Vector3(sx * 2.9, 2.28, -12.5),
+			Color(0.16, 0.18, 0.19))
+		_add_box(_batch("neon"), Vector3(0.05, 4.2, 0.05), Vector3(sx * 2.9, 2.2, -12.36),
+			COL.neon_cyan.darkened(0.35))
+		_add_box(_batch("vc"), Vector3(0.7, 0.18, 0.7), Vector3(sx * 2.9, 0.09, -12.5),
+			Color(0.20, 0.20, 0.21))
 		_add_blob(_batch("blob"), Vector3(sx * 8.3, 0.05, -12.5), 6.2, 1.3, 0.28)
-		_add_blob(_batch("blob"), Vector3(sx * 2.9, 0.06, -12.5), 2.1, 2.1, 0.32)
-		_lantern(Vector3(sx * 2.9, 3.1, -11.15))
 	_add_box(_batch("vc"), Vector3(7.4, 0.42, 0.5), Vector3(0, 4.35, -12.5), COL.wood)
 	_add_box(_batch("vc"), Vector3(2.2, 0.62, 0.12), Vector3(0, 3.85, -12.2), COL.wood_dark)
 	_tex_quad_world("container_a.jpg", Vector2(6.4, 2.79), Vector3(-8.3, 1.4, -12.02), 0, false, 0.15)
@@ -2313,6 +2888,7 @@ func _lantern(pos: Vector3) -> void:
 		Vector3.ZERO, Vector3(2.4, 1, 2.4)), Color(1.0, 0.55, 0.20, 0.24))
 
 func _campfire(pos: Vector3) -> void:
+	_nav_solid(pos.x, pos.z, 0.75, 0.75, 0.0, 0.0, 0.55) # Issue #1 简化碰撞
 	var root_xf := _xf(pos)
 	for i in 9:
 		var a := i * TAU / 9.0
@@ -3488,7 +4064,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 	if f.state == "dead" or not f.foot_l:
 		return
 	var pos := f.global_position
-	pos.y = 0.0
+	pos.y = f.nav_y # Issue #1 落脚点在支撑面高度 (楼梯/露台/屋顶)
 	var yaw := f.rotation.y
 	var basis_yaw := Basis(Vector3.UP, yaw)
 	var width := 0.155 if f.state == "combat" else 0.125
@@ -3554,7 +4130,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 			var rels_b := [0.0, 0.0]
 			for i in 2:
 				var fp_b: Vector3 = (f.foot_l if i == 0 else f.foot_r).global_position
-				fp_b.y = 0.0
+				fp_b.y = f.nav_y
 				f.brake_from[i] = fp_b - pos # 身体相对：接战身体仍移动时脚不追站位甩
 				f.brake_home_rel[i] = homes[i] - pos
 				f.brake_prev_tgt[i] = f.brake_from[i]
@@ -3642,7 +4218,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 		if target_k >= 0.99 and f.gait_target_prev < 0.5 and f.gait_k < 0.6:
 			for i in 2:
 				var fp2: Vector3 = (f.foot_l if i == 0 else f.foot_r).global_position
-				fp2.y = 0.0
+				fp2.y = f.nav_y
 				f.foot_plant[i] = fp2
 				f.foot_yaw[i] = yaw
 				f.foot_swing[i] = false
@@ -3658,7 +4234,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 		# 腾空期间落脚点跟随真实脚位，落地接回步伐不瞬跳
 		for i in 2:
 			var fp: Vector3 = (f.foot_l if i == 0 else f.foot_r).global_position
-			fp.y = 0.0
+			fp.y = f.nav_y
 			f.foot_plant[i] = fp
 			f.foot_yaw[i] = yaw
 			f.foot_swing[i] = false
@@ -3899,7 +4475,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 			var cyc_tgt: Vector3 = pos + vdir * rel + side_dir * lat_c
 			var blend_k := f.run_blend * f.run_blend * (3.0 - 2.0 * f.run_blend)
 			var start_tgt: Vector3 = pos + f.run_blend_from[i]
-			start_tgt.y = 0.0
+			start_tgt.y = f.nav_y
 			targets.append(start_tgt.lerp(cyc_tgt, blend_k))
 			lifts[i] = lift_c * blend_k
 			ankle_ys[i] = lerpf(0.062, ankle_c, blend_k)
@@ -3961,6 +4537,9 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 	# 髋高上限：宽站位/弓步时身体自然沉下去，绝不把支撑脚拖离落脚点。
 	# 腿长 0.86（大腿0.42+小腿0.44），髋关节在 hips 下 0.04。
 	# 跑步下限 0.80：落点已封顶在腿长内，绝不许再沉到 0.60 深蹲坐姿。
+	for i in 2: # Issue #1 双脚各贴支撑面 (楼梯上下脚高差)
+		targets[i].y = clampf(_nav_height_near(targets[i], f.nav_y),
+			f.nav_y - 0.5, f.nav_y + 0.5)
 	var hips_floor := 0.84 if f.state == "move" and speed > 2.0 else 0.60
 	for i in 2:
 		if f.foot_swing[i]:
@@ -4449,14 +5028,13 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	if f.state == "dead":
 		var k := clampf(f.dead_t / 0.7, 0.0, 1.0)
 		f.rotation.x = -PI / 2.0 * k * 0.94
-		f.position.y = 0.16 * k
+		f.position.y = f.nav_y + 0.16 * k # Issue #1 倒在支撑面高度 (屋顶死不穿楼)
 	else:
 		# Issue #3 防御: 根俯仰/横滚只属于死亡倒地, 活人每帧归零,
 		# 任何重生入口漏清都不会再横躺 (朝向 rotation.y 不动)
 		f.rotation.x = 0.0
 		f.rotation.z = 0.0
-		if f.position.y != 0.0 and f.state != "dead":
-			f.position.y = 0.0
+		f.position.y = f.nav_y # Issue #1 根高度=支撑面 (地面/楼梯/露台/屋顶)
 
 ## 刃光拖尾更新：刃速够快才采样历史刃段，条带 alpha 头浓尾淡；
 ## 淡（峰值 0.15，匕首 0.11）、短（寿命 0.15s），不廉价不糊屏。
@@ -6656,6 +7234,10 @@ func _reset_player_fighter() -> void:
 	f.move_target = Vector3(-4.5, 0, 6.5)
 	f.reposition = false
 	f.reposition_target = f.move_target
+	f.nav_y = 0.0 # Issue #1 重生回地面层
+	f.nav_layer = NAV_GROUND
+	f.nav_vy = 0.0
+	f.nav_path = PackedVector3Array()
 	f.position = Vector3(-4.5, 0, 6.5)
 	f.rotation = Vector3(0.0, -0.6, 0.0) # x/z 归零 (旧版只设 y, 横躺根因)
 	f.dead_t = 0.0
@@ -6749,6 +7331,11 @@ func _click(screen_pos: Vector2) -> void:
 			if screen_pos.distance_to(ep) < radius:
 				_engage(e)
 				return
+	# Issue #1: 物理 raycast 真落点 (地面/楼梯/露台/屋顶/墙面吸附)
+	var hit := _nav_raycast(screen_pos)
+	if not hit.is_empty():
+		_click_ground(hit["point"], int(hit["layer"]))
+		return
 	var origin := camera.project_ray_origin(screen_pos)
 	var dir := camera.project_ray_normal(screen_pos)
 	if absf(dir.y) < 0.0001:
@@ -6758,13 +7345,14 @@ func _click(screen_pos: Vector2) -> void:
 		return
 	var p := origin + dir * t
 	p.x = clampf(p.x, -19.0, 19.0)
-	p.z = clampf(p.z, -8.6, 15.0)
-	_click_ground(p)
+	p.z = clampf(p.z, -11.9, 15.0)
+	p.y = 0.0
+	_click_ground(p, NAV_GROUND)
 
 ## 点击地面：战斗中且敌人仍有仇恨时，按点击点与敌人的距离分流——
 ## 20 米内=走位（保持对战架势朝敌、武器指敌，绕位/拉距/贴近，不是逃跑）；
 ## 20 米外=撤离（脱离战斗、转身普通跑动）。无仇恨=普通跑动。
-func _click_ground(p: Vector3) -> void:
+func _click_ground(p: Vector3, layer := NAV_GROUND) -> void:
 	marker.position = p + Vector3(0, 0.06, 0)
 	marker_t = 0.0
 	var aggro := false
@@ -6778,6 +7366,7 @@ func _click_ground(p: Vector3) -> void:
 		player.reposition = true
 		player.reposition_target = p
 		player.move_target = p
+		_nav_set_path(player, p, layer) # Issue #1 走位沿分层路径 (可跨层)
 		repos_audit_events += 1
 		_stat("reposition")
 		_banner("走位")
@@ -6791,10 +7380,13 @@ func _click_ground(p: Vector3) -> void:
 	player.state = "move"
 	player.opponent = null
 	player.move_target = p
+	if not _nav_set_path(player, p, layer):
+		player.nav_path = PackedVector3Array() # 不可达: 退回直行+碰撞推挤
 
 func _engage(clicked: Fighter = null) -> void:
 	_refresh_fighters()
 	player.reposition = false
+	player.nav_path = PackedVector3Array() # Issue #1 跨层追击按需重寻路
 	player.state = "combat"
 	if clicked:
 		player.opponent = clicked
@@ -8513,7 +9105,7 @@ func _process(delta: float) -> void:
 			f.bar_fg.visible = f.state != "dead"
 			f.name_label.visible = f.state != "dead"
 			if f.blob and f.blob.visible:
-				f.blob.global_position = Vector3(f.global_position.x, 0.06, f.global_position.z)
+				f.blob.global_position = Vector3(f.global_position.x, f.nav_y + 0.06, f.global_position.z)
 				f.blob.global_rotation = Vector3.ZERO
 				var bs := 1.5 if f.state == "dead" else 1.0
 				f.blob.scale = Vector3(bs, 1, bs)
@@ -8593,7 +9185,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if pbr_demo:
+		if nav_demo:
+			_nav_demo(delta)
+		elif pbr_demo:
 			_pbr_demo(delta)
 		elif fencing_demo:
 			_fencing_demo(delta)
@@ -8646,6 +9240,12 @@ func _update_fps_hud() -> void:
 	perf_label.text = "%.1f ms · DrawCall %d" % [1000.0 / maxf(fps, 0.1), dc]
 
 func _update_fighter(f: Fighter, delta: float) -> void:
+	# Issue #1 传送/演示摆位同步层高 (正常移动 y 由支撑判定维护, 差值小)
+	if f.state != "dead" and absf(f.global_position.y - f.nav_y) > 0.6:
+		f.nav_y = f.global_position.y
+		f.nav_layer = _nav_layer_at(f.global_position, f.nav_y)
+		f.nav_path = PackedVector3Array()
+		f.nav_vy = 0.0
 	# 动作推进：命中帧结算、踏入/飞身位移、连招与破绽
 	if f.attack_t >= 0.0:
 		f.attack_t += delta
@@ -8803,13 +9403,44 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 			f.bleed_stacks = maxi(f.bleed_stacks - 1, 0)
 	match f.state:
 		"move":
-			var d := f.move_target - f.global_position
+			var wp := _nav_waypoint(f) # Issue #1 沿分层路径 (楼梯减速)
+			var goal := f.move_target if wp == Vector3.INF else wp
+			var d := goal - f.global_position
 			d.y = 0.0
-			if d.length() < 0.25:
+			var final_d := f.move_target - f.global_position
+			final_d.y = 0.0
+			if wp == Vector3.INF and final_d.length() < 0.35 \
+					and absf(f.nav_y - f.move_target.y) < 0.65:
 				f.state = "idle"
-			else:
-				f.face_towards(f.move_target, delta, 9.0)
-				f.global_position += d.normalized() * f.speed * delta
+				f.nav_path = PackedVector3Array()
+			elif wp == Vector3.INF and final_d.length() < 0.6:
+				# xz 到点但层高不对 (掉层/被挤落): 重新寻路回目标层
+				f.nav_repath_t -= delta
+				if f.nav_repath_t <= 0.0:
+					f.nav_repath_t = 1.5
+					_nav_set_path(f, f.move_target, f.nav_target_layer)
+			elif d.length() > 0.03:
+				f.face_towards(goal, delta, 9.0)
+				var spd := f.speed * (0.52 if _nav_is_ramp(f.nav_layer) else 1.0)
+				f.global_position += d.normalized() * minf(spd * delta, d.length())
+			# 防卡死: 有路径却几乎不动 (贴角推挤平衡) -> 跳过当前路点
+			if not f.nav_path.is_empty():
+				if f.global_position.distance_to(f.nav_last_pos) < 0.02:
+					f.nav_stuck_t += delta
+					var wp_now := _nav_waypoint(f)
+					if f.nav_stuck_t > 1.0 and wp_now != Vector3.INF \
+							and Vector2(wp_now.x - f.global_position.x,
+								wp_now.z - f.global_position.z).length() > 0.42:
+						f.nav_stuck_t = 0.0
+						f.nav_path_i += 1
+						if demo:
+							print("[nav] anti-stuck skip waypoint at ", f.global_position,
+								" layer=", f.nav_layer, " wp_i=", f.nav_path_i,
+								" wp=", f.nav_path[f.nav_path_i] if f.nav_path_i < f.nav_path.size() else Vector3.INF,
+								" target=", f.move_target)
+				else:
+					f.nav_stuck_t = 0.0
+					f.nav_last_pos = f.global_position
 		"combat":
 			var opp := f.opponent
 			if opp == null or opp.state == "dead":
@@ -9104,10 +9735,13 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 					if f.reposition:
 						# 战斗走位：架势/朝向仍对敌（上方 face_towards+架势流动照常），
 						# 脚步朝点击点移动——绕位/拉距/贴近，速度为对战步伐非跑速
-						var to_tgt := f.reposition_target - f.global_position
+						# Issue #1: 跨层走位沿 nav 路点 (上楼梯/下屋顶保持架势)
+						var rwp := _nav_waypoint(f)
+						var to_tgt := (f.reposition_target if rwp == Vector3.INF else rwp) - f.global_position
 						to_tgt.y = 0.0
-						if to_tgt.length() < 0.30:
+						if rwp == Vector3.INF and to_tgt.length() < 0.30:
 							f.reposition = false
+							f.nav_path = PackedVector3Array()
 							vel = Vector3.ZERO
 							_stat("reposition_done")
 						else:
@@ -9124,6 +9758,20 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 								repos_audit_face_sum += fd
 								repos_audit_face_min = minf(repos_audit_face_min, fd)
 							repos_audit_speed_max = maxf(repos_audit_speed_max, vel.length())
+					elif absf(f.nav_y - opp.nav_y) > 0.7:
+						# Issue #1 跨层追击: 沿分层路径上/下楼 (同层仍原立回逻辑)
+						f.nav_repath_t -= delta
+						var cwp := _nav_waypoint(f)
+						if cwp == Vector3.INF or f.nav_repath_t <= 0.0:
+							f.nav_repath_t = 1.4
+							_nav_set_path(f, opp.global_position, opp.nav_layer)
+							cwp = _nav_waypoint(f)
+						if cwp != Vector3.INF:
+							var to_wp := cwp - f.global_position
+							to_wp.y = 0.0
+							if to_wp.length() > 0.05:
+								var chase_spd := 2.3 if _nav_is_ramp(f.nav_layer) else 3.4
+								vel = to_wp.normalized() * chase_spd
 					# 多人防重叠：与同队/敌方保持最小间距，混战不叠人
 					for o in fighters:
 						if o != f and o.state != "dead":
@@ -9145,8 +9793,12 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 						f.attack_cd = maxf(f.attack_cd, 0.75)
 						_floater(f.global_position + Vector3(0, 2.25, 0), "旋刀", Color(0.85, 0.92, 1.0))
 						_stat("dagger_flourish")
-				f.global_position.x = clampf(f.global_position.x, -19.0, 19.0)
-				f.global_position.z = clampf(f.global_position.z, -8.6, 15.0)
+				if f.nav_y < 0.4: # Issue #1 地面层边界 (北界放宽到城墙前)
+					f.global_position.x = clampf(f.global_position.x, -19.0, 19.0)
+					f.global_position.z = clampf(f.global_position.z, -11.9, 15.0)
+				else: # 高层边界 (露台/屋顶范围, 防战斗滑出地图)
+					f.global_position.x = clampf(f.global_position.x, -11.2, -1.7)
+					f.global_position.z = clampf(f.global_position.z, -17.6, -8.7)
 				f.attack_cd -= delta * (0.62 if f.slow_t > 0.0 else 1.0)
 				# 死守完全不主动攻击；防反专等破绽/格挡反击，久等才试探一招；
 				# 进攻冷却一好就出手压迫
@@ -9158,7 +9810,8 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 				if f.weapon == 4 and opp.weapon == 5:
 					atk_range = 2.65 # 对长矛腰手突袭抢内圈出手
 				if f.style != 2 and not f.reposition and want_attack and f.attack_cd <= 0.0 and f.flourish_t < 0.0 \
-						and f.attack_t < 0.0 and f.recover_t <= 0.0 and dist < atk_range:
+						and f.attack_t < 0.0 and f.recover_t <= 0.0 and dist < atk_range \
+						and absf(f.nav_y - opp.nav_y) < 1.1: # Issue #1 跨层够不着不出招
 					_choose_act(f, dist)
 		"idle":
 			if f.team == 1 and player.state != "dead":
@@ -9179,6 +9832,7 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 			if f.is_player and f.dead_t > 0.5 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 				_revive_player() # 旧鼠标按住路径统一走完整重置 (Issue #3)
 	_collide_buildings(f)
+	_nav_apply_support(f, delta) # Issue #1 支撑高度/层判定/边缘下落
 	_pose(f, delta)
 	if visual_adapters.has(f):
 		visual_adapters[f].update_from_fighter(f)
@@ -9194,6 +9848,244 @@ func _shot(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()
 	img.save_png(capture_dir + "/" + name)
 	print("[demo] shot ", name)
+
+# ---------------------------------------------------------------- Issue #1 分层导航验收
+var nav_demo_phase := -1
+var nav_demo_t := 0.0
+var nav_demo_frames := 0
+var nav_test_fail := 0
+var nav_wait_frames := 0
+var nav_prev_y := 0.0
+var nav_max_y := 0.0
+var nav_layers_seen := {}
+var nav_solid_violations := 0
+var nav_combat_hp0 := 0.0
+
+func _nav_assert(cond: bool, name: String, detail := "") -> void:
+	if cond:
+		print("[nav-test] PASS ", name, " ", detail)
+	else:
+		nav_test_fail += 1
+		print("[nav-test] FAIL ", name, " ", detail)
+
+func _nav_path_check(from_p: Vector3, from_layer: int, to_p: Vector3,
+		to_layer: int, name: String) -> void:
+	var path := _nav_find_path(from_p, from_layer, to_p, to_layer)
+	_nav_assert(not path.is_empty(), name + " path exists",
+		"waypoints=" + str(path.size()))
+	if path.is_empty():
+		return
+	var blocked_n := 0
+	var unsupported_n := 0
+	var max_dy := 0.0
+	var length := 0.0
+	var layers_seq: Array = []
+	for wi in path.size():
+		var wp := path[wi]
+		var li := _nav_layer_at(wp, wp.y)
+		var lname := str(nav_surfaces[li]["name"])
+		if layers_seq.is_empty() or layers_seq[-1] != lname:
+			layers_seq.append(lname)
+		if wi == 0:
+			continue
+		var a := path[wi - 1]
+		length += a.distance_to(wp)
+		var n := maxi(int(ceil(a.distance_to(wp) / 0.15)), 1)
+		var prev_y := a.y
+		for s_i in range(1, n):
+			var p := a.lerp(wp, float(s_i) / float(n))
+			max_dy = maxf(max_dy, absf(p.y - prev_y))
+			prev_y = p.y
+			var li2 := _nav_layer_at(p, p.y)
+			var s: Dictionary = nav_surfaces[li2]
+			if not _nav_in_rect(s["rect"], Vector2(p.x, p.z), 0.05) \
+					or absf(_nav_surf_height(s, Vector2(p.x, p.z)) - p.y) >= 0.5:
+				unsupported_n += 1
+			if _nav_point_blocked(li2, Vector2(p.x, p.z), p.y, 0.30):
+				blocked_n += 1
+				if blocked_n <= 4:
+					print("[nav-test]   blocked sample ", name, " p=", p,
+						" layer=", nav_surfaces[li2]["name"])
+	_nav_assert(blocked_n == 0, name + " no wall clip", "blocked_samples=" + str(blocked_n))
+	_nav_assert(unsupported_n == 0, name + " supported all along",
+		"unsupported=" + str(unsupported_n))
+	_nav_assert(max_dy < 0.42, name + " no layer jump", "max_sample_dy=" + str(snappedf(max_dy, 0.001)))
+	print("[nav-test] ", name, " length=", snappedf(length, 0.1),
+		" layers=", ">".join(layers_seq))
+
+func _nav_ray_assert(target: Vector3, want_layer: int, name: String) -> void:
+	var hit := _nav_raycast(camera.unproject_position(target))
+	if hit.is_empty():
+		_nav_assert(false, name, "raycast missed")
+		return
+	_nav_assert(int(hit["layer"]) == want_layer, name,
+		"layer=" + str(nav_surfaces[int(hit["layer"])]["name"])
+		+ " point=" + str(hit["point"]))
+
+func _nav_demo_click(target: Vector3) -> void:
+	_click(camera.unproject_position(target))
+	print("[nav-demo] click target=", target, " move_target=", player.move_target,
+		" path_waypoints=", player.nav_path.size(), " state=", player.state)
+	print("[nav-demo] path=", player.nav_path)
+
+func _nav_demo(delta: float) -> void:
+	demo_t += delta
+	nav_demo_t += delta
+	time_of_day = 0.42
+	# 逐帧审计: 层高连续 (不跳层) / 不进墙 / 到达层记录
+	if nav_demo_phase >= 1 and nav_demo_phase <= 4:
+		var dy := absf(player.nav_y - nav_prev_y)
+		if dy > 0.4 + 2.6 * delta: # 按帧时折算 (软件渲染帧时大, 上楼梯本身有高差)
+			_nav_assert(false, "frame layer jump", "dy=" + str(dy))
+		if _nav_point_blocked(player.nav_layer,
+				Vector2(player.global_position.x, player.global_position.z),
+				player.nav_y, 0.08):
+			nav_solid_violations += 1
+	nav_prev_y = player.nav_y
+	nav_max_y = maxf(nav_max_y, player.nav_y)
+	nav_layers_seen[str(nav_surfaces[player.nav_layer]["name"])] = true
+	if nav_demo_phase >= 1 and nav_demo_phase <= 5 \
+			and demo_t - demo_last_cap > 0.22 and nav_demo_frames < 320:
+		demo_last_cap = demo_t
+		_capture_frame("frames_nav", nav_demo_frames)
+		nav_demo_frames += 1
+	match nav_demo_phase:
+		-1: # Hao 追加: 城门双塔删除确认机位
+			cam_override_dist = 15.0
+			cam_focus_override = Vector3(0, 2.0, -12.5)
+			cam_target = cam_focus_override
+			nav_wait_frames += 1
+			if nav_wait_frames >= 4:
+				_shot("nav_gate_no_towers.png")
+				nav_wait_frames = 0
+				nav_demo_phase = 0
+		0:
+			cam_override_dist = 19.0
+			cam_focus_override = Vector3(-6.0, 2.0, -9.0)
+			cam_target = cam_focus_override
+			nav_wait_frames += 1
+			if nav_wait_frames < 4:
+				return
+			# 路径断言: 地面->屋顶->地面 / 露台往返 / 敌人跨层追击路径 / 绕掩体
+			_nav_path_check(Vector3(-4.5, 0, 6.5), NAV_GROUND,
+				Vector3(-8.8, 5.7, -14.9), NAV_ROOF, "ground->roof")
+			_nav_path_check(Vector3(-8.8, 5.7, -14.9), NAV_ROOF,
+				Vector3(-0.5, 0, 6.0), NAV_GROUND, "roof->ground")
+			_nav_path_check(Vector3(-4.5, 0, 6.5), NAV_GROUND,
+				Vector3(-8.5, 2.85, -11.0), NAV_BALCONY, "ground->balcony")
+			_nav_path_check(Vector3(4.6, 0, -3.2), NAV_GROUND,
+				Vector3(-8.8, 5.7, -14.9), NAV_ROOF, "enemy chase ground->roof")
+			_nav_path_check(Vector3(0, 0, -4.6), NAV_GROUND,
+				Vector3(-12.5, 0, -1.0), NAV_GROUND, "ground detour cover/house")
+			# raycast 落点断言
+			_nav_ray_assert(Vector3(-8.5, 2.85, -11.0), NAV_BALCONY, "raycast balcony")
+			_nav_ray_assert(Vector3(-8.8, 5.7, -14.9), NAV_ROOF, "raycast roof")
+			_nav_ray_assert(Vector3(-2.51, 1.45, -8.37), NAV_STAIR1, "raycast stair1")
+			_nav_ray_assert(Vector3(-4.2, 4.3, -9.85), NAV_STAIR2, "raycast stair2")
+			_nav_ray_assert(Vector3(0, 0, 4.0), NAV_GROUND, "raycast ground")
+			_nav_ray_assert(Vector3(6.5, 6.34, -15.7), NAV_GROUND,
+				"raycast kit roof snaps to ground (unreachable)")
+			# 点墙: 程序化房屋立面 -> 吸附墙前地面并走过去
+			_nav_demo_click(Vector3(-11.5, 2.5, -2.6))
+			_nav_assert(player.move_target.y < 0.1, "wall click snaps to ground",
+				"target=" + str(player.move_target))
+			nav_demo_phase = 1
+			nav_demo_t = 0.0
+		1:
+			cam_focus_override = player.global_position + Vector3(0, 1, 0)
+			cam_override_dist = 13.0
+			if (player.state == "idle" and nav_demo_t > 1.0) or nav_demo_t > 45.0:
+				print("[nav-demo] wall phase end state=", player.state, " t=", nav_demo_t, " path_i=", player.nav_path_i, "/", player.nav_path.size())
+				_nav_assert(player.nav_y < 0.1 and nav_demo_t <= 45.0,
+					"wall snap arrival", "pos=" + str(player.global_position))
+				_shot("nav_wall_snap.png")
+				cam_focus_override = Vector3(-6.0, 2.0, -9.0)
+				cam_target = cam_focus_override
+				cam_override_dist = 19.0
+				nav_wait_frames = 0
+				nav_demo_phase = 11
+				nav_demo_t = 0.0
+		11:
+			nav_wait_frames += 1
+			if nav_wait_frames >= 3:
+				_nav_demo_click(Vector3(-8.5, 2.85, -11.0)) # 点露台
+				nav_demo_phase = 2
+				nav_demo_t = 0.0
+		2:
+			cam_focus_override = player.global_position + Vector3(0, 1, 0)
+			cam_override_dist = 14.0
+			if (player.state == "idle" and nav_demo_t > 1.0) or nav_demo_t > 30.0:
+				_nav_assert(absf(player.nav_y - 2.85) < 0.15
+					and player.nav_layer == NAV_BALCONY,
+					"balcony arrival via stair1",
+					"pos=" + str(player.global_position) + " y=" + str(player.nav_y))
+				_shot("nav_balcony.png")
+				cam_focus_override = Vector3(-7.0, 4.0, -12.0)
+				cam_target = cam_focus_override
+				cam_override_dist = 17.0
+				nav_wait_frames = 0
+				nav_demo_phase = 12
+				nav_demo_t = 0.0
+		12:
+			nav_wait_frames += 1
+			if nav_wait_frames >= 3:
+				_nav_demo_click(Vector3(-8.8, 5.7, -14.9)) # 点屋顶
+				nav_demo_phase = 3
+				nav_demo_t = 0.0
+		3:
+			cam_focus_override = player.global_position + Vector3(0, 1, 0)
+			cam_override_dist = 14.0
+			if (player.state == "idle" and nav_demo_t > 1.0) or nav_demo_t > 30.0:
+				_nav_assert(absf(player.nav_y - 5.7) < 0.15
+					and player.nav_layer == NAV_ROOF,
+					"roof arrival via stair2+bridge",
+					"pos=" + str(player.global_position) + " y=" + str(player.nav_y))
+				_shot("nav_roof.png")
+				cam_focus_override = Vector3(-4.0, 2.0, -4.0)
+				cam_target = cam_focus_override
+				cam_override_dist = 22.0
+				nav_wait_frames = 0
+				nav_demo_phase = 13
+				nav_demo_t = 0.0
+		13:
+			nav_wait_frames += 1
+			if nav_wait_frames >= 3:
+				_nav_demo_click(Vector3(-0.5, 0, 6.0)) # 点地面返回
+				nav_demo_phase = 4
+				nav_demo_t = 0.0
+		4:
+			cam_focus_override = player.global_position + Vector3(0, 1, 0)
+			cam_override_dist = 15.0
+			if (player.state == "idle" and nav_demo_t > 1.0) or nav_demo_t > 35.0:
+				_nav_assert(player.nav_y < 0.1 and player.nav_layer == NAV_GROUND,
+					"ground return arrival",
+					"pos=" + str(player.global_position) + " y=" + str(player.nav_y))
+				_shot("nav_ground_return.png")
+				_nav_assert(nav_solid_violations == 0, "traversal no wall clip",
+					"violations=" + str(nav_solid_violations))
+				_nav_assert(nav_max_y > 5.5, "reached roof height",
+					"max_y=" + str(snappedf(nav_max_y, 0.01)))
+				print("[nav-demo] layers visited: ", nav_layers_seen.keys())
+				# 战斗回归: 点敌人自动战斗 (原判定)
+				nav_combat_hp0 = player.hp + enemy.hp
+				cam_focus_override = Vector3.INF
+				cam_override_dist = -1.0
+				_click(camera.unproject_position(enemy.global_position + Vector3(0, 1, 0)))
+				print("[nav-demo] combat click state=", player.state)
+				nav_demo_phase = 5
+				nav_demo_t = 0.0
+		5:
+			if nav_demo_t > 9.0:
+				var hp_now := player.hp + enemy.hp
+				_nav_assert(player.state == "combat" or enemy.state == "dead",
+					"combat engaged", "player_state=" + player.state)
+				_nav_assert(hp_now < nav_combat_hp0 - 1.0,
+					"auto combat damage regression",
+					"hp " + str(nav_combat_hp0) + "->" + str(hp_now))
+				_shot("nav_combat.png")
+				print("[nav-demo] done frames=", nav_demo_frames,
+					" failures=", nav_test_fail, " stats=", combat_stats)
+				get_tree().quit(1 if nav_test_fail > 0 else 0)
 
 func _demo(delta: float) -> void:
 	demo_t += delta
@@ -11501,18 +12393,25 @@ func _pbr_row(rot_y: float) -> void:
 		f.attack_t = -1.0
 
 func _pbr_checker(on: bool) -> void:
+	# checker 沿用每部位自己的 uv1_scale/offset (atlas 子区域变换 /
+	# 服装平铺变换): 密度统一时棋盘格世界尺寸处处一致, 拉伸/接缝
+	# 直接可见。旧版全员共用 uv1_scale 0.35 只能看原始 UV 密度差。
 	if on:
-		var cm := StandardMaterial3D.new()
-		cm.albedo_texture = load("res://assets/pbr/checker.jpg")
-		cm.uv1_scale = Vector3(0.35, 0.35, 1)
-		cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-		cm.roughness = 0.9
 		for f in [player, _pbr_npc(), enemy]:
 			if visual_adapters.has(f):
 				for mi in visual_adapters[f].find_children("*", "MeshInstance3D", true, false):
 					var m2 := mi as MeshInstance3D
-					if m2.visible and not pbr_saved_mats.has(m2):
+					if m2.visible and not pbr_saved_mats.has(m2) \
+							and m2.material_override is StandardMaterial3D:
 						pbr_saved_mats[m2] = m2.material_override
+						var cm: StandardMaterial3D = m2.material_override.duplicate()
+						cm.albedo_texture = load("res://assets/pbr/checker.jpg")
+						cm.albedo_color = Color.WHITE
+						cm.normal_enabled = false
+						cm.ao_enabled = false
+						cm.metallic = 0.0
+						cm.roughness = 0.9
+						cm.emission_enabled = false
 						m2.material_override = cm
 	else:
 		for m2 in pbr_saved_mats:
@@ -11576,7 +12475,46 @@ func _pbr_demo(delta: float) -> void:
 		5:
 			if pbr_t > 0.8:
 				_shot("pbr_checker_back.png")
+				_pbr_row(0.0)
+				# 肩部近景 (player 左肩甲/肩关节接缝)
+				cam_focus_override = Vector3(-1.95, 1.38, 2.0)
+				cam_target = cam_focus_override
+				cam_yaw = 0.5
+				cam_pitch_override = deg_to_rad(10.0)
+				cam_override_dist = 1.35
+				cam_dist_cur = 1.35
+				pbr_phase = 51; pbr_t = 0.0
+		51:
+			if pbr_t > 0.8:
+				_shot("pbr_checker_shoulder.png")
+				# 肘部近景 (前臂护腕/肘关节)
+				cam_focus_override = Vector3(-2.08, 0.98, 2.0)
+				cam_target = cam_focus_override
+				cam_yaw = 1.15
+				cam_override_dist = 0.85
+				cam_dist_cur = 0.85
+				pbr_phase = 52; pbr_t = 0.0
+		52:
+			if pbr_t > 1.6:
+				_shot("pbr_checker_elbow.png")
+				# 膝部近景 (大腿甲/膝/胫甲接缝)
+				cam_focus_override = Vector3(-1.82, 0.52, 2.0)
+				cam_target = cam_focus_override
+				cam_yaw = 0.45
+				cam_override_dist = 1.35
+				cam_dist_cur = 1.35
+				pbr_phase = 53; pbr_t = 0.0
+		53:
+			if pbr_t > 0.8:
+				_shot("pbr_checker_knee.png")
 				_pbr_checker(false)
+				cam_focus_override = Vector3(-1.95, 1.38, 2.0)
+				cam_target = cam_focus_override
+				cam_yaw = 0.5
+				pbr_phase = 54; pbr_t = 0.0
+		54:
+			if pbr_t > 0.8:
+				_shot("pbr_" + pbr_tag + "_shoulder.png")
 				_pbr_row(0.0)
 				cam_focus_override = Vector3(-11.5, 2.1, -5.0)
 				cam_target = cam_focus_override
@@ -11617,7 +12555,7 @@ func _pbr_demo(delta: float) -> void:
 				print("[pbr-demo] real auto combat")
 		8:
 			cam_focus_override = (player.global_position + enemy.global_position) * 0.5 + Vector3(0, 0.9, 0)
-			if demo_t - demo_last_cap > 0.14 and pbr_frames < 90:
+			if demo_t - demo_last_cap > 0.07 and pbr_frames < 120:
 				demo_last_cap = demo_t
 				_capture_frame("frames_pbr", pbr_frames)
 				pbr_frames += 1

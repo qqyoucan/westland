@@ -1,16 +1,19 @@
 ; Engine configuration file.
-; Godot 4.8 — 《旷野余烬》Godot 对比小样（性能优化版）
-; 默认极速档：3D 缩放 0.5、无阴影、无雾；档位在游戏内按钮切换。
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
 [application]
 
 config/name="旷野余烬 · Godot 小样"
-; 正式入口=原版玩法 (Issue #2); 样板街区仅技术美术测试
 run/main_scene="res://main.tscn"
-run/max_fps=60
 config/features=PackedStringArray("4.8", "GL Compatibility")
+run/max_fps=60
 config/icon="res://icon.svg"
 
 [display]
@@ -23,7 +26,6 @@ window/handheld/orientation="landscape"
 
 [input_devices]
 
-pointing/emulate_touch_from_mouse=false
 pointing/emulate_mouse_from_touch=false
 
 [physics]
@@ -36,15 +38,10 @@ common/max_physics_steps_per_frame=4
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
-textures/default_filters/anisotropic_filtering_level=4
-anti_aliasing/quality/msaa_3d=0
-anti_aliasing/quality/screen_space_aa=0
-anti_aliasing/quality/use_taa=false
-scaling_3d/mode=0
-scaling_3d/scale=0.85
 lights_and_shadows/directional_shadow/size=1024
+textures/default_filters/anisotropic_filtering_level=4
+scaling_3d/scale=0.85
+environment/defaults/default_clear_color=Color(0.09, 0.1, 0.13, 1)
 lights_and_shadows/positional_shadow/atlas_size=256
 environment/ssao/enabled=false
 environment/glow/enabled=false
-occlusion_culling/use_occlusion_culling=false
-environment/defaults/default_clear_color=Color(0.09, 0.1, 0.13, 1)
