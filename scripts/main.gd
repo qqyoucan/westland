@@ -1330,9 +1330,9 @@ func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
 	var coat := Color(0.13, 0.16, 0.28) if master else Color(0.40, 0.24, 0.13)
 	if idx == 1:
 		coat = coat.lightened(0.18)
-	# Rocketbox 对应: 高手=军人男(退伍匪首) / 新手=平民男18(街头匪徒)
+	# #8/#10 固定外观: 匪徒统一 Male_Adult_04 深色夹克 (军警储备)
 	var e := _make_fighter(false, nm, coat, Color(0.20, 0.16, 0.12), COL.skin2, lvl,
-		"rocket_military" if master else "rocket_civilian18")
+		"rocket_civilian")
 	e.team = 1
 	e.position = pos
 	e.rotation.y = 2.6
@@ -1364,7 +1364,7 @@ func _spawn_enemy() -> void:
 	if battle_mode >= 1: # 1v2 / 2v2 第二名敌人
 		enemy2 = _make_enemy_fighter(1, Vector3(6.4, 0, 0.8))
 	if battle_mode == 2: # 2v2 队友 AI（我方，武器/打法轮换）
-		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "rocket_police_f")
+		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "rocket_civilian_f")
 		ally.team = 0
 		ally.position = Vector3(-6.2, 0, 4.2)
 		ally.rotation.y = -0.6
@@ -1415,7 +1415,7 @@ func _build_town_npcs() -> void:
 			visual_adapters.erase(f)
 			var va = VisualAdapter.new()
 			f.visual_root.add_child(va)
-			va.setup(f, "npc", spec[5])
+			va.setup(f, "npc", spec[5], "town")
 			visual_adapters[f] = va
 		town_npcs.append({"f": f, "a": spec[1], "b": spec[2], "to_b": true,
 			"wait": rng.randf_range(0.5, 2.0), "speed": spec[3],
@@ -5080,7 +5080,8 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		f.visual_root.add_child(va)
 		# P1 体型: 玩家标准男 / 队友标准女 / 敌人强壮男 (同骨骼动作兼容)
 		va.setup(f, "player" if is_p else ("npc" if nm == "队友" else "enemy"),
-			model_key if model_key != "" else ("male" if is_p else ("female" if nm == "队友" else "strong")))
+			model_key if model_key != "" else ("male" if is_p else ("female" if nm == "队友" else "strong")),
+			"legion" if (is_p or nm == "队友") else "barbarian")
 		visual_adapters[f] = va
 	return f
 

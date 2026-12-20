@@ -55,9 +55,9 @@ const ROCKET_BONE := {
 # 拇指侧 game右(解剖L)=-Z / game左(解剖R)=+Z。映射到权威 pron 帧:
 # 手指->-Y(武器轴向), 拇指侧->旧手拇指侧, 得 C 两手相同 (见推导)。
 const ROCKET_HAND_CALIB := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3(1, 0, 0))
-# 批量对应 (Hao 2026-12-20): 身份/性别对号入座, 不乱配。
-# 主角男警 / 队友女警 / 匪徒高手军人男 / 匪徒新手平民男18 /
-# 商贩平民女 / 守卫军人女 / 工人建筑工 / 医生 / 平民男04。
+# 固定外观 (#8/#10 最新): 主角兜帽男18 / 队友夹克长靴女 /
+# 匪徒深色夹克男04 / 商贩平民女 / 守卫军人女 / 工人 / 医生 / 平民男04。
+# 军警仅罕见旧文明遗迹精锐储备, 非默认近战人物。
 const ROCKET_MODELS := {
 	"rocket_police": "Police_Male_02",
 	"rocket_police_f": "Police_Female_01",
@@ -104,6 +104,8 @@ var part_nodes := {} # 部位名 -> MeshInstance3D (装备更换显隐/材质)
 var hair_nodes: Array = []
 var role_head_nodes: Array = []
 var finger_idx := {} # Issue #10: "index1-1" 等 -> bone idx
+var finger_axis := {} # Issue #10: bone idx -> rest 局部 flex_axis (逐关节缓存)
+var faction := "town" # legion/barbarian/town, 由 team 派发不按 body_type
 var grip_cur := Vector2(0.25, 0.25) # 左右手当前握紧度 (平滑) # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
 # 审计: 实际被权威时钟驱动过的招式 / 手脚贴合误差
 var acts_seen := {}
@@ -371,8 +373,9 @@ func _equip_material(mesh_name: String) -> Material:
 
 ## f: main.gd Fighter (旧关节代理); role_name: player/npc/enemy
 ## body: male 标准男 / female 标准女 / strong 强壮男 (空=按 role 默认)
-func setup(f: Node3D, role_name: String, body := "") -> void:
+func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void:
 	role = role_name
+	faction = faction_name if faction_name != "" else ("legion" if role == "player" else ("barbarian" if role == "enemy" else "town"))
 	body_type = body if body != "" else \
 		("male" if role == "player" else ("strong" if role == "enemy" else "female"))
 	# Hao 2026-12-20 改方向: 玩家默认 v4 现成人物 (Embers_Prototype_v4
@@ -382,17 +385,15 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	# enemy/npc 暂保持旧体型, 基础验收后再扩。
 	if role == "player" and body_type == "male" \
 			and not ("--legacy-body" in OS.get_cmdline_user_args()):
-		# Hao 2026-12-20: 主角默认 Rocketbox 现成模型 Police_Male_02
-		# (附件 9 模型之一, 不重制人体/服装); --v4-body/--v3-body 回退
+		# #8/#10 固定外观: 主角 Male_Adult_18 兜帽男; --v4/--v3 回退
 		body_type = "v3male" if "--v3-body" in OS.get_cmdline_user_args() \
 			else ("v4male" if "--v4-body" in OS.get_cmdline_user_args() \
-			else "rocket_police")
+			else "rocket_civilian18")
 	elif not ROCKET_MODELS.has(body_type) \
 			and not ("--legacy-body" in OS.get_cmdline_user_args()):
-		# 批量对应默认 (main 未显式传身份时): 队友女警/敌人军人男/
-		# NPC 平民女; 显式 rocket_* 由 main 按身份传入, 不在此乱配。
-		body_type = "rocket_police_f" if role == "npc" and body == "female" \
-			else ("rocket_military" if role == "enemy" else body_type)
+		# 固定外观默认: 队友 Female_Adult_04 / 匪徒 Male_Adult_04
+		body_type = "rocket_civilian_f" if role == "npc" and body == "female" \
+			else ("rocket_civilian" if role == "enemy" else body_type)
 	is_rocket = ROCKET_MODELS.has(body_type)
 	bone_map = ROCKET_BONE if is_rocket else BONE
 	var model_path: String = "res://assets/models/rocketbox/" + str(ROCKET_MODELS[body_type]) + ".glb" \
@@ -460,6 +461,8 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 		rest_local[i] = sk.get_bone_rest(i).basis
 	for i in sk.get_bone_count():
 		_rest_global(i)
+	if is_rocket:
+		_cache_finger_axes()
 	for k in bone_map:
 		var child: String = CHILD[k]
 		if child != "" and idx[child] >= 0:
@@ -475,6 +478,47 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	# 默认套装突出体型辨识: 女轻装露脸发 / 强壮重甲 / 标准男标准甲
 	set_equipment(1 if body_type in ["female", "v3male", "v4male"] or is_rocket else (2 if body_type == "strong" else 0))
 	_hide_legacy_body(f)
+
+
+## Issue #10 手指明确轴向: 逐关节缓存 rest 局部 flex_axis。
+## 掌心法线=手骨局部 -Y (ROCKET_HAND_CALIB 实测); 四指轴=
+## cross(指段方向, 掌心方向) 正角卷向掌心; 拇指单独对掌:
+## cross(拇指段方向, 指向食指根方向)。末节无子骨用前一段方向。
+## 全局轴经逆 rest 基转局部, pose=rest_local_q * Quaternion(axis,curl),
+## 不再统一 UP 轴盲乘左右符号。
+func _cache_finger_axes() -> void:
+	var origins := {}
+	for i in sk.get_bone_count():
+		var par := sk.get_bone_parent(i)
+		origins[i] = (origins[par] + _rest_global(par) * sk.get_bone_rest(i).origin) if par >= 0 else sk.get_bone_rest(i).origin
+	for gside in ["-1", "1"]:
+		var hand: int = idx["lhand" if gside == "-1" else "rhand"]
+		var palm: Vector3 = (_rest_global(hand) * Vector3(0, -1, 0)).normalized()
+		for fname in ["index", "middle", "ring", "pinky"]:
+			var prev_dir := Vector3.ZERO
+			for i in [1, 2, 3]:
+				var bi: int = finger_idx.get(fname + str(i) + gside, -1)
+				if bi < 0: continue
+				var child := -1
+				for c in sk.get_bone_children(bi): child = c
+				var dir: Vector3 = ((origins[child] - origins[bi]) as Vector3).normalized() if child >= 0 else prev_dir
+				if dir.length() < 0.5: dir = (_rest_global(bi) * Vector3.RIGHT).normalized()
+				prev_dir = dir
+				var ax_g: Vector3 = dir.cross(palm)
+				if ax_g.length() < 0.05: ax_g = _rest_global(bi) * Vector3.BACK
+				finger_axis[bi] = (_rest_global(bi).inverse() * ax_g.normalized()).normalized()
+		var index_root: int = finger_idx.get("index1" + gside, -1)
+		for i in [1, 2]:
+			var bi2: int = finger_idx.get("thumb" + str(i) + gside, -1)
+			if bi2 < 0 or index_root < 0: continue
+			var child2 := -1
+			for c in sk.get_bone_children(bi2): child2 = c
+			var dir2: Vector3 = ((origins[child2] - origins[bi2]) as Vector3).normalized() if child2 >= 0 else (_rest_global(bi2) * Vector3.RIGHT).normalized()
+			var to_index: Vector3 = ((origins[index_root] - origins[bi2]) as Vector3).normalized()
+			var ax2: Vector3 = dir2.cross(to_index)
+			if ax2.length() < 0.05: ax2 = dir2.cross(palm)
+			finger_axis[bi2] = (_rest_global(bi2).inverse() * ax2.normalized()).normalized()
+	print("[finger-axis] cached=", finger_axis.size(), " sample=", finger_axis.get(finger_idx.get("index11", -1), Vector3.ZERO))
 
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
 ## NPC 兜帽+背包卷。低面数共享材质, 远距离靠剪影辨认势力。
@@ -506,9 +550,10 @@ func _add_role_accessories() -> void:
 	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
 	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
 	if is_rocket:
-		# 势力小旗贴: 蓝=军团(主角/女警队友) 红=蛮族(匪徒), 城镇中立无贴
-		var fac := Color(0.15, 0.45, 1.0) if body_type in ["rocket_police", "rocket_police_f"] \
-			else (Color(0.9, 0.16, 0.10) if body_type in ["rocket_military", "rocket_civilian18"] else Color.TRANSPARENT)
+		# 势力小旗贴按 team/faction (不按 body_type, 换模型不变色):
+		# 蓝=军团 红=蛮族 城镇中立无贴
+		var fac := Color(0.15, 0.45, 1.0) if faction == "legion" \
+			else (Color(0.9, 0.16, 0.10) if faction == "barbarian" else Color.TRANSPARENT)
 		if fac.a > 0.0:
 			var fm := StandardMaterial3D.new()
 			fm.albedo_color = fac
@@ -874,15 +919,17 @@ func _apply_fingers(f: Node3D) -> void:
 			for i in [1, 2, 3]:
 				var bi: int = finger_idx.get(fname + str(i) + side, -1)
 				if bi >= 0:
-					# pose 替换 rest 局部旋转: 必须叠回 rest (旧模型手指
-					# rest=单位阵不受影响; Rocketbox 指骨 rest 非单位)
-					# Rocketbox 指段沿局部 +X, 卷曲轴=局部 Y; 旧模型
-					# 指段沿 -Y, 卷曲轴=局部 Z(BACK)
-					var axis := Vector3.UP if is_rocket else Vector3.BACK
-					sk.set_bone_pose_rotation(bi,
-						rest_local[bi].get_rotation_quaternion() *
-						Quaternion(axis,
-							-sgn * (curls[i - 1] * fscale + stagger)))
+					if is_rocket:
+						# 逐关节 rest flex_axis 正角卷向掌心 (Issue #10)
+						sk.set_bone_pose_rotation(bi,
+							rest_local[bi].get_rotation_quaternion() *
+							Quaternion(finger_axis.get(bi, Vector3.BACK),
+								curls[i - 1] * fscale + stagger))
+					else:
+						sk.set_bone_pose_rotation(bi,
+							rest_local[bi].get_rotation_quaternion() *
+							Quaternion(Vector3.BACK,
+								-sgn * (curls[i - 1] * fscale + stagger)))
 		# 拇指对掌收合: 握紧时压向食指/中指背, 放松时自然垂
 		var t1: int = finger_idx.get("thumb1" + side, -1)
 		var t2: int = finger_idx.get("thumb2" + side, -1)
@@ -890,7 +937,7 @@ func _apply_fingers(f: Node3D) -> void:
 			if is_rocket:
 				sk.set_bone_pose_rotation(t1,
 					rest_local[t1].get_rotation_quaternion() *
-					Quaternion(Vector3.UP, -sgn * lerpf(0.10, 0.42, g)))
+					Quaternion(finger_axis.get(t1, Vector3.BACK), lerpf(0.10, 0.50, g)))
 			else:
 				sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.20, 0.52, g))
 					* Quaternion(Vector3.RIGHT, lerpf(-0.12, -0.46, g)))
@@ -898,7 +945,7 @@ func _apply_fingers(f: Node3D) -> void:
 			if is_rocket:
 				sk.set_bone_pose_rotation(t2,
 					rest_local[t2].get_rotation_quaternion() *
-					Quaternion(Vector3.UP, -sgn * lerpf(0.08, 0.36, g)))
+					Quaternion(finger_axis.get(t2, Vector3.BACK), lerpf(0.08, 0.42, g)))
 			else:
 				sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.14, 0.44, g)))
 

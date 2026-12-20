@@ -9,6 +9,32 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-rocket3 — #10 手指轴/固定外观收尾, 人物冻结
+
+执行 Issue #10 最新评论 (7891070342) 一次性收尾, 禁重新建模/
+圆柱人物/改战斗: 固定外观 主角 Male_Adult_18 兜帽男 / 队友
+Female_Adult_04 夹克长靴女 / 匪徒 Male_Adult_04 深色夹克,
+其他 NPC 职业保持 (商贩平民女/守卫军人女/工人/医生/平民),
+军警仅罕见旧文明遗迹精锐储备。势力旗贴改按 team/faction
+派发 (legion 蓝/barbarian 红/town 无), 不再按 body_type。
+手指逐关节缓存 rest 局部 flex_axis: 四指 cross(指段方向,
+掌心法线-手骨局部Y) 正角卷向掌心, 拇指单独对掌
+cross(拇指段, 指向食指根), 末节用前一段方向;
+pose=rest_local_q*Quaternion(flex_axis,curl), 取消统一 UP 轴
+盲乘左右符号。实测 index 根轴 (0,0.002,-1.000) 与审查
+[0,0,-1] 一致, 每人缓存 28 关节。
+验证 (Xvfb 软件渲染): --grip-audit-demo failures=2 既存
+(单手剑右掌距 3.2cm/剑盾 4.0cm, 其余六武器/双匕转刀/
+虎口/待机掌心朝大腿 pass); --fencing-demo exit=0 正式
+自动战斗 101 帧+五武器回归+死亡重生, 48 招时钟未改。
+截图 screenshots/rocket3-grip-contact.png, GIF
+screenshots/rocket3-combat.gif。托管包 export/hosting-rocket3
+(pck 47,643,368 字节, 12 分片重组校验一致) 替换 slug
+kuang-ye-yu-jin-godotxiao-yang, 公开链接不重新 share;
+本轮无新二进制资产, 无增量包。已知: 单手剑/剑盾掌距既存
+超标, 现代服装非最终废土美术, iPad 真机未测不宣称流畅。
+人物开发冻结, 下一步转游戏系统/NPC 社会/势力/剧情。
+
 ## v2026.12.20-rocket2 — Rocketbox 9 模型批量身份对应
 
 Hao「批量看看 注意角色的对应性」: 9 个现成模型全部上场,
