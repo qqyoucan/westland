@@ -329,6 +329,7 @@ var visual_adapters := {} # Fighter -> VisualAdapter
 var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
 var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
 var integrated_demo := false # 原版玩法+新美术整合验收录制
+var idle_demo := false # Issue #9 idle 重做 + 夜晚/遮挡/地面验收录制
 var nav_demo := false # Issue #1 分层导航验收: raycast 点击 地面->楼梯->露台->屋顶->地面 + 战斗回归
 var _glb_mat_cache := {} # 源材质 -> 去重副本 (遮挡材质不再逐面复制)
 # 节流计时
@@ -434,6 +435,19 @@ class Fighter:
 	var react_to := Vector3.ZERO
 	var react_dur := 0.42
 	var sway_seed := 0.0
+	# ---- Issue #9 放松 idle: 呼吸/重心转移/轻看/承重腿转换 ----
+	var idle_breath := 0.0 # -1..1 胸廓呼吸相位值 (visual_adapter 胸骨缩放读)
+	var idle_shift := 0.0 # 当前承重侧 -1左..+1右 (平滑)
+	var idle_shift_target := 1.0
+	var idle_next_shift := 0.0 # elapsed 时刻: 下次承重腿转换
+	var idle_glance := 0.0 # 当前轻看方向 yaw (平滑)
+	var idle_glance_target := 0.0
+	var idle_step_count := 0 # idle 小调整步次数 (奇偶决定脚位偏移/收回)
+	# ---- Issue #9 状态过渡视觉层: idle<->move<->combat 0.28s 姿态混合 ----
+	var pose_state_prev := ""
+	var trans_t := 9.0 # >=trans_dur 表示无过渡
+	var trans_dur := 0.28
+	var trans_from := {} # 过渡起点姿态快照 (pose_cur 拷贝)
 	var pose_cur := {} # 关节平滑插值缓存
 	var trail: MeshInstance3D # 刃光拖尾条带（世界坐标，淡/短）
 	var trail_hist: Array = [] # [[刃根, 刃尖, 年龄], ...] 新->旧
@@ -741,6 +755,76 @@ func _tex_quad_world(tex_name: String, size: Vector2, pos: Vector3, yaw := 0.0,
 		alpha := false, emission := 0.0) -> MeshInstance3D:
 	return _tex_quad(self, tex_name, size, pos, Vector3(0, yaw, 0), alpha, emission)
 
+## Hao 追加: 地面分区贴图边界柔化。细分网格顶点 alpha 向四边渐隐
+## (约 1.8m 过渡带 + 正弦扰动破直边), 分区之间/与基底沥青自然
+## 交融, 不再是硬矩形切边。材质复制后开透明+顶点色, 不污染共享缓存。
+func _ground_fade_mesh(size: Vector2, tint: Color) -> ArrayMesh:
+	var fx := clampf(1.8 / size.x, 0.04, 0.30)
+	var fy := clampf(1.8 / size.y, 0.04, 0.30)
+	var key := "gfade|%.3f|%.3f|" % [fx, fy] + tint.to_html()
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var n := 24
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for j in n + 1:
+		for i in n + 1:
+			var u := float(i) / n
+			var v := float(j) / n
+			var wob := 0.35 * sin(u * 23.0 + v * 9.0) * sin(v * 19.0 - u * 7.0)
+			var ax := smoothstep(0.0, fx, minf(u, 1.0 - u) + wob * fx * 0.5)
+			var ay := smoothstep(0.0, fy, minf(v, 1.0 - v) - wob * fy * 0.5)
+			verts.append(Vector3(u - 0.5, v - 0.5, 0))
+			normals.append(Vector3(0, 0, 1))
+			colors.append(Color(tint.r, tint.g, tint.b, ax * ay)) # tint 烘顶点色, alpha 渐隐
+			uvs.append(Vector2(u, v))
+	for j in n:
+		for i in n:
+			var a := j * (n + 1) + i
+			indices.append_array([a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_mesh_cache[key] = mesh
+	return mesh
+
+func _ground_fade_mat(base: StandardMaterial3D) -> StandardMaterial3D:
+	var m := base.duplicate() as StandardMaterial3D
+	m.albedo_color = Color.WHITE
+	m.vertex_color_use_as_albedo = true # 顶点色=tint, alpha 做边缘渐隐
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.render_priority = 1 # 基底地面之上、水洼光池 (priority 2) 之下
+	return m
+
+func _ground_tex_quad(tex_name: String, size: Vector2, pos: Vector3,
+		rot: Vector3, tint: Color, repeat: Vector2) -> MeshInstance3D:
+	var inst := mi(_ground_fade_mesh(size, tint),
+		_ground_fade_mat(_tex_mat(tex_name, false, 0.0, repeat)),
+		self, pos, rot, Vector3(size.x, size.y, 1))
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inst.custom_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
+	return inst
+
+func _ground_pbr_quad(pbr_name: String, size: Vector2, pos: Vector3,
+		rot: Vector3, tint: Color) -> MeshInstance3D:
+	var repeat := Vector2(maxf(size.x / 3.2, 0.5), maxf(size.y / 3.2, 0.5))
+	var inst := mi(_ground_fade_mesh(size, tint),
+		_ground_fade_mat(_pbr_mat(pbr_name, repeat, Color.WHITE)),
+		self, pos, rot, Vector3(size.x, size.y, 1))
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inst.custom_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
+	return inst
+
 
 ## ---------------------------------------------------------------- 人物 UV 分件
 ## 真 UV 分件模型（替代平面面片，解决侧面/背面纸片感）：锥台盒体有厚度，
@@ -985,7 +1069,7 @@ func _make_shared_materials() -> void:
 	mat_pool.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat_pool.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat_pool.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat_pool.render_priority = 1
+	mat_pool.render_priority = 2 # 光池在地面渐隐层之上
 	mat_neon = StandardMaterial3D.new()
 	mat_neon.vertex_color_use_as_albedo = true
 	mat_neon.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1147,6 +1231,7 @@ func _ready() -> void:
 	balance_demo = "--balance-demo" in args
 	integrated_demo = "--integrated-demo" in args
 	nav_demo = "--nav-demo" in args
+	idle_demo = "--idle-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args)
@@ -1161,7 +1246,7 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1205,6 +1290,7 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_fencing")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_pbr")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_nav")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_idle")
 		print("[demo] start quality=", QUALITY_NAMES[quality])
 
 func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
@@ -1297,7 +1383,7 @@ func _build_town_npcs() -> void:
 			visual_adapters.erase(f)
 			var va = VisualAdapter.new()
 			f.add_child(va)
-			va.setup(f, "npc")
+			va.setup(f, "npc", ["female", "male", "strong"][town_npcs.size() % 3])
 			visual_adapters[f] = va
 		town_npcs.append({"f": f, "a": spec[1], "b": spec[2], "to_b": true,
 			"wait": rng.randf_range(0.5, 2.0), "speed": spec[3],
@@ -1327,6 +1413,7 @@ func _update_town_npcs(delta: float) -> void:
 				f.gait_vel = d.normalized() * float(n["speed"])
 		if f.state == "idle":
 			f.gait_vel = Vector3.ZERO
+		_collide_buildings(f) # Hao 追加: 生活 NPC 同样不穿建筑/摊位
 		_pose(f, delta)
 		if visual_adapters.has(f):
 			visual_adapters[f].update_from_fighter(f)
@@ -1556,22 +1643,39 @@ func _refresh_sun() -> void:
 	var day := clampf(elev * 2.2 + 0.25, 0.0, 1.0)
 	var dusk: float = clampf(1.0 - absf(elev) * 3.2, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.0)
 	var night := clampf(-elev * 3.0, 0.0, 1.0)
-	sun.light_energy = lerpf(0.45, 2.3, day) # 强方向光+低环境=沉重体积感 # 夜里作冷月光，霓虹做局部光源感
-	sun.light_color = Color(0.62, 0.72, 0.95).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
-	sky_mat.sky_top_color = Color(0.02, 0.04, 0.07).lerp(Color(0.16, 0.24, 0.27), day).lerp(Color(0.24, 0.25, 0.34), dusk * 0.7)
-	sky_mat.sky_horizon_color = Color(0.05, 0.08, 0.10).lerp(Color(0.42, 0.46, 0.40), day).lerp(Color(0.72, 0.40, 0.23), dusk)
-	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
-	env.ambient_light_color = Color(0.26, 0.32, 0.40).lerp(Color(0.50, 0.53, 0.46), day).lerp(Color(0.66, 0.46, 0.32), dusk * 0.75)
-	env.ambient_light_energy = lerpf(0.90, 0.78, day) # CC0: 低环境光保材质层次, 阳光做主光
+	sun.light_energy = lerpf(0.95, 2.3, day) # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
+	sun.light_color = Color(0.55, 0.68, 1.0).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
+	# Hao 追加: 夜晚偏蓝调不死黑 (天空/地平线/环境/雾全蓝移抬亮)
+	sky_mat.sky_top_color = Color(0.045, 0.085, 0.17).lerp(Color(0.16, 0.24, 0.27), day).lerp(Color(0.24, 0.25, 0.34), dusk * 0.7)
+	sky_mat.sky_horizon_color = Color(0.10, 0.16, 0.27).lerp(Color(0.42, 0.46, 0.40), day).lerp(Color(0.72, 0.40, 0.23), dusk)
+	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.12).lerp(Color(0.30, 0.24, 0.18), day)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.18)
+	env.ambient_light_color = Color(0.42, 0.54, 0.80).lerp(Color(0.50, 0.53, 0.46), day).lerp(Color(0.66, 0.46, 0.32), dusk * 0.75)
+	env.ambient_light_energy = lerpf(1.65, 0.78, day) # 夜蓝环境光托底, 阴影面不死黑
 	if env.fog_enabled:
-		env.fog_light_color = Color(0.08, 0.12, 0.13).lerp(Color(0.40, 0.44, 0.40), day).lerp(Color(0.60, 0.35, 0.23), dusk)
-		env.fog_density = lerpf(0.006, 0.004, day)
+		# 夜雾蓝调 HAZY: 密度略升+雾光增亮, 霓虹在雾里泛射而不是硬点
+		env.fog_light_color = Color(0.11, 0.17, 0.29).lerp(Color(0.40, 0.44, 0.40), day).lerp(Color(0.60, 0.35, 0.23), dusk)
+		env.fog_density = lerpf(0.0095, 0.004, day)
+		env.fog_light_energy = lerpf(1.05, 0.7, day)
+	# 夜晚辉光增强 (HAZY 泛射), 白天收回防糊
+	env.adjustment_brightness = lerpf(1.14, 0.97, day) # 夜里抬曝光不死黑
+	env.adjustment_contrast = lerpf(0.98, 1.14, day)
+	env.adjustment_saturation = lerpf(0.80, 0.60, day) # 夜霓虹饱和回升
+	env.glow_intensity = lerpf(0.62, 0.32, day)
+	env.glow_strength = lerpf(1.05, 0.60, day)
+	env.glow_bloom = lerpf(0.18, 0.08, day)
 	lamp_factor = clampf(night + dusk * 0.85, 0.0, 1.0)
-	win_mat.emission_energy_multiplier = 0.15 + 1.5 * lamp_factor
+	for nl in neon_lights: # 霓虹动态灯随夜幕增亮, 白天近熄
+		var ol := nl as OmniLight3D
+		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.15 + 1.05 * lamp_factor)
+	win_mat.emission_energy_multiplier = 0.15 + 2.3 * lamp_factor
+	if mat_neon: # 霓虹描边/招牌夜里提亮过辉光阈值, HAZY 泛射
+		var nb := 0.82 + 1.05 * lamp_factor
+		mat_neon.albedo_color = Color(nb, nb, nb)
 	for g in glow_sprites:
 		var sp := g["node"] as Sprite3D
 		if g["kind"] == "lantern":
-			sp.modulate.a = 0.8 * lamp_factor
+			sp.modulate.a = 0.95 * lamp_factor
 			sp.visible = lamp_factor > 0.03
 	if pool_node:
 		pool_node.visible = lamp_factor > 0.12
@@ -1599,7 +1703,7 @@ func _ground_texture() -> ImageTexture:
 
 func _build_town() -> void:
 	# 地面
-	var gm := _pbr_mat("worn_asphalt", Vector2(17, 17), Color(0.62, 0.60, 0.58)) # Issue #8 地面 PBR
+	var gm := _pbr_mat("worn_asphalt", Vector2(17, 17), Color(0.80, 0.79, 0.82)) # 蓝灰提亮, 夜里不死黑 # Issue #8 地面 PBR
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(120, 120)
 	var ground_inst := mi(ground, gm, self, Vector3(0, 0, 0))
@@ -1613,18 +1717,19 @@ func _build_town() -> void:
 	# Hao 2026-12-20：地面网格线取消（原青色路缘灯段全撤）
 	# 地面分区贴图（Hao 新贴图轮换，避免同图反复）：中央沥青街道（标线在图内）、
 	# 西北市场石板、东南金属地板区、外围沙土荒地；中央交战区保持清晰无障碍
-	_pbr_quad(self, "worn_asphalt", Vector2(9.5, 34.0), Vector3(0.4, 0.025, 0),
-		Vector3(-PI / 2, 0, 0), Color(0.72, 0.70, 0.67)) # 中央街道 PBR 平铺
-	_tex_quad(self, "ground_stone.jpg", Vector2(15.0, 11.0), Vector3(-11.5, 0.02, -6.0),
-		Vector3(-PI / 2, 0, 0.3), false, 0.0, Color(1.02, 1.02, 1.05), Vector2(4, 3))
-	_tex_quad(self, "ground_metal.jpg", Vector2(13.0, 10.0), Vector3(11.0, 0.02, 6.5),
-		Vector3(-PI / 2, 0, -0.2), false, 0.0, Color(0.98, 1.0, 1.05), Vector2(3.5, 2.7))
-	_tex_quad(self, "ground_sand.jpg", Vector2(26.0, 14.0), Vector3(-13.0, 0.015, 13.5),
-		Vector3(-PI / 2, 0, 0.15), false, 0.0, Color(0.92, 0.86, 0.76), Vector2(6, 3.5))
-	_tex_quad(self, "ground_sand.jpg", Vector2(24.0, 13.0), Vector3(14.5, 0.015, -14.5),
-		Vector3(-PI / 2, 0, -0.4), false, 0.0, Color(0.88, 0.82, 0.72), Vector2(6, 3.2))
-	_tex_quad(self, "ground_stone.jpg", Vector2(12.0, 9.0), Vector3(12.5, 0.018, -8.0),
-		Vector3(-PI / 2, 0, 0.9), false, 0.0, Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
+	# Hao 追加: 分区地面边缘渐隐柔化 (顶点 alpha), 尺寸略放大加宽交融带
+	_ground_pbr_quad("worn_asphalt", Vector2(11.0, 36.0), Vector3(0.4, 0.025, 0),
+		Vector3(-PI / 2, 0, 0), Color(0.88, 0.87, 0.90)) # 中央街道 PBR 平铺
+	_ground_tex_quad("ground_stone.jpg", Vector2(16.5, 12.5), Vector3(-11.5, 0.02, -6.0),
+		Vector3(-PI / 2, 0, 0.3), Color(1.02, 1.02, 1.05), Vector2(4, 3))
+	_ground_tex_quad("ground_metal.jpg", Vector2(14.5, 11.5), Vector3(11.0, 0.02, 6.5),
+		Vector3(-PI / 2, 0, -0.2), Color(0.98, 1.0, 1.05), Vector2(3.5, 2.7))
+	_ground_tex_quad("ground_sand.jpg", Vector2(28.0, 15.5), Vector3(-13.0, 0.015, 13.5),
+		Vector3(-PI / 2, 0, 0.15), Color(0.92, 0.86, 0.76), Vector2(6, 3.5))
+	_ground_tex_quad("ground_sand.jpg", Vector2(26.0, 14.5), Vector3(14.5, 0.015, -14.5),
+		Vector3(-PI / 2, 0, -0.4), Color(0.88, 0.82, 0.72), Vector2(6, 3.2))
+	_ground_tex_quad("ground_stone.jpg", Vector2(13.5, 10.5), Vector3(12.5, 0.018, -8.0),
+		Vector3(-PI / 2, 0, 0.9), Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
 	for pp in [[-2.2, 6.8, COL.neon_cyan], [3.4, -3.6, COL.neon_red], [-4.6, -2.4, COL.neon_amber], [5.8, 5.4, COL.neon_cyan]]:
 		_batch("pool").add(_unit_plane(), _xf(Vector3(pp[0], 0.06, pp[1]), Vector3.ZERO,
 			Vector3(1.5, 1, 0.9)), Color(pp[2].r, pp[2].g, pp[2].b, 0.20)) # 水洼霓虹倒影
@@ -1678,8 +1783,10 @@ func _build_town() -> void:
 		_add_cyl(_batch("scatter"), 0.01, 0.16, rng.randf_range(0.35, 0.6), p, grass_c, 6,
 			Vector3(rng.randf_range(-0.25, 0.25), 0, rng.randf_range(-0.25, 0.25)))
 	for p in [Vector3(-5.6, 0.45, -1.2), Vector3(-5.0, 0.45, -1.7), Vector3(5.4, 0.45, -3.4), Vector3(7.6, 0.45, 6.8)]:
+		_nav_solid(p.x, p.z, 0.34, 0.34, 0.0, 0.0, 0.9) # 木桶碰撞
 		_add_cyl(_batch("scatter"), 0.34, 0.34, 0.9, p, COL.wood, 12)
 		_add_cyl(_batch("scatter"), 0.36, 0.36, 0.07, p + Vector3(0, 0.28, 0), COL.wood_dark, 12)
+	_nav_solid(5.15, 7.35, 0.85, 0.70, 0.3, 0.0, 1.55) # 货箱堆碰撞 (三箱合并)
 	for p in [Vector3(4.8, 0.4, 7.6), Vector3(5.5, 0.4, 7.1), Vector3(5.15, 1.15, 7.35)]:
 		_add_box(_batch("scatter"), Vector3(0.8, 0.8, 0.8), p, Color(0.55, 0.42, 0.27),
 			Vector3(0, rng.randf() * 0.6, 0))
@@ -1808,6 +1915,7 @@ func _register_glb_occluder(root: Node3D, aabb: AABB) -> void:
 	var mats := _glb_dedup_mats(root)
 	_merge_static(root)
 	occluders.append({"pos": aabb.get_center(), "radius": maxf(aabb.size.x, aabb.size.z) * 0.62,
+		"half": aabb.size * 0.5, "yaw": 0.0,
 		"mats": mats, "target_a": 1.0, "cur_a": 1.0})
 	building_aabbs.append(aabb)
 	print("[glb-building] occluder_mats=", mats.size(), " aabb=", aabb)
@@ -1830,6 +1938,7 @@ func _neon_light(pos: Vector3, color: Color, energy: float) -> void:
 	l.position = pos
 	l.light_color = color
 	l.light_energy = energy
+	l.set_meta("base_energy", energy) # 夜幕增亮基准 (_refresh_sun)
 	l.omni_range = 7.5
 	l.omni_attenuation = 1.6
 	l.shadow_enabled = false
@@ -1849,6 +1958,7 @@ func _glb_buildings_main() -> void:
 	for l in town.find_children("*", "OmniLight3D", true, false):
 		var ol := l as OmniLight3D
 		ol.light_energy = 0.35 # GLB 内嵌物理强度数千, 直接用爆光
+		ol.set_meta("base_energy", 0.42)
 		ol.omni_range = 6.0
 		ol.omni_attenuation = 1.6
 		neon_lights.append(ol)
@@ -2290,7 +2400,12 @@ func _nav_apply_support(f: Fighter, delta: float) -> void:
 func _collide_buildings(f: Fighter) -> void:
 	if f.state == "dead":
 		return
-	var r := 0.35
+	# 两遍推挤: 墙角被一栋推出后可能进另一栋, 第二遍收尾不穿模
+	for _pass in 2:
+		_collide_once(f)
+
+func _collide_once(f: Fighter) -> void:
+	var r := 0.37 # 肩宽+甲厚, 身体不进墙 (武器/盾尖端偶尔擦墙可接受)
 	for solid in nav_solids:
 		var layers: Array = solid["layers"]
 		if not layers.is_empty() and not (f.nav_layer in layers):
@@ -2475,23 +2590,27 @@ func _skyline() -> void:
 ## 市场摊位（图1）：柜台+篷布+货箱+霓虹招牌字+灯串光晕，沿街外围
 func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	_nav_solid(pos.x, pos.z, 1.55, 0.95, yaw, 0.0, 2.45) # Issue #1 简化碰撞
+	var sb := Basis(Vector3.UP, yaw)
+	for spec in [[Vector3(-1.75, 0, 0.2), 0.42, 0.8], [Vector3(1.8, 0, 0.1), 0.34, 0.85]]:
+		var wp: Vector3 = pos + sb * spec[0]
+		_nav_solid(wp.x, wp.z, spec[1], spec[1], yaw, 0.0, spec[2]) # 摊侧货箱/油桶碰撞
 	var xf := _xf(pos, Vector3(0, yaw, 0))
-	var m := _batch("vc")
-	_add_box(m, Vector3(2.6, 0.95, 1.0), Vector3(0, 0.48, 0.35), Color(0.20, 0.17, 0.14), Vector3.ZERO, xf) # 柜台
-	_add_box(m, Vector3(2.7, 0.08, 1.15), Vector3(0, 0.99, 0.35), COL.wood_dark, Vector3.ZERO, xf)
+	var m := Merger.new() # 独立合并: 遮挡时整摊渐隐不掩盖角色 (Hao 追加)
+	_add_box(m, Vector3(2.6, 0.95, 1.0), Vector3(0, 0.48, 0.35), Color(0.20, 0.17, 0.14)) # 柜台
+	_add_box(m, Vector3(2.7, 0.08, 1.15), Vector3(0, 0.99, 0.35), COL.wood_dark)
 	for sx in [-1.0, 1.0]:
-		_add_cyl(m, 0.045, 0.045, 2.5, Vector3(sx * 1.35, 1.25, 0.75), COL.metal.darkened(0.35), 8, Vector3.ZERO, Vector3.ONE, xf)
-		_add_cyl(m, 0.045, 0.045, 2.2, Vector3(sx * 1.35, 1.1, -0.55), COL.metal.darkened(0.35), 8, Vector3.ZERO, Vector3.ONE, xf)
-	_add_box(m, Vector3(3.1, 0.07, 1.9), Vector3(0, 2.42, 0.1), Color(0.24, 0.20, 0.18), Vector3(0.16, 0, 0), xf) # 篷布斜顶
+		_add_cyl(m, 0.045, 0.045, 2.5, Vector3(sx * 1.35, 1.25, 0.75), COL.metal.darkened(0.35), 8)
+		_add_cyl(m, 0.045, 0.045, 2.2, Vector3(sx * 1.35, 1.1, -0.55), COL.metal.darkened(0.35), 8)
+	_add_box(m, Vector3(3.1, 0.07, 1.9), Vector3(0, 2.42, 0.1), Color(0.24, 0.20, 0.18), Vector3(0.16, 0, 0)) # 篷布斜顶
 	_add_box(_batch("neon"), Vector3(3.12, 0.05, 0.05), Vector3(0, 2.28, 1.02), neon_c.darkened(0.15), Vector3.ZERO, xf) # 篷沿灯带
 	for i in 5: # 柜台货物：罐/箱/发光小件
 		var gx := -1.0 + i * 0.5
 		_add_box(m, Vector3(0.34, 0.30, 0.34), Vector3(gx, 1.18, 0.35),
-			Color(0.28, 0.24, 0.20).lightened(rng.randf() * 0.12), Vector3(0, rng.randf() * 0.5, 0), xf)
+			Color(0.28, 0.24, 0.20).lightened(rng.randf() * 0.12), Vector3(0, rng.randf() * 0.5, 0))
 		if i % 2 == 0:
 			_add_sphere(_batch("neon"), 0.045, Vector3(gx, 1.40, 0.35), neon_c.darkened(0.3), 8, Vector3.ZERO, Vector3.ONE, xf)
-	_add_box(m, Vector3(0.8, 0.8, 0.8), Vector3(-1.75, 0.4, 0.2), Color(0.26, 0.21, 0.16), Vector3(0, 0.4, 0), xf)
-	_add_cyl(m, 0.32, 0.32, 0.85, Vector3(1.8, 0.43, 0.1), Color(0.22, 0.24, 0.26), 12, Vector3.ZERO, Vector3.ONE, xf) # 油桶
+	_add_box(m, Vector3(0.8, 0.8, 0.8), Vector3(-1.75, 0.4, 0.2), Color(0.26, 0.21, 0.16), Vector3(0, 0.4, 0))
+	_add_cyl(m, 0.32, 0.32, 0.85, Vector3(1.8, 0.43, 0.1), Color(0.22, 0.24, 0.26), 12) # 油桶
 	_add_blob(_batch("blob"), Vector3(0, 0.05, 0.2), 2.0, 1.3, 0.30, xf)
 	_batch("pool").add(_unit_plane(), xf * _xf(Vector3(0, 0.06, 1.1), Vector3.ZERO, Vector3(2.2, 1, 1.4)),
 		Color(neon_c.r, neon_c.g, neon_c.b, 0.16)) # 招牌光洒地面
@@ -2501,8 +2620,12 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 		"当铺": "stall_weapon.jpg", "补给": "stall_repair.jpg"}.get(sign_text, "stall_food.jpg")
 	var stall_root := node3d(self, pos)
 	stall_root.rotation.y = yaw
-	_tex_quad(stall_root, stall_tex, Vector2(3.05, 1.75), Vector3(0, 1.12, 0.88),
+	var stall_mat := mat_vc.duplicate() as StandardMaterial3D
+	stall_root.add_child(m.build(stall_mat, true))
+	var stall_quad := _tex_quad(stall_root, stall_tex, Vector2(3.05, 1.75), Vector3(0, 1.12, 0.88),
 		Vector3.ZERO, false, 0.30)
+	var stall_quad_mat := (stall_quad.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+	stall_quad.material_override = stall_quad_mat
 	var sign := Label3D.new()
 	sign.text = sign_text
 	sign.font_size = 128
@@ -2515,8 +2638,14 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	sign.position = pos + Basis(Vector3.UP, yaw) * Vector3(0, 2.78, 0.55)
 	sign.rotation.y = yaw
 	add_child(sign)
-	_glow_sprite(pos + Basis(Vector3.UP, yaw) * Vector3(0, 2.1, 0.9), 0.020,
+	_glow_sprite(pos + Basis(Vector3.UP, yaw) * Vector3(0, 2.1, 0.9), 0.030,
 		Color(neon_c.r, neon_c.g, neon_c.b, 0.0), "lantern")
+	# Hao 追加夜晚霓虹: 每摊一盏同色动态灯 (夜幕增亮, 白天近熄)
+	_neon_light(pos + Basis(Vector3.UP, yaw) * Vector3(0, 2.2, 1.3), neon_c, 0.40)
+	occluders.append({"pos": pos + Vector3(0, 1.25, 0), "radius": 2.1,
+		"half": Vector3(1.65, 1.30, 1.05), "yaw": yaw,
+		"mats": [stall_mat, stall_quad_mat], "labels": [sign],
+		"target_a": 1.0, "cur_a": 1.0})
 
 ## 战术地形（Hao 示意）：只贴中央开放交战区（半径约 9m）边缘——
 ## 低掩体墙（卡位/绕行）、巷口残墙、台阶平台（高低差）、废墟柱/车骸
@@ -2543,14 +2672,25 @@ func _tactical_terrain() -> void:
 	# 巷口残墙：两面错位高墙形成窄巷入口（卡位点），在北侧建筑之间
 	for spec in [[-6.8, -11.8, 0.15, 3.2], [-3.4, -12.6, -0.1, 2.4], [7.2, -11.6, -0.2, 2.8]]:
 		_nav_solid(spec[0], spec[1], 1.3, 0.28, spec[2], 0.0, spec[3]) # Issue #1 残墙碰撞
-		var xf2 := _xf(Vector3(spec[0], 0, spec[1]), Vector3(0, spec[2], 0))
-		_add_box(m, Vector3(2.6, spec[3], 0.5), Vector3(0, spec[3] / 2, 0), COL.plaster2, Vector3.ZERO, xf2)
-		_add_box(_batch("vc"), Vector3(1.4, 0.7, 0.55), Vector3(-0.5, spec[3] + 0.3, 0), COL.plaster2.darkened(0.2),
-			Vector3(0, 0, 0.06), xf2) # 残破墙头
-		_tex_quad_world(["ruin_concrete.webp", "ruin_brick.webp", "ruin_metal.webp"][int(absf(spec[0])) % 3],
-			Vector2(3.4, spec[3] * 0.62),
-			Vector3(spec[0], spec[3] * 0.31, spec[1]) + Basis(Vector3.UP, spec[2]) * Vector3(0, 0, 0.28),
-			spec[2], true) # 巷口残墙废墟贴图（三型轮换）
+		# 独立合并+材质: 高墙遮挡角色时整墙渐隐 (Hao 追加)
+		var wall_root := node3d(self, Vector3(spec[0], 0, spec[1]))
+		wall_root.rotation.y = spec[2]
+		var wm := Merger.new()
+		_add_box(wm, Vector3(2.6, spec[3], 0.5), Vector3(0, spec[3] / 2, 0), COL.plaster2)
+		_add_box(wm, Vector3(1.4, 0.7, 0.55), Vector3(-0.5, spec[3] + 0.3, 0), COL.plaster2.darkened(0.2),
+			Vector3(0, 0, 0.06)) # 残破墙头
+		var wall_mat := mat_vc_tex.duplicate() as StandardMaterial3D
+		wall_root.add_child(wm.build(wall_mat, true))
+		var wall_quad := _tex_quad(wall_root,
+			["ruin_concrete.webp", "ruin_brick.webp", "ruin_metal.webp"][int(absf(spec[0])) % 3],
+			Vector2(3.4, spec[3] * 0.62), Vector3(0, spec[3] * 0.31, 0.28),
+			Vector3.ZERO, true) # 巷口残墙废墟贴图（三型轮换）
+		var wall_quad_mat := (wall_quad.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+		wall_quad.material_override = wall_quad_mat
+		occluders.append({"pos": Vector3(spec[0], spec[3] * 0.5, spec[1]),
+			"radius": 2.0, "half": Vector3(1.45, spec[3] * 0.55, 0.42),
+			"yaw": spec[2], "mats": [wall_mat, wall_quad_mat],
+			"target_a": 1.0, "cur_a": 1.0})
 	# 台阶平台（高低差）：东北/西北边缘两级台+平台，边缘霓虹防跌线
 	for spec in [[10.6, -8.8, -0.5], [-10.8, -8.4, 0.5]]:
 		_nav_solid(spec[0], spec[1], 2.1, 1.6, spec[2], 0.0, 0.72) # Issue #1 台阶平台碰撞 (简化为障碍)
@@ -2669,6 +2809,12 @@ func _tactical_terrain() -> void:
 
 func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Color, roof_c: Color) -> void:
 	_nav_solid(pos.x, pos.z, w * 0.5 + 0.1, d * 0.5 + 0.1, yaw, 0.0, h + 0.28) # Issue #1 简化碰撞
+	var hb := Basis(Vector3.UP, yaw)
+	for spec in [[Vector3(w * 0.34, 0, d / 2 + 0.55), 0.42, 1.05],
+			[Vector3(-w * 0.44, 0, d / 2 + 0.48), 0.30, 0.72],
+			[Vector3(-w * 0.22, 0, d / 2 + 0.34), 0.62, 0.16]]:
+		var wp2: Vector3 = pos + hb * spec[0]
+		_nav_solid(wp2.x, wp2.z, spec[1], spec[1], yaw, 0.0, spec[2]) # 房前货箱/油桶/门阶碰撞
 	var root := node3d(self, pos)
 	root.rotation.y = yaw
 	var root_xf := _xf(pos, Vector3(0, yaw, 0))
@@ -2795,8 +2941,9 @@ func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Colo
 	var roof_prop: String = ["roof_ac.webp", "roof_tank.webp", "roof_solar.webp", "roof_duct.webp", "roof_antenna.webp"][house_idx % 5]
 	_tex_quad(root, roof_prop, Vector2(1.35, 1.1), Vector3(w * 0.18, h + 0.85, -d * 0.16),
 		Vector3.ZERO, true)
-	occluders.append({"pos": pos + Vector3(0, h * 0.7, 0), "radius": maxf(w, d) * 0.78,
-		"mats": facade_mats, "target_a": 1.0})
+	occluders.append({"pos": pos + Vector3(0, h * 0.52, 0), "radius": maxf(w, d) * 0.78,
+		"half": Vector3(w * 0.5 + 0.25, h * 0.55, d * 0.5 + 0.25), "yaw": yaw,
+		"mats": facade_mats, "target_a": 1.0, "cur_a": 1.0})
 	_add_blob(_batch("blob"), Vector3(0, 0.055, 0), w * 0.72, d * 0.72, 0.30, root_xf)
 	# 烟囱烟（均衡档才开）
 	var smoke := CPUParticles3D.new()
@@ -2841,6 +2988,14 @@ func _gate_wall() -> void:
 		_add_box(_batch("vc"), Vector3(0.7, 0.18, 0.7), Vector3(sx * 2.9, 0.09, -12.5),
 			Color(0.20, 0.20, 0.21))
 		_add_blob(_batch("blob"), Vector3(sx * 8.3, 0.05, -12.5), 6.2, 1.3, 0.28)
+	# 城门霓虹: 门梁灯带 + 两侧粉/青竖招 (夜里市集入口泛射)
+	_add_box(_batch("neon"), Vector3(6.2, 0.06, 0.06), Vector3(0, 4.12, -12.22), COL.neon_pink.darkened(0.2))
+	for sx2 in [-1.0, 1.0]:
+		_add_box(_batch("neon"), Vector3(0.09, 1.9, 0.09), Vector3(sx2 * 3.35, 2.6, -12.1),
+			(COL.neon_pink if sx2 < 0 else COL.neon_cyan).darkened(0.15))
+		_glow_sprite(Vector3(sx2 * 3.35, 2.6, -11.9), 0.034,
+			Color(1.0, 0.35, 0.6, 0.0) if sx2 < 0 else Color(0.2, 0.9, 1.0, 0.0), "lantern")
+	_neon_light(Vector3(0, 3.6, -11.2), Color(1.0, 0.35, 0.55), 0.55)
 	_add_box(_batch("vc"), Vector3(7.4, 0.42, 0.5), Vector3(0, 4.35, -12.5), COL.wood)
 	_add_box(_batch("vc"), Vector3(2.2, 0.62, 0.12), Vector3(0, 3.85, -12.2), COL.wood_dark)
 	_tex_quad_world("container_a.jpg", Vector2(6.4, 2.79), Vector3(-8.3, 1.4, -12.02), 0, false, 0.15)
@@ -2974,6 +3129,7 @@ func _fire_ramp() -> Gradient:
 	return g
 
 func _tree(pos: Vector3, s: float) -> void:
+	_nav_solid(pos.x, pos.z, 0.30 * s, 0.30 * s, 0.0, 0.0, 2.4 * s) # 树干碰撞
 	var yaw := rng.randf() * TAU
 	var root := node3d(self, pos)
 	root.scale = Vector3.ONE * s
@@ -3450,7 +3606,9 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	if visual_enabled:
 		var va = VisualAdapter.new()
 		f.add_child(va)
-		va.setup(f, "player" if is_p else ("npc" if nm == "队友" else "enemy"))
+		# P1 体型: 玩家标准男 / 队友标准女 / 敌人强壮男 (同骨骼动作兼容)
+		va.setup(f, "player" if is_p else ("npc" if nm == "队友" else "enemy"),
+			"male" if is_p else ("female" if nm == "队友" else "strong"))
 		visual_adapters[f] = va
 	return f
 
@@ -4668,6 +4826,108 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 		f.foot_prev_yaw[i] = foot.global_rotation.y
 
 # ---------------------------------------------------------------- 姿态动画（剑道）
+## Issue #9 放松 idle: 双臂外展垂大腿外侧掌心朝腿、肘屈 8-15°、腕中性;
+## 3-5s 胸廓呼吸 (躯干俯仰 1-2° + 肩随动 + visual_adapter 胸骨缩放,
+## 髋高只动 3.5mm 不是整人上下弹跳); 骨盆重心 1-2cm 低频承重腿转换
+## (5.5-10.5s 一次, 躯干/头颈反向平衡), 偶发非承重脚小调整步经落脚
+## IK 摆动弧落地 (支撑脚钉死不滑动); 轻看方向随转换更新。全部参数
+## 由 sway_seed 哈希错开, 多人呼吸/转移/轻看不同步。
+func _idle_pose(f: Fighter, p: Dictionary, t: float, delta: float) -> void:
+	var seed := f.sway_seed
+	var h1 := fposmod(seed * 0.61803, 1.0)
+	var h2 := fposmod(seed * 0.75488 + 0.37, 1.0)
+	var h3 := fposmod(seed * 0.56984 + 0.71, 1.0)
+	# ---- 胸廓呼吸: 周期 3.4-4.8s, 吸气略快于呼气 (二次谐波塑形)
+	var period := 3.4 + 1.4 * h1
+	var ph := TAU * t / period + seed * 1.7
+	var breath := clampf(sin(ph) + 0.18 * sin(2.0 * ph), -1.0, 1.0)
+	f.idle_breath = breath
+	# ---- 承重腿转换调度 (低频): 翻转承重侧 + 新轻看方向 + 偶发调整步
+	if f.idle_next_shift <= 0.0:
+		f.idle_next_shift = t + 2.0 + 6.0 * h3 # 首次错开, 不全员同刻换重心
+		f.idle_shift_target = 1.0 if h2 > 0.5 else -1.0
+		f.idle_shift = f.idle_shift_target
+	if t >= f.idle_next_shift and f.brake_t < 0.0:
+		f.idle_shift_target = -f.idle_shift_target
+		f.idle_next_shift = t + 5.5 + 5.0 * fposmod(seed * 0.31831 + t * 0.013, 1.0)
+		var gl := fposmod(seed * 0.92731 + t * 0.021, 1.0)
+		f.idle_glance_target = (gl - 0.5) * 0.62 if gl > 0.18 else 0.0 # 多数轻看一侧, 偶尔正视
+		f.idle_step_count += 1
+		# 非承重脚小调整步: 隔次偏移/收回站位, 经落脚 IK 摆动 (支撑脚钉死)
+		if f.idle_step_count % 2 == 1 and f.gait_init \
+				and not f.foot_swing[0] and not f.foot_swing[1]:
+			var free_i := 0 if f.idle_shift_target > 0.0 else 1 # 承重侧对侧脚
+			var yaw_basis := Basis(Vector3.UP, f.rotation.y)
+			var off := yaw_basis * Vector3(
+				(0.035 if free_i == 1 else -0.035), 0.0,
+				0.055 if h3 > 0.5 else -0.045)
+			f.foot_from[free_i] = f.foot_plant[free_i]
+			var step_to: Vector3 = f.foot_plant[free_i] + off
+			step_to.y = f.nav_y
+			f.foot_to[free_i] = step_to
+			f.foot_yaw_from[free_i] = f.foot_yaw[free_i]
+			f.foot_yaw_to[free_i] = f.rotation.y
+			f.foot_t[free_i] = 0.0
+			f.foot_dur[free_i] = 0.46
+			f.foot_lift[free_i] = 0.035
+			f.foot_swing[free_i] = true
+		elif f.idle_step_count % 2 == 0 and f.gait_init \
+				and not f.foot_swing[0] and not f.foot_swing[1]:
+			# 收回: 偏移脚回标准站位 (home), 同样走摆动弧
+			var width := 0.125
+			for i in 2:
+				var home: Vector3 = f.global_position + Basis(Vector3.UP, f.rotation.y) \
+					* Vector3(-width if i == 0 else width, 0.0, 0.0)
+				home.y = f.nav_y
+				if Vector2(home.x - f.foot_plant[i].x, home.z - f.foot_plant[i].z).length() > 0.025:
+					f.foot_from[i] = f.foot_plant[i]
+					f.foot_to[i] = home
+					f.foot_yaw_from[i] = f.foot_yaw[i]
+					f.foot_yaw_to[i] = f.rotation.y
+					f.foot_t[i] = 0.0
+					f.foot_dur[i] = 0.46
+					f.foot_lift[i] = 0.035
+					f.foot_swing[i] = true
+					break
+	# 重心/轻看平滑 (转移约 1.2s 完成, 不是瞬移)
+	var k_shift := 1.0 - exp(-delta * 2.6) if delta > 0.0 else 1.0
+	f.idle_shift = lerpf(f.idle_shift, f.idle_shift_target, k_shift)
+	f.idle_glance = lerpf(f.idle_glance, f.idle_glance_target,
+		1.0 - exp(-delta * 2.0) if delta > 0.0 else 1.0)
+	var shift := f.idle_shift
+	var transferring := 1.0 - absf(shift) # 转移中段最大: 微屈膝沉髋
+	# ---- 骨盆/躯干/头颈: 髋侧移 1.6cm, 躯干反向平衡, 头颈再反向回正
+	p["hipsz"] = shift * 0.016
+	p["hy"] = 0.950 + 0.0035 * breath - 0.009 * transferring
+	p["tz"] = shift * 0.026 # 躯干顶回中线 (骨盆偏承重侧)
+	p["tx"] = 0.035 + 0.017 * breath # 胸廓起伏俯仰约 1°
+	p["ty"] = f.idle_glance * 0.22 + shift * 0.02
+	p["hx"] = -0.018 - 0.015 * breath # 头随呼吸反向, 视线水平
+	p["hy2"] = f.idle_glance
+	p["hz"] = -shift * 0.020 # 头颈反向平衡骨盆倾斜
+	# ---- 双臂放松外展: alz -0.14..-0.21 / arz +0.14..+0.21 (个体差异
+	# + 左右不对称), 肩随呼吸外展/内收 1°, 手垂大腿外侧
+	var abd_l := 0.145 + 0.060 * h2
+	var abd_r := 0.145 + 0.060 * h3
+	p["alz"] = -abd_l - 0.017 * breath
+	p["arz"] = abd_r + 0.017 * breath
+	p["alx"] = 0.035 + 0.014 * sin(t * 0.53 + seed) + 0.008 * breath
+	p["arx"] = 0.030 + 0.014 * sin(t * 0.47 + seed * 2.3) + 0.008 * breath
+	# 肘屈 9-14° (0.16-0.24 rad), 呼吸微动; 腕中性 (收刀时), 持械时回握持腕
+	p["flx"] = -(0.165 + 0.070 * h3) - 0.010 * breath
+	p["frx"] = -(0.165 + 0.070 * h2) - 0.010 * breath
+	var sheathed := 1.0 - clampf(f.draw_k, 0.0, 1.0)
+	p["wlx"] = lerpf(-0.15, -0.04, sheathed)
+	p["wrx"] = lerpf(-0.15, -0.04, sheathed)
+	# 掌心朝大腿: 前臂旋前 (左 +/右 -, 拇指朝前); 持械时回中性握柄轴
+	p["ply"] = 1.22 * sheathed
+	p["pry"] = -1.22 * sheathed
+	# 腿姿态兜底 (正常由落脚 IK 覆盖): 承重腿直、非承重微屈
+	p["llx"] = 0.04 - shift * 0.03
+	p["lrx"] = -0.04 - shift * 0.03
+	p["slx"] = 0.09 + maxf(0.0, shift) * 0.05
+	p["srx"] = 0.09 + maxf(0.0, -shift) * 0.05
+
 ## 关节目标值 + 平滑插值：构型切换/打击/反应都不会瞬跳。
 ## 目标字典键：hy 髋高, tx/ty/tz 躯干, hx/hy2 头, alx/alz/flx 左臂,
 ## arx/arz/frx 右臂, llx/slx 左腿, lrx/srx 右腿, hipsz 髋侧移
@@ -4675,6 +4935,8 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	var t := elapsed
 	var moving := f.state == "move"
 	var fighting := f.state == "combat"
+	if f.state != "idle":
+		f.idle_breath = move_toward(f.idle_breath, 0.0, delta * 1.5) # 胸廓回中性
 	var master := f.skill == 1
 	# 相位由真实速度驱动（步频×步幅=速度），不再固定频率自嗨滑行；
 	# 脚步声改在落脚瞬间触发（见 _apply_gait）
@@ -4684,9 +4946,12 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	elif fighting:
 		f.phase += delta * (1.1 + PI * spd / 0.42) # 静止微 sway，移动按摺足步长计
 	var ph := f.phase
+	# Issue #9: 默认姿态改放松外展 (左臂 alz<0 / 右臂 arz>0 为向外,
+	# 旧默认 +0.10/-0.10 使双臂向中线内收、手垂大腿内侧)。
+	# 战斗分支入口恢复旧默认再进各架势函数, 战斗姿态符号/48 招判定不动。
 	var p := {
-		"hy": 0.96, "tx": 0.03, "ty": 0.0, "tz": 0.0, "hx": 0.0, "hy2": 0.0,
-		"alx": 0.0, "alz": 0.10, "flx": -0.22, "arx": 0.0, "arz": -0.10, "frx": -0.22,
+		"hy": 0.95, "tx": 0.03, "ty": 0.0, "tz": 0.0, "hx": 0.0, "hy2": 0.0, "hz": 0.0,
+		"alx": 0.0, "alz": -0.17, "flx": -0.19, "arx": 0.0, "arz": 0.17, "frx": -0.19,
 		"llx": 0.05, "slx": 0.06, "lrx": -0.05, "srx": 0.06, "hipsz": 0.0, "hipfz": 0.0,
 		"wlx": -0.15, "wrx": -0.15, "fal": 0.0, "far": 0.0, # 腕/踝关节
 		"pry": 0.0, "ply": 0.0, # 前臂旋前（绕柄轴滚转刃向，tenouchi）
@@ -4698,29 +4963,37 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		var swing := f.run_swing_val # >0 右脚在前/左脚在后
 		if f.run_blend < 0.05:
 			swing = sin(ph) * 0.6 # 起步混合前兜底
+		# Issue #9: 摆臂幅度/肘屈/前倾按速度缩放, 走路 (NPC 0.9-1.3m/s)
+		# 是小摆微屈肘, 不是跑步式 90° 肘大摆; 4.3m/s 奔跑与旧版一致。
+		var run_k := clampf((spd - 1.5) / 2.0, 0.0, 1.0)
 		# 全身前倾约12°：髋前移+躯干直倾，头回正看前方，头髋脚一线
 		# 不是弯腰驼背（躯干不额外卷曲）
-		p["tx"] = 0.21
-		p["hx"] = -0.13
-		p["hipfz"] = 0.07
-		p["ty"] = swing * 0.09 # 转腰与对侧腿配平，幅度收小躯干稳
+		p["tx"] = lerpf(0.06, 0.21, run_k)
+		p["hx"] = lerpf(-0.03, -0.13, run_k)
+		p["hipfz"] = 0.07 * run_k
+		p["ty"] = swing * lerpf(0.05, 0.09, run_k) # 转腰与对侧腿配平，幅度收小躯干稳
 		p["tz"] = swing * 0.015
-		p["hy"] = 0.876 + 0.013 * absf(swing) # 贴地跑髋高起伏约±0.7cm
+		p["hy"] = lerpf(0.945, 0.876, run_k) + 0.013 * absf(swing) * run_k # 贴地跑髋高起伏约±0.7cm
 		p["llx"] = clampf(-float(f.run_rel[0]) / 0.80, -0.65, 0.65)
 		p["lrx"] = clampf(-float(f.run_rel[1]) / 0.80, -0.65, 0.65)
-		p["slx"] = 0.55 + maxf(0.0, -swing) * 0.75 # 左腿前摆小腿折叠
-		p["srx"] = 0.55 + maxf(0.0, swing) * 0.75
+		p["slx"] = lerpf(0.18, 0.55, run_k) + maxf(0.0, -swing) * 0.75 * run_k # 左腿前摆小腿折叠
+		p["srx"] = lerpf(0.18, 0.55, run_k) + maxf(0.0, swing) * 0.75 * run_k
 		# 摆臂：肘约90°前后摆不横摆；持武器手摆幅小但仍协调
-		var amp_l := 0.62
-		var amp_r := 0.62
+		var amp_l := lerpf(0.30, 0.62, run_k)
+		var amp_r := lerpf(0.30, 0.62, run_k)
+		var elbow := lerpf(-0.38, -1.35, run_k) # 走路肘微屈垂摆, 跑步收肘
 		if f.draw_k < 0.5:
-			# 非战斗武器已收纳（背/腰）：双臂自然反相摆臂，不再假装握持
+			# 非战斗武器已收纳（背/腰）：双臂自然反相摆臂，不再假装握持。
+			# Issue #9 符号排查: 外展 alz<0/arz>0, 旧 +0.14/-0.14 内收
+			# 使摆臂横扫中线、手蹭大腿内侧。
 			p["alx"] = -swing * amp_l
 			p["arx"] = swing * amp_r
-			p["alz"] = 0.14
-			p["arz"] = -0.14
-			p["flx"] = -1.35 - maxf(0.0, -swing) * 0.30
-			p["frx"] = -1.35 - maxf(0.0, swing) * 0.30
+			p["alz"] = -0.16
+			p["arz"] = 0.16
+			p["flx"] = elbow - maxf(0.0, -swing) * 0.30 * run_k
+			p["frx"] = elbow - maxf(0.0, swing) * 0.30 * run_k
+			p["ply"] = 1.05 * (1.0 - f.draw_k * 2.0) # 掌心朝腿 (收刀完成时)
+			p["pry"] = -1.05 * (1.0 - f.draw_k * 2.0)
 		elif f.weapon in [0, 1, 5]: # 太刀/双手剑/长矛双手握持：双臂同向小幅协调摆，武器稳定斜持
 			amp_l = 0.16
 			amp_r = 0.16
@@ -4738,10 +5011,10 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 				amp_l = 0.30
 			p["alx"] = -swing * amp_l # 左臂与右腿反相（右脚前->左臂前）
 			p["arx"] = swing * amp_r # 右臂与左腿反相
-			p["alz"] = 0.14
-			p["arz"] = -0.14
-			p["flx"] = -1.35 - maxf(0.0, -swing) * 0.30 # 肘约90°，前摆更屈
-			p["frx"] = -1.35 - maxf(0.0, swing) * 0.30
+			p["alz"] = -0.16 # Issue #9: 单手武器跑动空手/持剑手外展摆, 不横扫中线
+			p["arz"] = 0.16
+			p["flx"] = elbow - maxf(0.0, -swing) * 0.30 * run_k # 肘约90°，前摆更屈
+			p["frx"] = elbow - maxf(0.0, swing) * 0.30 * run_k
 		p["fal"] = -0.30 * maxf(0.0, swing) + 0.15 * maxf(0.0, -swing)
 		p["far"] = -0.30 * maxf(0.0, -swing) + 0.15 * maxf(0.0, swing)
 		p["wlx"] = -0.3 + swing * 0.15
@@ -4759,6 +5032,12 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			p["ply"] = PI
 		rate = 22.0
 	elif fighting:
+		# Issue #9: 战斗继承旧默认内收符号再进架势函数, 不改战斗姿态
+		p["hy"] = 0.96
+		p["alz"] = 0.10
+		p["arz"] = -0.10
+		p["flx"] = -0.22
+		p["frx"] = -0.22
 		if f.weapon == 4:
 			_dagger_pose(f, p, master, ph, t)
 		elif f.weapon == 5:
@@ -4772,10 +5051,10 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		else:
 			_kamae_pose(f, p, master, ph, t)
 		rate = 9.0 if master else 7.0
-	else: # 待机呼吸
-		p["hy"] = 0.96 + 0.012 * sin(t * 1.9 + f.sway_seed)
-		p["alx"] = 0.06 * sin(t * 1.9 + f.sway_seed)
-		p["arx"] = -0.06 * sin(t * 1.9 + f.sway_seed)
+	elif f.state == "dead":
+		f.idle_breath = 0.0 # 尸体不呼吸不转移重心, 放松外展默认姿态倒地
+	else: # Issue #9 放松 idle: 胸廓呼吸/承重转移/轻看 (见 _idle_pose)
+		_idle_pose(f, p, t, delta)
 		if f.weapon == 4 and f.draw_k >= 0.5: # 待机双匕双拳收腰前，刃朝前
 			p["arx"] = -0.38
 			p["arz"] = 0.30
@@ -4882,6 +5161,26 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		elif not fighting: # 待机垂臂持盾：盾面朝前垂在身侧
 			p["flx"] = -0.35
 			p["wlx"] = -1.15
+	# ---- Issue #9 状态过渡视觉层: idle<->move<->combat 切换时以当前
+	# 视觉姿态为起点 0.28s smoothstep 混合到新状态姿态, 不瞬跳不僵硬。
+	# 纯视觉: 不改状态机/判定/位移; 出招/反应/格挡预摆立即取消过渡
+	# (打击视觉与命中时钟同步优先, 48 招判定不动)。
+	if f.pose_state_prev != f.state:
+		if f.pose_state_prev != "" and f.state != "dead" and f.pose_state_prev != "dead":
+			f.trans_from = f.pose_cur.duplicate()
+			f.trans_t = 0.0
+			f.trans_dur = 0.28
+		f.pose_state_prev = f.state
+	if f.attack_t >= 0.0 or f.react_t >= 0.0 or f.guard_t > 0.0:
+		f.trans_t = f.trans_dur
+	if f.trans_t < f.trans_dur and delta > 0.0:
+		f.trans_t += delta
+		var tu := clampf(f.trans_t / f.trans_dur, 0.0, 1.0)
+		var tk := tu * tu * (3.0 - 2.0 * tu)
+		for key in p:
+			if f.trans_from.has(key):
+				p[key] = lerpf(float(f.trans_from[key]), float(p[key]), tk)
+		rate = maxf(rate, 20.0) # 紧跟混合目标, 过渡时长由 tk 决定
 	# ---- 平滑应用
 	var w := clampf(rate * delta, 0.0, 1.0)
 	for key in p:
@@ -4899,7 +5198,7 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	f.hips.position.x = c["hipsz"]
 	f.hips.position.z = c.get("hipfz", 0.0)
 	f.torso.rotation = Vector3(c["tx"], c["ty"], c["tz"])
-	f.head.rotation = Vector3(c["hx"], c["hy2"], 0.0)
+	f.head.rotation = Vector3(c["hx"], c["hy2"], c.get("hz", 0.0))
 	f.arm_l.rotation = Vector3(c["alx"], 0.0, c["alz"])
 	f.fore_l.rotation.x = c["flx"]
 	f.arm_r.rotation = Vector3(c["arx"], 0.0, c["arz"])
@@ -9018,7 +9317,7 @@ func _process(delta: float) -> void:
 	# 命中顿帧是打击感效果不是速度档，按当前倍速比例短暂压低。
 	# 内部演示（非玩家档位）除倍速演示外用 2.5 加速录制；跑步/匕首/走位演示真实速度。
 	var base_scale: float = GAME_SPEEDS[game_speed_idx] if (repos_demo or not demo) \
-		else (1.0 if (run_demo or dagger_demo or carry_demo) else 2.5)
+		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo) else 2.5)
 	if hitstop_until_msec > 0 and Time.get_ticks_msec() < hitstop_until_msec:
 		Engine.time_scale = base_scale * (0.20 if demo and not repos_demo else 0.08)
 	else:
@@ -9109,35 +9408,63 @@ func _process(delta: float) -> void:
 				f.blob.global_rotation = Vector3.ZERO
 				var bs := 1.5 if f.state == "dead" else 1.0
 				f.blob.scale = Vector3(bs, 1, bs)
-	# 遮挡半透明（12Hz 检查，不透明时关掉透明通道）
+	# 遮挡渐隐 (Hao 追加: 建筑/摊位/残墙/树冠不掩盖角色):
+	# 相机->任一角色胸口线段穿过遮挡盒 (OBB slab 判定, 无盒退球判定)
+	# 即渐隐到 0.22; 查全部参战者+生活 NPC, 不只玩家。20Hz 检查。
 	occl_accum += delta
-	if occl_accum >= 0.08:
+	if occl_accum >= 0.05:
 		var dt := occl_accum
 		occl_accum = 0.0
+		var chars: Array = []
+		for f in fighters:
+			if f and is_instance_valid(f) and f.state != "dead":
+				chars.append(f.global_position + Vector3(0, 1.05, 0))
+		for n in town_npcs:
+			var nf: Fighter = n["f"]
+			if is_instance_valid(nf):
+				chars.append(nf.global_position + Vector3(0, 1.05, 0))
+		var cam_p := camera.global_position
 		for o in occluders:
 			var pos: Vector3 = o["pos"]
-			var radius: float = o["radius"]
-			var to_cam2 := camera.global_position - player.global_position
-			var to_obj := pos - player.global_position
-			var proj := clampf(to_obj.dot(to_cam2.normalized()), 0.0, to_cam2.length())
-			var closest := player.global_position + to_cam2.normalized() * proj
-			var occluding := proj > 1.0 and proj < to_cam2.length() - 1.0 \
-				and closest.distance_to(pos) < radius
-			o["target_a"] = 0.30 if occluding else 1.0
+			var occluding := false
+			for cp in chars:
+				if o.has("half"):
+					if _seg_hits_box(cam_p, cp, pos, o["half"], float(o.get("yaw", 0.0))):
+						occluding = true
+						break
+				else:
+					var to_cam2: Vector3 = cam_p - cp
+					var proj := clampf((pos - cp).dot(to_cam2.normalized()),
+						0.0, to_cam2.length())
+					if proj > 1.0 and proj < to_cam2.length() - 1.0 \
+							and (cp + to_cam2.normalized() * proj).distance_to(pos) < float(o["radius"]):
+						occluding = true
+						break
+			o["target_a"] = 0.22 if occluding else 1.0
 			var target_a: float = o["target_a"]
 			var cur_a: float = o.get("cur_a", 1.0)
 			if absf(cur_a - target_a) > 0.004: # 仅状态变化时写材质 (Issue #1 性能)
-				cur_a = lerpf(cur_a, target_a, clampf(dt * 7.0, 0.0, 1.0))
+				cur_a = lerpf(cur_a, target_a, clampf(dt * 9.0, 0.0, 1.0))
 				if target_a >= 1.0 and cur_a > 0.99:
 					cur_a = 1.0
 				o["cur_a"] = cur_a
 				for m in o["mats"]:
 					var mm := m as StandardMaterial3D
-					if cur_a < 1.0 and mm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+					if not mm.has_meta("occl_scissor"):
+						mm.set_meta("occl_scissor", mm.alpha_scissor_threshold)
+						mm.set_meta("occl_emission", mm.emission_energy_multiplier)
+					if cur_a < 1.0:
 						mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+						mm.alpha_scissor_threshold = 0.0 # 抠图材质渐隐不整片消失
 					mm.albedo_color.a = cur_a
-					if cur_a >= 1.0 and mm.alpha_scissor_threshold <= 0.0:
-						mm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+					if mm.emission_enabled:
+						mm.emission_energy_multiplier = float(mm.get_meta("occl_emission")) * cur_a
+					if cur_a >= 1.0:
+						mm.alpha_scissor_threshold = float(mm.get_meta("occl_scissor"))
+						if mm.alpha_scissor_threshold <= 0.0:
+							mm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+				for lb in o.get("labels", []):
+					(lb as Label3D).modulate.a = cur_a
 	# 篝火闪烁（真光仅均衡档；假光晕呼吸）
 	if fire_light and fire_light.visible:
 		fire_light.light_energy = 1.55 + 0.35 * sin(elapsed * 11.0) * sin(elapsed * 5.3 + 1.7)
@@ -9185,7 +9512,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if nav_demo:
+		if idle_demo:
+			_idle_demo(delta)
+		elif nav_demo:
 			_nav_demo(delta)
 		elif pbr_demo:
 			_pbr_demo(delta)
@@ -9223,6 +9552,31 @@ func _process(delta: float) -> void:
 			_weapon_demo(delta)
 		else:
 			_demo(delta)
+
+
+## 线段 a->b 是否穿过 yaw 旋转盒 (中心 c, 半尺寸 half, 外扩 0.15):
+## 遮挡渐隐判定; 交点须在 b 之前 (t<0.94) 才算挡住角色。
+func _seg_hits_box(a: Vector3, b: Vector3, c: Vector3, half: Vector3,
+		yaw: float) -> bool:
+	var inv := Basis(Vector3.UP, -yaw)
+	var la := inv * (a - c)
+	var lb := inv * (b - c)
+	var d := lb - la
+	var h := half + Vector3.ONE * 0.15
+	var tmin := 0.0
+	var tmax := 0.94
+	for ax in 3:
+		if absf(d[ax]) < 0.00001:
+			if absf(la[ax]) > h[ax]:
+				return false
+		else:
+			var t1 := (-h[ax] - la[ax]) / d[ax]
+			var t2 := (h[ax] - la[ax]) / d[ax]
+			tmin = maxf(tmin, minf(t1, t2))
+			tmax = minf(tmax, maxf(t1, t2))
+			if tmin > tmax:
+				return false
+	return true
 
 func _update_fps_hud() -> void:
 	fps_window_frames += 1
@@ -12377,9 +12731,364 @@ func _capture_frame(dir_name: String, idx: int) -> void:
 	img.resize(720, 405, Image.INTERPOLATE_BILINEAR)
 	img.save_png("%s/%s/frame_%03d.png" % [capture_dir, dir_name, idx])
 
-## Issue #8 PBR 验收演示 (--pbr-demo=a|b): 同机位 A/B。
-## 三角色 (player/npc/enemy) 正/侧/背 -> UV checker 正/侧/背 ->
-## 程序化房屋一栋 -> 正式俯视真实自动战斗录帧 (正常 AI, 非摆拍)。
+# ---------------------------------------------------------------- Issue #9 idle 验收
+## 接触表正/侧/俯 (同排四人 idle) -> 正式视角 13.5s 连续录制:
+## 多人待机 (呼吸/重心/轻看不同步) -> 玩家收刀跑动 -> 停 -> 点敌人
+## 拔刀战斗 -> 脱战收刀跑回 -> 待机收尾; 之后夜晚/黄昏同机位对比、
+## 摊位遮挡渐隐、地面边界近景。量化断言: 腕 x 同侧不穿甲/不横扫
+## 中线、肘角、外展角、支撑脚漂移、髋高起伏、过渡时长、碰撞不穿模。
+var idle_demo_phase := -1
+var idle_demo_t := 0.0
+var idle_demo_frames := 0
+var idle_test_fail := 0
+var idle_audit := {}
+var idle_prev_feet := {}
+
+func _idle_assert(cond: bool, name: String, detail := "") -> void:
+	if cond:
+		print("[idle-test] PASS ", name, " ", detail)
+	else:
+		idle_test_fail += 1
+		print("[idle-test] FAIL ", name, " ", detail)
+
+func _idle_row() -> Array:
+	var row: Array = [player]
+	for n in town_npcs:
+		row.append(n["f"])
+	row.append(enemy)
+	return row
+
+func _idle_audit_sample(delta: float) -> void:
+	# 待机 settled (收刀完成) 量测: 腕同侧/外展/肘角/髋高/呼吸/脚漂移
+	for f in _idle_row():
+		# 只采 settled 待机 (连续 0.8s): 过渡/收刀/刹步混合期不计
+		var skey := "settled:" + str(f.get_instance_id())
+		if f.state != "idle" or f.draw_k > 0.01 or f.brake_t >= 0.0 \
+				or f.trans_t < f.trans_dur:
+			idle_audit[skey] = 0.0
+			for i in 2:
+				idle_prev_feet.erase(str(f.get_instance_id()) + ":" + str(i))
+			continue
+		idle_audit[skey] = float(idle_audit.get(skey, 0.0)) + delta
+		if float(idle_audit[skey]) < 0.8:
+			for i in 2:
+				idle_prev_feet.erase(str(f.get_instance_id()) + ":" + str(i))
+			continue
+		var wl: Vector3 = f.to_local(f.hand_l.global_position)
+		var wr: Vector3 = f.to_local(f.hand_r.global_position)
+		idle_audit["wl_x_max"] = maxf(float(idle_audit.get("wl_x_max", -9.0)), wl.x)
+		idle_audit["wr_x_min"] = minf(float(idle_audit.get("wr_x_min", 9.0)), wr.x)
+		idle_audit["wl_y_min"] = minf(float(idle_audit.get("wl_y_min", 9.0)), wl.y)
+		idle_audit["wl_y_max"] = maxf(float(idle_audit.get("wl_y_max", -9.0)), wl.y)
+		var alz := float(f.pose_cur.get("alz", 0.0))
+		var arz := float(f.pose_cur.get("arz", 0.0))
+		idle_audit["alz_min"] = minf(float(idle_audit.get("alz_min", 9.0)), alz)
+		if alz > float(idle_audit.get("alz_max", -9.0)):
+			idle_audit["alz_max"] = alz
+			idle_audit["alz_who"] = f.display_name + " w" + str(f.weapon) \
+				+ " draw=" + str(snappedf(f.draw_k, 0.01))
+		idle_audit["arz_min"] = minf(float(idle_audit.get("arz_min", 9.0)), arz)
+		idle_audit["arz_max"] = maxf(float(idle_audit.get("arz_max", -9.0)), arz)
+		var elbow := rad_to_deg(absf(float(f.pose_cur.get("flx", 0.0))))
+		idle_audit["elbow_min"] = minf(float(idle_audit.get("elbow_min", 99.0)), elbow)
+		idle_audit["elbow_max"] = maxf(float(idle_audit.get("elbow_max", 0.0)), elbow)
+		var hy := float(f.pose_cur.get("hy", 0.95))
+		idle_audit["hy_min"] = minf(float(idle_audit.get("hy_min", 9.0)), hy)
+		idle_audit["hy_max"] = maxf(float(idle_audit.get("hy_max", -9.0)), hy)
+		idle_audit["breath_min"] = minf(float(idle_audit.get("breath_min", 9.0)), f.idle_breath)
+		idle_audit["breath_max"] = maxf(float(idle_audit.get("breath_max", -9.0)), f.idle_breath)
+		idle_audit["hipsz_max"] = maxf(float(idle_audit.get("hipsz_max", 0.0)),
+			absf(float(f.pose_cur.get("hipsz", 0.0))))
+		idle_audit["glance_max"] = maxf(float(idle_audit.get("glance_max", 0.0)),
+			absf(float(f.pose_cur.get("hy2", 0.0))))
+		# 支撑脚漂移: 非摆动脚世界 xz 逐帧位移 (落脚 IK 钉死应≈0)
+		for i in 2:
+			var foot: Node3D = f.foot_l if i == 0 else f.foot_r
+			var key := str(f.get_instance_id()) + ":" + str(i)
+			var cur := Vector2(foot.global_position.x, foot.global_position.z)
+			if idle_prev_feet.has(key) and not f.foot_swing[i] \
+					and not bool(idle_prev_feet[key][1]):
+				var drift: float = cur.distance_to(idle_prev_feet[key][0])
+				idle_audit["foot_drift_max"] = maxf(
+					float(idle_audit.get("foot_drift_max", 0.0)), drift)
+			idle_prev_feet[key] = [cur, f.foot_swing[i]]
+	# 收刀跑动摆臂: 腕不横扫中线 + 外展符号
+	if player.state == "move" and player.draw_k < 0.01 and player.trans_t >= player.trans_dur:
+		idle_audit["run_settled"] = float(idle_audit.get("run_settled", 0.0)) + delta
+	else:
+		idle_audit["run_settled"] = 0.0
+	if float(idle_audit.get("run_settled", 0.0)) > 0.35: # settled 收刀跑摆臂
+		var pwl: Vector3 = player.to_local(player.hand_l.global_position)
+		var pwr: Vector3 = player.to_local(player.hand_r.global_position)
+		idle_audit["run_wl_x_max"] = maxf(float(idle_audit.get("run_wl_x_max", -9.0)), pwl.x)
+		idle_audit["run_wr_x_min"] = minf(float(idle_audit.get("run_wr_x_min", 9.0)), pwr.x)
+		idle_audit["run_alz_max"] = maxf(float(idle_audit.get("run_alz_max", -9.0)),
+			float(player.pose_cur.get("alz", 0.0)))
+		idle_audit["run_arz_min"] = minf(float(idle_audit.get("run_arz_min", 9.0)),
+			float(player.pose_cur.get("arz", 0.0)))
+	# 碰撞不穿模: 全角色中心不进任一碰撞体 (半径 0.30 内)
+	for f in _idle_row():
+		if _nav_point_blocked(f.nav_layer,
+				Vector2(f.global_position.x, f.global_position.z), f.nav_y, 0.30):
+			idle_audit["solid_violations"] = int(idle_audit.get("solid_violations", 0)) + 1
+
+func _idle_demo(delta: float) -> void:
+	demo_t += delta
+	idle_demo_t += delta
+	for f in _idle_row(): # 血条/名字每帧被主流程重开, 演示里持续隐藏
+		if f.bar_bg: f.bar_bg.visible = false
+		if f.bar_fg: f.bar_fg.visible = false
+		if f.name_label: f.name_label.visible = false
+	if idle_demo_phase >= 0:
+		_idle_audit_sample(delta)
+	if idle_demo_phase == 10 and demo_t - demo_last_cap > 0.135 \
+			and idle_demo_frames < 130:
+		demo_last_cap = demo_t
+		_capture_frame("frames_idle", idle_demo_frames)
+		idle_demo_frames += 1
+	match idle_demo_phase:
+		-1: # 布景: 四人一排 idle, 种子错开, 首次重心转换排进演示窗
+			time_of_day = 0.42
+			tod_target = 0.42
+			_refresh_sun()
+			if banner_label:
+				banner_label.visible = false
+			if hud_layer:
+				hud_layer.visible = false
+			var spots := [Vector3(-3.4, 0, 2.0), Vector3(-1.7, 0, 2.25),
+				Vector3(0.0, 0, 1.9), Vector3(1.7, 0, 2.2), Vector3(3.4, 0, 2.05)]
+			var seeds := [1.3, 4.7, 8.1, 6.2, 2.9]
+			var row := _idle_row()
+			for i in row.size():
+				var f: Fighter = row[i]
+				f.global_position = spots[i]
+				f.rotation = Vector3(0, [0.12, -0.08, 0.28, -0.22, -0.18][i], 0)
+				f.state = "idle"
+				f.opponent = null
+				f.attack_t = -1.0
+				f.draw_k = 0.0
+				f.draw_target = 0.0
+				f.hp = 999.0
+				f.hp_max = 999.0
+				f.sway_seed = seeds[i]
+				f.idle_next_shift = elapsed + 1.6 + i * 1.15
+				f.idle_shift_target = 1.0 if i % 2 == 0 else -1.0
+				f.idle_shift = f.idle_shift_target
+				f.pose_cur.clear()
+				f.pose_state_prev = "idle"
+				f.gait_init = false
+				if f.bar_bg: f.bar_bg.visible = false
+				if f.bar_fg: f.bar_fg.visible = false
+				if f.name_label: f.name_label.visible = false
+			for n in town_npcs:
+				n["wait"] = 999.0
+			# P2 装备套装样板: 标准/轻装露发型/重甲/轻装/重甲
+			var equip_ids := [0, 1, 2, 1, 2]
+			for i in row.size():
+				if visual_adapters.has(row[i]):
+					visual_adapters[row[i]].set_equipment(equip_ids[i])
+					print("[char] ", row[i].display_name, " body=",
+						visual_adapters[row[i]].body_type, " equip=", equip_ids[i])
+			_set_weapon(enemy, 0, false) # 敌人太刀腰间收纳
+			enemy.draw_k = 0.0
+			_apply_weapon_carry(enemy, true)
+			_apply_weapon_carry(player, true)
+			cam_yaw = 0.0
+			cam_pitch_override = deg_to_rad(14.0)
+			cam_override_dist = 6.6
+			cam_dist_cur = 6.6
+			cam_focus_override = Vector3(0, 0.95, 2.05)
+			cam_target = cam_focus_override
+			idle_demo_phase = 0
+			idle_demo_t = 0.0
+			print("[idle-demo] start row=", row.size())
+		0: # 正面接触
+			if idle_demo_t > 1.1:
+				_shot("idle_front.png")
+				cam_yaw = -PI / 2.0 # 侧面: 西侧只框玩家看手垂大腿外侧/肘屈
+				cam_override_dist = 3.6
+				cam_dist_cur = 3.6
+				cam_focus_override = Vector3(-3.4, 0.95, 2.0)
+				cam_target = cam_focus_override
+				idle_demo_phase = 1
+				idle_demo_t = 0.0
+		1:
+			if idle_demo_t > 0.9:
+				_shot("idle_side.png")
+				cam_yaw = PI # 背面: 长发/背甲/收纳武器
+				cam_override_dist = 6.6
+				cam_dist_cur = 6.6
+				cam_focus_override = Vector3(0, 0.95, 2.05)
+				cam_target = cam_focus_override
+				idle_demo_phase = 15
+				idle_demo_t = 0.0
+		15:
+			if idle_demo_t > 0.9:
+				_shot("idle_back.png")
+				cam_yaw = 0.0
+				cam_pitch_override = deg_to_rad(72.0) # 俯视
+				cam_override_dist = 6.4
+				cam_dist_cur = 6.4
+				idle_demo_phase = 2
+				idle_demo_t = 0.0
+		2:
+			if idle_demo_t > 0.9:
+				_shot("idle_top.png")
+				# 正式游戏视角: 47° 俯视 (pitch 覆盖关), 距离 9.0
+				cam_pitch_override = -1.0
+				cam_override_dist = 9.0
+				cam_dist_cur = 9.0
+				cam_focus_override = Vector3(0, 0.9, 2.05)
+				cam_target = cam_focus_override
+				if hud_layer:
+					hud_layer.visible = true
+				idle_demo_phase = 10
+				idle_demo_t = 0.0
+				demo_last_cap = -1.0
+				print("[idle-demo] timeline start (formal view)")
+		10: # 13.5s 连续: 待机->跑->停->拔刀战斗->脱战收刀跑回->待机
+			var tt := idle_demo_t
+			if tt > 4.5 and not idle_audit.has("clicked_run"):
+				idle_audit["clicked_run"] = true
+				_click(camera.unproject_position(Vector3(2.35, 0, 2.1)))
+				print("[idle-demo] click run state=", player.state)
+			if tt > 6.3 and not idle_audit.has("clicked_engage"):
+				idle_audit["clicked_engage"] = true
+				idle_audit["hp0"] = enemy.hp
+				_click(camera.unproject_position(enemy.global_position + Vector3(0, 1.0, 0)))
+				print("[idle-demo] click engage state=", player.state)
+			if player.state == "combat":
+				idle_audit["draw_max"] = maxf(float(idle_audit.get("draw_max", 0.0)), player.draw_k)
+				if player.attack_t >= 0.0:
+					idle_audit["attacks"] = int(idle_audit.get("attacks", 0)) + 1
+			if tt > 10.0 and not idle_audit.has("disengaged"):
+				idle_audit["disengaged"] = true
+				# 脱战: 敌人仇恨脱离停追收刀, 玩家点回原位跑回 (收刀中摆臂)
+				enemy.state = "move" # 敌人脱战北撤收刀, 玩家跑回不擦身再接战
+				enemy.opponent = null
+				enemy.attack_t = -1.0
+				enemy.move_target = Vector3(3.4, 0, -6.5)
+				enemy.nav_path = PackedVector3Array()
+				_click(camera.unproject_position(Vector3(-3.4, 0, 2.0)))
+				print("[idle-demo] disengage, player state=", player.state)
+			if tt > 13.5:
+				idle_audit["draw_end"] = player.draw_k
+				idle_audit["state_end"] = player.state
+				idle_demo_phase = 20
+				idle_demo_t = 0.0
+				print("[idle-demo] timeline done frames=", idle_demo_frames)
+		20: # 地面边界近景 (白天): 中央沥青东缘+金属区交界渐隐
+			cam_yaw = 0.5
+			cam_pitch_override = deg_to_rad(38.0)
+			cam_override_dist = 7.0
+			cam_dist_cur = 7.0
+			cam_focus_override = Vector3(6.8, 0.2, 4.2)
+			cam_target = cam_focus_override
+			if idle_demo_t > 1.0:
+				_shot("ground_boundary.png")
+				# 遮挡渐隐 (黄昏低机位): 玩家站补给摊后, 摊挡人应渐隐
+				time_of_day = 0.765
+				tod_target = 0.765
+				_refresh_sun()
+				enemy.global_position = Vector3(0.0, 0, -9.0) # 隔离防自动接战
+				enemy.state = "idle"
+				enemy.opponent = null
+				player.global_position = Vector3(-8.8, 0, 8.15)
+				player.state = "idle"
+				player.opponent = null
+				player.gait_init = false
+				idle_prev_feet.clear()
+				cam_yaw = 0.0
+				cam_pitch_override = deg_to_rad(22.0)
+				cam_override_dist = 7.5
+				cam_dist_cur = 7.5
+				cam_focus_override = Vector3(-8.8, 0.9, 8.8)
+				cam_target = cam_focus_override
+				idle_demo_phase = 21
+				idle_demo_t = 0.0
+		21:
+			if idle_demo_t > 1.2:
+				_shot("occlusion_stall.png")
+				var faded := 0
+				for o in occluders:
+					if float(o.get("cur_a", 1.0)) < 0.5:
+						faded += 1
+				idle_audit["occluders_faded"] = faded
+				# 夜晚对比: 黄昏同机位 (正式俯视)
+				cam_yaw = 0.25
+				cam_pitch_override = -1.0
+				cam_override_dist = 12.5
+				cam_dist_cur = 12.5
+				cam_focus_override = Vector3(0, 1.2, -3.0)
+				cam_target = cam_focus_override
+				idle_demo_phase = 22
+				idle_demo_t = 0.0
+		22:
+			if idle_demo_t > 1.0:
+				_shot("night_dusk.png")
+				time_of_day = 0.0 # 深夜
+				tod_target = 0.0
+				_refresh_sun()
+				idle_demo_phase = 23
+				idle_demo_t = 0.0
+		23:
+			if idle_demo_t > 1.0:
+				_shot("night_deep.png")
+				_idle_demo_finish()
+
+func _idle_demo_finish() -> void:
+	var a := idle_audit
+	print("[idle-audit] ", a)
+	_idle_assert(float(a.get("wl_x_max", 0.0)) < -0.22, "left wrist outside thigh",
+		"wl_x_max=" + str(snappedf(float(a.get("wl_x_max", 0.0)), 0.001)))
+	_idle_assert(float(a.get("wr_x_min", 0.0)) > 0.22, "right wrist outside thigh",
+		"wr_x_min=" + str(snappedf(float(a.get("wr_x_min", 0.0)), 0.001)))
+	_idle_assert(float(a.get("alz_max", 0.0)) < -0.11 and float(a.get("alz_min", 0.0)) > -0.26,
+		"alz abduction range", "alz=[%.3f,%.3f]" % [a.get("alz_min", 0), a.get("alz_max", 0)])
+	_idle_assert(float(a.get("arz_min", 0.0)) > 0.11 and float(a.get("arz_max", 0.0)) < 0.26,
+		"arz abduction range", "arz=[%.3f,%.3f]" % [a.get("arz_min", 0), a.get("arz_max", 0)])
+	_idle_assert(float(a.get("elbow_min", 0.0)) > 7.0 and float(a.get("elbow_max", 99.0)) < 16.0,
+		"elbow flex 8-15deg", "elbow=[%.1f,%.1f]" % [a.get("elbow_min", 0), a.get("elbow_max", 0)])
+	_idle_assert(float(a.get("hy_max", 0.0)) - float(a.get("hy_min", 0.0)) < 0.035,
+		"hip height not bouncing", "hy_range=%.3f" % (float(a.get("hy_max", 0)) - float(a.get("hy_min", 0))))
+	_idle_assert(float(a.get("breath_max", 0.0)) > 0.7 and float(a.get("breath_min", 0.0)) < -0.7,
+		"breath cycle full", "breath=[%.2f,%.2f]" % [a.get("breath_min", 0), a.get("breath_max", 0)])
+	_idle_assert(float(a.get("hipsz_max", 0.0)) > 0.010, "weight shift 1-2cm",
+		"hipsz_max=" + str(snappedf(float(a.get("hipsz_max", 0.0)), 0.001)))
+	_idle_assert(float(a.get("glance_max", 0.0)) > 0.08, "glance happens",
+		"glance_max=" + str(snappedf(float(a.get("glance_max", 0.0)), 0.001)))
+	_idle_assert(float(a.get("foot_drift_max", 9.0)) < 0.004, "support foot no drift",
+		"drift_max=" + str(snappedf(float(a.get("foot_drift_max", 9.0)), 0.0001)))
+	_idle_assert(float(a.get("run_wl_x_max", 0.0)) < -0.05
+		and float(a.get("run_wr_x_min", 0.0)) > 0.05,
+		"sheathed run wrists not crossing midline",
+		"run_wl_max=%.3f run_wr_min=%.3f" % [a.get("run_wl_x_max", 0), a.get("run_wr_x_min", 0)])
+	_idle_assert(float(a.get("run_alz_max", 0.0)) < -0.08
+		and float(a.get("run_arz_min", 0.0)) > 0.08,
+		"sheathed run abduction sign",
+		"run_alz_max=%.3f run_arz_min=%.3f" % [a.get("run_alz_max", 0), a.get("run_arz_min", 0)])
+	_idle_assert(float(a.get("draw_max", 0.0)) > 0.95, "draw completed in combat",
+		"draw_max=" + str(snappedf(float(a.get("draw_max", 0.0)), 0.01)))
+	_idle_assert(int(a.get("attacks", 0)) > 0, "combat attacks happened",
+		"attacks=" + str(a.get("attacks", 0)))
+	_idle_assert(float(a.get("draw_end", 1.0)) < 0.05, "sheathed after disengage",
+		"draw_end=" + str(snappedf(float(a.get("draw_end", 1.0)), 0.01))
+		+ " state_end=" + str(a.get("state_end", "?")))
+	_idle_assert(int(a.get("solid_violations", 0)) == 0, "no building penetration",
+		"violations=" + str(a.get("solid_violations", 0)))
+	_idle_assert(int(a.get("occluders_faded", 0)) >= 1, "stall occluder faded",
+		"faded=" + str(a.get("occluders_faded", 0)))
+	_idle_assert(idle_demo_frames >= 65, "timeline frames captured",
+		"frames=" + str(idle_demo_frames))
+	# 呼吸不同步: 四人当前呼吸值两两差
+	var vals: Array = []
+	for f in _idle_row():
+		vals.append(f.idle_breath)
+	print("[idle-audit] breath_now=", vals, " seeds desync by design")
+	print("[idle-demo] DONE fail=", idle_test_fail, " frames=", idle_demo_frames,
+		" draw_calls=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+	get_tree().quit(idle_test_fail)
+
 func _pbr_npc() -> Fighter:
 	return town_npcs[0]["f"] if town_npcs.size() > 0 else player
 

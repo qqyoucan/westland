@@ -57,6 +57,14 @@ var seg_local := {}
 var order: Array = [] # 按骨骼层级深度排序的 key
 var hips_rest_pos := Vector3.ZERO
 var role := "player"
+# P1/P2 人物系统: 三体型 (male/female/strong) 同一骨骼连续蒙皮,
+# 顶点 morph 按 rest 位置塑形 (装备件同 morph 防穿模), 模块化装备套装
+var body_type := "male"
+var equip_set := 0
+var part_nodes := {} # 部位名 -> MeshInstance3D (装备更换显隐/材质)
+var hair_nodes: Array = []
+var role_head_nodes: Array = [] # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
+static var _morph_cache := {} # body|mesh_name -> ArrayMesh
 # 审计: 实际被权威时钟驱动过的招式 / 手脚贴合误差
 var acts_seen := {}
 var last_act := ""
@@ -169,9 +177,75 @@ func _equip_material(mesh_name: String) -> Material:
 		return atlas_mat(role, mesh_name)
 	return null # Thin visor light 等走源材质 (保留自发光)
 
+static func _band(y: float, y0: float, y1: float) -> float:
+	return smoothstep(y0 - 0.06, y0 + 0.06, y) * (1.0 - smoothstep(y1 - 0.06, y1 + 0.06, y))
+
+## 体型 morph: rest 姿态 (y 上, 双臂斜垂) 按高度带缩放横截面。
+## 连续蒙皮权重/UV 不动, 只移顶点 => 肩肘膝变形连续无球关节木偶感;
+## 装备件走同一函数, 甲片随体型贴合不穿模不拉伸 (UV 不变)。
+static func _morph_point(p: Vector3, body: String) -> Vector3:
+	if body == "male":
+		return p
+	var xf := 1.0
+	var zf := 1.0
+	if body == "female": # 标准女: 窄肩细腰宽髋, 胸廓收, 四肢纤细
+		xf = 1.0 - 0.07 * _band(p.y, 1.14, 1.50) - 0.15 * _band(p.y, 0.98, 1.14) \
+			+ 0.07 * _band(p.y, 0.78, 1.00) - 0.05 * _band(p.y, 0.0, 0.78)
+		if absf(p.x) > 0.16 and p.y > 1.30:
+			xf *= 0.90 # 肩宽收窄
+		if absf(p.x) > 0.24:
+			xf *= 0.95 # 手臂纤细
+		zf = 1.0 - 0.06 * _band(p.y, 1.14, 1.50) - 0.12 * _band(p.y, 0.98, 1.14) \
+			+ 0.05 * _band(p.y, 0.78, 1.00)
+		p.x *= xf
+		p.z *= zf
+		if p.z > 0.02: # 胸部隆起 (前胸局部)
+			p.z += 0.020 * exp(-pow((p.y - 1.31) / 0.075, 2.0)) \
+				* exp(-pow(p.x / 0.085, 2.0))
+	else: # strong 强壮男: 宽肩厚胸粗臂, 腰髋腿同步加粗
+		xf = 1.0 + 0.13 * _band(p.y, 1.14, 1.52) + 0.04 * _band(p.y, 0.98, 1.14) \
+			+ 0.09 * _band(p.y, 0.0, 1.00)
+		if absf(p.x) > 0.16 and p.y > 1.30:
+			xf *= 1.05
+		if absf(p.x) > 0.24:
+			xf *= 1.07 # 上臂/前臂围度
+		zf = 1.0 + 0.11 * _band(p.y, 1.14, 1.52) + 0.06 * _band(p.y, 0.0, 1.14)
+		p.x *= xf
+		p.z *= zf
+	return p
+
+static func _morph_mesh(src: Mesh, mesh_name: String, body: String) -> Mesh:
+	if body == "male" or src == null:
+		return src
+	var key := body + "|" + mesh_name
+	if _morph_cache.has(key):
+		return _morph_cache[key]
+	var arrays := src.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	for i in verts.size():
+		var before := verts[i]
+		var after := _morph_point(before, body)
+		verts[i] = after
+		if normals.size() == verts.size():
+			var n := normals[i]
+			# 法线按局部缩放比修正 (近似, 保光影连续)
+			var sx := after.x / before.x if absf(before.x) > 0.01 else 1.0
+			var sz := after.z / before.z if absf(before.z) > 0.01 else 1.0
+			normals[i] = Vector3(n.x / maxf(sx, 0.5), n.y, n.z / maxf(sz, 0.5)).normalized()
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_morph_cache[key] = mesh
+	return mesh
+
 ## f: main.gd Fighter (旧关节代理); role_name: player/npc/enemy
-func setup(f: Node3D, role_name: String) -> void:
+## body: male 标准男 / female 标准女 / strong 强壮男 (空=按 role 默认)
+func setup(f: Node3D, role_name: String, body := "") -> void:
 	role = role_name
+	body_type = body if body != "" else \
+		("male" if role == "player" else ("strong" if role == "enemy" else "female"))
 	var inst: Node3D = load("res://assets/models/WastelandWarrior_uv.glb").instantiate()
 	add_child(inst)
 	sk = inst.find_child("Skeleton3D", true, false)
@@ -182,6 +256,9 @@ func setup(f: Node3D, role_name: String) -> void:
 	var tint: Color = ROLE_TINT[role].paint
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m2 := mi as MeshInstance3D
+		part_nodes[m2.name] = m2
+		if m2.mesh:
+			m2.mesh = _morph_mesh(m2.mesh, m2.name, body_type)
 		if (m2.name.begins_with("Abdominal") or m2.name.begins_with("Belt")
 				or m2.name.begins_with("Hip pouch") or m2.name.begins_with("Utility")):
 			m2.visible = false # 小件减 draw call (游戏距离不可见), 剪影件保留
@@ -222,11 +299,14 @@ func setup(f: Node3D, role_name: String) -> void:
 	order.sort_custom(func(a: String, b: String) -> bool:
 		return _depth(idx[a]) < _depth(idx[b]))
 	hips_rest_pos = sk.get_bone_rest(idx["hips"]).origin
-	# Issue #6 势力轮廓差异 (非仅换色): 体型比例 + 头/背配件剪影
-	if role == "enemy":
-		inst.scale = Vector3(1.05, 0.99, 1.05) # 宽厚压迫感
-	elif role == "npc":
-		inst.scale = Vector3(0.96, 1.02, 0.96) # 瘦高
+	# P1 三体型身高比例 (morph 管围度, scale 管身高; 同骨骼动作兼容)
+	match body_type:
+		"female":
+			inst.scale = Vector3(0.97, 0.965, 0.97)
+		"strong":
+			inst.scale = Vector3(1.03, 1.015, 1.03)
+		_:
+			inst.scale = Vector3.ONE
 	_add_role_accessories()
 	_hide_legacy_body(f)
 
@@ -265,15 +345,91 @@ func _add_role_accessories() -> void:
 		mk.call(chest_att, box, dark, Vector3(-0.24, 0.17, 0), Vector3(0, 0, 0.18), Vector3(0.15, 0.045, 0.20))
 		mk.call(chest_att, box, accent, Vector3(-0.24, 0.20, 0.08), Vector3.ZERO, Vector3(0.12, 0.015, 0.025))
 	elif role == "enemy":
-		mk.call(head_att, cyl, cloth, Vector3(0, 0.24, 0), Vector3(0.05, 0, -0.04), Vector3(0.44, 0.02, 0.44))
-		mk.call(head_att, cone, cloth, Vector3(0, 0.32, 0), Vector3.ZERO, Vector3(0.28, 0.15, 0.28))
+		role_head_nodes.append(mk.call(head_att, cyl, cloth, Vector3(0, 0.24, 0), Vector3(0.05, 0, -0.04), Vector3(0.44, 0.02, 0.44)))
+		role_head_nodes.append(mk.call(head_att, cone, cloth, Vector3(0, 0.32, 0), Vector3.ZERO, Vector3(0.28, 0.15, 0.28)))
 		mk.call(chest_att, cyl, dark, Vector3(0.15, 0.34, -0.19), Vector3(0.10, 0, -0.08), Vector3(0.02, 0.72, 0.02))
 		mk.call(chest_att, box, cloth, Vector3(0.19, 0.55, -0.23), Vector3(0.10, 0, -0.08), Vector3(0.20, 0.30, 0.015))
 		mk.call(head_att, box, accent, Vector3(0, 0.16, 0.12), Vector3.ZERO, Vector3(0.13, 0.02, 0.02))
 	else: # npc
-		mk.call(head_att, cone, cloth, Vector3(0, 0.22, -0.03), Vector3(0.12, 0, 0), Vector3(0.34, 0.34, 0.34))
+		role_head_nodes.append(mk.call(head_att, cone, cloth, Vector3(0, 0.22, -0.03), Vector3(0.12, 0, 0), Vector3(0.34, 0.34, 0.34)))
 		mk.call(chest_att, box, cloth, Vector3(0, 0.02, -0.24), Vector3.ZERO, Vector3(0.34, 0.44, 0.18))
 		mk.call(chest_att, cyl, dark, Vector3(0, 0.30, -0.25), Vector3(0, 0, PI / 2.0), Vector3(0.13, 0.40, 0.13))
+
+	# P2 模块化发型 (按体型, 头骨挂点): 女长发+马尾 / 男短发 / 强壮莫西干+须
+	var hair_c: Color = {"female": Color(0.16, 0.10, 0.08),
+		"male": Color(0.10, 0.09, 0.08), "strong": Color(0.22, 0.14, 0.08)}[body_type]
+	var hair_mat := acc_mat(role, "cloth", hair_c, 0.0)
+	var sph := SphereMesh.new()
+	sph.radius = 0.5; sph.height = 1.0; sph.radial_segments = 14; sph.rings = 8
+	if body_type == "female":
+		hair_nodes.append(mk.call(head_att, sph, hair_mat, Vector3(0, 0.20, -0.035),
+			Vector3(0.25, 0, 0), Vector3(0.20, 0.24, 0.21))) # 发盖
+		hair_nodes.append(mk.call(head_att, box, hair_mat, Vector3(0, -0.02, -0.115),
+			Vector3(0.10, 0, 0), Vector3(0.17, 0.52, 0.055))) # 背后长发
+		hair_nodes.append(mk.call(head_att, cyl, hair_mat, Vector3(0.085, 0.02, -0.10),
+			Vector3(0.18, 0, -0.10), Vector3(0.055, 0.42, 0.055))) # 侧马尾
+	elif body_type == "strong":
+		hair_nodes.append(mk.call(head_att, box, hair_mat, Vector3(0, 0.30, -0.01),
+			Vector3(-0.08, 0, 0), Vector3(0.045, 0.16, 0.24))) # 莫西干
+		hair_nodes.append(mk.call(head_att, box, hair_mat, Vector3(0, 0.015, 0.085),
+			Vector3(0.15, 0, 0), Vector3(0.13, 0.14, 0.05))) # 胡须
+	else:
+		hair_nodes.append(mk.call(head_att, sph, hair_mat, Vector3(0, 0.215, -0.02),
+			Vector3(0.18, 0, 0), Vector3(0.195, 0.20, 0.205))) # 短发盖
+	for hn in hair_nodes:
+		(hn as MeshInstance3D).visible = false # 默认戴盔隐藏, 轻装套装显示
+
+## P2 模块化装备套装更换 (非换色: 部件显隐+材质类别+肩甲体积):
+## 0 标准甲 (盔+胸甲+肩甲+臂甲+胫甲+靴) / 1 轻装 (去盔露发型、
+## 去肩甲胸甲、布衣+皮靴) / 2 重甲 (全甲+钢材质+肩甲放大)。
+## 部件 UV/atlas PBR 不变, morph 已随体型贴合防穿模拉伸。
+func set_equipment(set_id: int) -> void:
+	equip_set = clampi(set_id, 0, 2)
+	var show := func(prefixes: Array, vis: bool) -> void:
+		for part_name in part_nodes:
+			for pre in prefixes:
+				if part_name.begins_with(pre):
+					(part_nodes[part_name] as MeshInstance3D).visible = vis
+	var helm := ["Fitted helmet", "Angular mask", "Recessed visor", "Thin visor"]
+	var chest := ["Chest plate", "Chest trim"]
+	var shoulder := ["Shoulder shell"]
+	var limbs := ["Forearm vambrace", "Shin guard", "Shin marking", "Thigh armor"]
+	for hn in role_head_nodes:
+		(hn as MeshInstance3D).visible = equip_set != 1
+	match equip_set:
+		0:
+			show.call(helm + chest + shoulder + limbs, true)
+			for hn in hair_nodes:
+				(hn as MeshInstance3D).visible = body_type == "female" # 马尾盔外可见
+		1:
+			show.call(helm + chest + shoulder, false)
+			show.call(limbs, true)
+			for hn in hair_nodes:
+				(hn as MeshInstance3D).visible = true
+		2:
+			show.call(helm + chest + shoulder + limbs, true)
+			for hn in hair_nodes:
+				(hn as MeshInstance3D).visible = false
+	# 材质类别: 重甲钢 / 轻装皮布 / 标准 atlas 势力甲
+	for part_name in part_nodes:
+		var node := part_nodes[part_name] as MeshInstance3D
+		if not node.visible:
+			continue
+		if equip_set == 2 and (part_name.begins_with("Chest plate")
+				or part_name.begins_with("Shoulder shell")
+				or part_name.begins_with("Boot ankle")
+				or part_name.begins_with("Shin guard")):
+			node.material_override = acc_mat(role, "steel", Color(0.62, 0.65, 0.70), 0.85)
+			node.scale = Vector3.ONE # 重甲靠钢材质+全甲, 不放大肩球
+		elif equip_set == 1 and (part_name.begins_with("Boot ankle")
+				or part_name.begins_with("Forearm vambrace")):
+			node.material_override = acc_mat(role, "cloth", Color(0.45, 0.34, 0.24), 0.0)
+			node.scale = Vector3.ONE
+		else:
+			var em := _equip_material(part_name)
+			if em:
+				node.material_override = em
+			node.scale = Vector3.ONE
 
 func _depth(i: int) -> int:
 	var d := 0
@@ -404,6 +560,12 @@ func update_from_fighter(f: Node3D) -> void:
 		var dg: Basis = Basis(q) * rest_global[i]
 		desired[i] = dg
 		sk.set_bone_pose_rotation(i, (parent_global.inverse() * dg).get_rotation_quaternion())
+	# Issue #9 胸廓呼吸: 胸骨横向/前后微扩张 (idle_breath -1..1,
+	# 非 idle 时 main.gd 衰减回 0), 肩随动由权威 alz/arz 呼吸项带入。
+	# 只缩放胸骨不缩放整人, 髋高不动 => 不是上下弹跳。
+	var br: float = clampf(float(f.get("idle_breath")), -1.0, 1.0)
+	sk.set_bone_pose_scale(idx["chest"], Vector3(1.0 + 0.018 * br, 1.0, 1.0 + 0.026 * br))
+	sk.set_bone_pose_scale(idx["spine"], Vector3(1.0 + 0.008 * br, 1.0, 1.0 + 0.012 * br))
 	# 髋高/重心偏移跟随权威 hy/hipsz/hipfz
 	var off: Vector3 = f.hips.position - Vector3(0, 0.96, 0)
 	off.y += 0.030 # GLB 肩高 1.43 vs 权威臂原点 1.52: 髋抬 3cm 对齐肩线, 腿 IK 贴脚补偿
