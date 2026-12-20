@@ -1364,7 +1364,7 @@ func _spawn_enemy() -> void:
 	if battle_mode >= 1: # 1v2 / 2v2 第二名敌人
 		enemy2 = _make_enemy_fighter(1, Vector3(6.4, 0, 0.8))
 	if battle_mode == 2: # 2v2 队友 AI（我方，武器/打法轮换）
-		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "grab_rogue")
+		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "grab_cyber")
 		ally.team = 0
 		ally.position = Vector3(-6.2, 0, 4.2)
 		ally.rotation.y = -0.6
@@ -3996,7 +3996,10 @@ func _ga_palm_axis_dist(f: Fighter, left: bool) -> float:
 		var bone_key := "lhand" if left else "rhand"
 		var wrist: Vector3 = va.sk.global_transform \
 			* va.sk.get_bone_global_pose(va.idx[bone_key]).origin
-		palm = wrist + (palm_auth - pron.global_position)
+		# grab morph 模型真实握点: 腕下 0.105m/掌面 -0.006m
+		# (visual_adapter 整臂 IK 已按此对齐), 非权威掌偏移
+		palm = wrist + pron.global_transform.basis * Vector3(0, -0.105, -0.006) \
+			if va.blend_mesh else wrist + (palm_auth - pron.global_position)
 	var blade: Node3D = f.dagger2 if (left and f.weapon == 4) else f.sword
 	var axis: Vector3 = blade.global_transform.basis.y.normalized()
 	var rel: Vector3 = palm - blade.global_position
@@ -4101,7 +4104,7 @@ func _grip_audit_demo(delta: float) -> void:
 					var palm_l: Vector3 = player.pron_l.global_transform \
 						* Vector3(0, -0.075, 0.012)
 					var sgrip: Vector3 = player.shield.global_transform \
-						* Vector3(0.085, 0, 0)
+						* Vector3(0.135, 0, 0)
 					_ga_assert(palm_l.distance_to(sgrip) <= 0.030,
 						"shield_grip", "dist=%.3f" % palm_l.distance_to(sgrip))
 				ga_phase += 1
@@ -4955,7 +4958,7 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	# 盾局部 Y（盘面上）映射 hand +Z（构型时朝上），握把横杆沿盾 Z = hand X 穿过拳心。
 	# 盾心在掌心前方 0.10，握把（盾局部 x=+0.085）正落在掌心，盾背与前臂留隙。
 	if true: # 四种武器都建盾，剑盾时才显示
-		var shield := node3d(f.hand_l, Vector3(0, -0.175, 0.012))
+		var shield := node3d(f.hand_l, Vector3(0, -0.210, 0.012))
 		shield.transform.basis = Basis(Vector3(0, 1, 0), Vector3(0, 0, 1), Vector3(1, 0, 0))
 		f.shield = shield
 		var shm := Merger.new()
@@ -4973,9 +4976,9 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 				Color(0.72, 0.58, 0.30), 8)
 		_add_box(shm, Vector3(0.018, 0.30, 0.045), Vector3(0.042, 0, 0), Color(0.20, 0.14, 0.09)) # 背面加强筋
 		_add_box(shm, Vector3(0.018, 0.045, 0.30), Vector3(0.042, 0, 0), Color(0.20, 0.14, 0.09))
-		_add_box(shm, Vector3(0.030, 0.030, 0.16), Vector3(0.085, 0, 0), Color(0.30, 0.20, 0.12)) # 中心握把（拳心）
-		_add_box(shm, Vector3(0.05, 0.04, 0.04), Vector3(0.062, 0, 0.07), Color(0.24, 0.17, 0.10)) # 握把支座
-		_add_box(shm, Vector3(0.05, 0.04, 0.04), Vector3(0.062, 0, -0.07), Color(0.24, 0.17, 0.10))
+		_add_box(shm, Vector3(0.030, 0.030, 0.16), Vector3(0.135, 0, 0), Color(0.30, 0.20, 0.12)) # 中心握把（拳心, ShieldGrip）
+		_add_box(shm, Vector3(0.10, 0.04, 0.04), Vector3(0.085, 0, 0.07), Color(0.24, 0.17, 0.10)) # 握把支座 (盾背-握把留隙)
+		_add_box(shm, Vector3(0.10, 0.04, 0.04), Vector3(0.085, 0, -0.07), Color(0.24, 0.17, 0.10))
 		# Issue #10: 盾面整图圆盘取消, 改几何辐条/环带/凸脐 (分件 PBR 同武器)
 		for i in 6:
 			var ang2 := TAU * i / 6.0
@@ -5170,7 +5173,7 @@ func _apply_weapon_carry(f: Fighter, force := false) -> void:
 	if f.weapon == 3 and f.shield:
 		_place_carried(f, f.shield, f.carry_shield, f.hand_l,
 			Transform3D(Basis(Vector3(0, 1, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)),
-				Vector3(0, -0.175, 0.012)))
+				Vector3(0, -0.210, 0.012)))
 
 ## 每帧推进拔/收：战斗=拔出，非战斗=收回；脱战收刀、接战拔刀自动完成
 func _update_weapon_carry(f: Fighter, delta: float) -> void:
@@ -5610,7 +5613,7 @@ func _emit_guard_sparks(attacker: Fighter, defender: Fighter, kind: String,
 		edge_dir = defender.sword.global_transform.basis.x.normalized()
 		blade_dir = defender.sword.global_transform.basis.y.normalized()
 	if defender.weapon == 3 and kind in ["shield_block", "shield_counter"]:
-		var shield_center: Vector3 = defender.shield.global_transform * Vector3(-0.055, 0, 0)
+		var shield_center: Vector3 = defender.shield.global_transform * Vector3(-0.020, 0, 0)
 		var shield_normal: Vector3 = -defender.shield.global_transform.basis.x.normalized()
 		var rel := atk_point - shield_center
 		var tangent := rel - shield_normal * rel.dot(shield_normal)

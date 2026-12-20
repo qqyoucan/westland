@@ -58,8 +58,8 @@ const ROCKET_HAND_CALIB := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3(1
 # 固定外观 (#8/#10 最新): 主角兜帽男18 / 队友夹克长靴女 /
 # 匪徒深色夹克男04 / 商贩平民女 / 守卫军人女 / 工人 / 医生 / 平民男04。
 # 军警仅罕见旧文明遗迹精锐储备, 非默认近战人物。
-# Grab3D CC0 候选 (Hao 附件 Westland.zip, AI-assisted 见 license):
-# 主角 cyberpunk / 队友 hooded-rogue; 24 骨无指骨。
+# Grab3D CC0 (AI-assisted 见 license): Hao 定版主角棕色兜帽
+# hooded-rogue-grip (mx.zip, Grip_L/R morph), 义体佣兵留 NPC 备选。
 # grab2 (Hao 附件 Westland-548c17a1.zip): 主角换手部开合版
 # cyberpunk-character-grip (同 24 骨/mesh/UV/权重, 仅追加两组
 # POSITION morph Grip_L/Grip_R, 解剖左右: L=左义体手=游戏右手
@@ -75,7 +75,7 @@ const GRAB_BONE := {
 const GRAB_HAND_CALIB := Basis(Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1))
 const GRAB_MODELS := {
 	"grab_cyber": "cyberpunk-character-grip",
-	"grab_rogue": "hooded-rogue-optimized",
+	"grab_rogue": "hooded-rogue-grip",
 }
 const ROCKET_MODELS := {
 	"rocket_police": "Police_Male_02",
@@ -411,7 +411,7 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 		# #8/#10 固定外观: 主角 Male_Adult_18 兜帽男; --v4/--v3 回退
 		body_type = "v3male" if "--v3-body" in OS.get_cmdline_user_args() \
 			else ("v4male" if "--v4-body" in OS.get_cmdline_user_args() \
-			else "grab_cyber")
+			else "grab_rogue")
 	elif not ROCKET_MODELS.has(body_type) \
 			and not ("--legacy-body" in OS.get_cmdline_user_args()):
 		# 固定外观默认: 队友 Female_Adult_04 / 匪徒 Male_Adult_04
@@ -806,6 +806,10 @@ func _ik(root_key: String, mid_key: String, target: Vector3, desired: Dictionary
 	var l1: float = sk.get_bone_rest(idx[mid_key]).origin.length()
 	var end_key: String = CHILD[mid_key]
 	var l2: float = sk.get_bone_rest(idx[end_key]).origin.length()
+	if is_grab and root_key in ["larm", "rarm"]:
+		var arm_scale := 1.22 if body_type == "grab_rogue" else 1.16
+		l1 *= arm_scale
+		l2 *= arm_scale
 	var to_t := target - root_pos
 	var d := clampf(to_t.length(), 0.12, l1 + l2 - 0.004)
 	if to_t.length() < 0.001:
@@ -880,22 +884,22 @@ func update_from_fighter(f: Node3D) -> void:
 	# 完整手基落到握把; 旧版拿腕骨原点去贴掌心目标, 天然差一掌长
 	# (Issue #5 极端偏差 0.396m 的一部分)。两轮迭代: 第二轮以更新后
 	# 肘/膝为极向量, 收紧极端招式 (双匕交叉等) 贴合。
+	if is_grab:
+		# Grab3D 臂长 ~49cm < 权威链; 臂段沿骨 Y 拉长补偿
+		# (兜帽 22% / 义体 16%), 必须在 IK 前施加且 _ik 长度
+		# 同步缩放, 否则腕落点被拉长二次偏移够不到握把。
+		var arm_scale2 := 1.22 if body_type == "grab_rogue" else 1.16
+		for ak in ["larm", "lfore", "rarm", "rfore"]:
+			sk.set_bone_pose_scale(idx[ak], Vector3(1.0, arm_scale2, 1.0))
 	for _pass in 2:
-		_ik("rarm", "rfore", _to_skel_pos(f.pron_r.global_position), desired)
-		_ik("larm", "lfore", _to_skel_pos(f.pron_l.global_position), desired)
+		_ik("rarm", "rfore", _to_skel_pos(_grip_ik_target(f, false)), desired)
+		_ik("larm", "lfore", _to_skel_pos(_grip_ik_target(f, true)), desired)
 		_ik("rup", "rleg", _to_skel_pos(f.foot_r.global_position), desired)
 		_ik("lup", "lleg", _to_skel_pos(f.foot_l.global_position), desired)
-	if is_grab:
-		# Grab3D 臂长 ~49cm < 权威链, 腕 IK 够不到握把 (差 ~9cm);
-		# 臂段沿骨 Y 拉长 16% 视觉补偿 (不改判定/挂点)
-		for ak in ["larm", "lfore", "rarm", "rfore"]:
-			sk.set_bone_pose_scale(idx[ak], Vector3(1.0, 1.16, 1.0))
 	var hand_calib_r: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["rhand"]])
 	var hand_calib_l: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]])
 	_set_basis("rhand", _auth_basis(f, f.pron_r) * hand_calib_r, desired)
 	_set_basis("lhand", _auth_basis(f, f.pron_l) * hand_calib_l, desired)
-	if blend_mesh:
-		_snap_hands_to_grip(f)
 	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
 	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
 	_apply_fingers(f)
@@ -916,45 +920,25 @@ func update_from_fighter(f: Node3D) -> void:
 	var foot_world: Vector3 = sk.global_transform * sk.get_bone_global_pose(idx["lfoot"]).origin
 	foot_err_max = maxf(foot_err_max, foot_world.distance_to(f.foot_l.global_position))
 
-## grab2 握柄校准 (仅形态键主角, 视觉层): 腕 IK 够不到权威 pron
-## 时掌心离柄轴 2-9cm (grab1 审计), 手指卷在柄外悬空。持械手
-## 手骨沿"掌心估计->柄轴最近点"平移贴柄 (钳制 7.5cm, 袖口/义体
-## 腕关节遮盖), 使 morph 卷指真正包住柄; 不改武器挂点/判定/
-## 48 招, 不硬旋转手腕。非持械/收刀时偏移归零 (拔收平滑由
-## draw_k 门控 + 偏移逐帧重算)。hand_snap 记上帧已施加量,
-## 计算时扣除防自激振荡。
-func _snap_hands_to_grip(f: Node3D) -> void:
-	var drawn: float = clampf(float(f.get("draw_k")), 0.0, 1.0)
+## grab 握点校准 (视觉层): 兜帽/义体手骨局部 +Y=指尖方向,
+## 掌根-指根握柄中心约腕下 0.105m (GLB 手部顶点 centroid
+## 腕下约 0.13m 含指尖, 握柄不应落在指尖), 权威掌心仅
+## 腕下 0.075m。持械时整臂 IK 目标沿 pron +Y 后移 0.030m
+## (+Z 0.018m 对齐掌面), 使柄轴落在掌根/指根且腕骨不脱离
+## 前臂; 不平移手骨、不改武器挂点/判定/48 招。非持械手
+## 与收刀状态不偏移, draw_k 平滑过渡防跳变。
+func _grip_ik_target(f: Node3D, left: bool) -> Vector3:
+	var pron: Node3D = f.pron_l if left else f.pron_r
+	if not blend_mesh:
+		return pron.global_position
 	var w: int = int(f.get("weapon"))
-	for si in 2: # 0=游戏左手 1=游戏右手
-		var key := "lhand" if si == 0 else "rhand"
-		var hi: int = idx[key]
-		var holding: bool = drawn > 0.85 and (si == 1 or w in [0, 1, 4, 5])
-		var offset := Vector3.ZERO
-		if holding:
-			var pron: Node3D = f.pron_l if si == 0 else f.pron_r
-			var blade: Node3D = f.dagger2 if (si == 0 and w == 4) else f.sword
-			if blade:
-				# 本模型手长 ~23cm, 掌心/卷指包柄中心在腕下 ~11cm
-				# (顶点统计 centroid 腕下 13cm), 非权威掌偏移 7.5cm
-				var palm_auth: Vector3 = pron.global_position \
-					+ pron.global_transform.basis * Vector3(0, -0.155, 0.01)
-				var wrist: Vector3 = sk.global_transform \
-					* sk.get_bone_global_pose(hi).origin - hand_snap[si]
-				var palm: Vector3 = wrist + (palm_auth - pron.global_position)
-				var axis: Vector3 = blade.global_transform.basis.y.normalized()
-				var rel: Vector3 = palm - blade.global_position
-				var along := clampf(rel.dot(axis), -0.22, 0.45)
-				offset = (blade.global_position + axis * along) - palm
-				if offset.length() > 0.075:
-					offset = offset.normalized() * 0.075
-		hand_snap[si] = offset
-		# 世界偏移 -> 骨骼空间 (含 cm 0.01 缩放) -> 父骨局部
-		var par := sk.get_bone_parent(hi)
-		var par_basis: Basis = sk.get_bone_global_pose(par).basis if par >= 0 else Basis.IDENTITY
-		var local_off: Vector3 = par_basis.inverse() \
-			* (sk.global_transform.basis.inverse() * offset)
-		sk.set_bone_pose_position(hi, sk.get_bone_rest(hi).origin + local_off)
+	var holding: bool = not left or w in [0, 1, 3, 4, 5]
+	if not holding:
+		return pron.global_position
+	var drawn: float = clampf(float(f.get("draw_k")), 0.0, 1.0)
+	var k := clampf((drawn - 0.15) / 0.70, 0.0, 1.0)
+	k = k * k * (3.0 - 2.0 * k)
+	return pron.global_position + pron.global_transform.basis * Vector3(0, 0.030, 0.018) * k
 
 ## Issue #10 手指握姿: 放松半屈 / 单手握剑 / 双手握柄 / 盾握持。
 ## 握紧度由 draw_k 与武器类型决定并平滑 (拔刀收刀过渡), 指节骨
@@ -988,9 +972,9 @@ func _apply_fingers(f: Node3D) -> void:
 	# 拔/收刀由 draw_k 目标 + grip_cur 平滑过渡, 转刀松指同步。
 	if blend_mesh and grip_blend_idx.size() == 2:
 		var bl := func(g: float) -> float:
-			# morph 1.0 实测仅半卷 (指尖离柄张开), 持械外推到 ~1.9
-			# 才绕柄抓紧; 放松仍 0.12 不握拳
-			return 0.12 + 1.43 * pow(clampf((g - 0.22) / 0.78, 0.0, 1.0), 1.15)
+			# #10: 形态键只用 0..1, 禁外推变形; 放松 0.12,
+			# 持械 1.0 (单手剑后手约 0.30), 柄靠 IK 握点对齐
+			return clampf(0.12 + 0.88 * pow(clampf((g - 0.22) / 0.78, 0.0, 1.0), 1.15), 0.0, 1.0)
 		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_L"], bl.call(grip_cur.y))
 		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_R"], bl.call(grip_cur.x))
 	# 逐武器指节弯曲: 匕首细柄卷紧, 长矛粗杆略松, 单手剑食指伸直贴护手

@@ -9,6 +9,38 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-rogue1 — 兜帽游侠默认主角 (#10 最新)
+
+执行 Issue #10 最新评论 (7893184032) + Hao 附件 mx.zip:
+hooded-rogue-grip.glb (Grab3D CC0 AI-assisted, 原 24 骨/
+13500 三角/UV/材质不变, Grip_L/R POSITION morph) 为默认
+主角 grab_rogue, 义体佣兵 grab_cyber 留队友/NPC 备选,
+--v3/--v4/--legacy 回退保留。形态键只用 0..1 禁外推:
+放松 0.12 / 单手剑后手约 0.30 / 持械 1.0。删除手骨平移
+吸附 (旧 7.5cm/腕下 0.155m), 改整臂 IK 握点: 模型握柄
+中心腕下约 0.105m, 持械 IK 目标沿 pron 后移 0.030m;
+臂段拉长 (兜帽 22%) 移到 IK 前且 IK 长度同步缩放, 腕骨
+不脱离前臂。盾 ShieldGrip: 盾中心外移至左手 -0.210m,
+握把横杆局部 x=0.135 对齐左掌, 支座加长, 盾背与前臂/
+躯干留隙; 背挂 carry_shield 独立不变, 格挡判定不变。
+48 招权威时钟/伤害/点击移动/点击敌人自动战斗/建筑未改。
+验证 Xvfb: --grip-audit-demo 18 PASS failures=5 (掌距
+太刀右 2.3/左 2.7、单手剑右 2.3、匕首右 2.2、长矛右
+3.2cm 超 2cm 目标, 伸展架势臂长极限, 如实标注; 剑盾
+右 1.0cm/盾握 0.0cm/双手剑/待机掌心朝大腿/击剑后手/
+转刀/过渡 pass); --fencing-demo exit=0 正式自动战斗
+101 帧+五武器回归+死亡重生。截图
+screenshots/rogue-contact.png, GIF rogue-combat.gif。
+Web 导出 export/web-rogue1 pck 63,030,280 字节 sha256
+ce1a0059aac2e334b7fcc18483869896ab47fae33e3c33264420787c588fcbd2,
+托管包 export/hosting-rogue1 (12 分片重组校验一致) 替换
+同一 slug kuang-ye-yu-jin-godotxiao-yang 不重新 share。
+增量包 westland-increment-rogue1.zip 1.2MB sha256
+50ac0aee7026b767c47b1f19d2a7b3b5da3bc76c23a3b5f7a606d813a1e1c7c4
+解压到项目根目录。已知: morph 卷指幅度有限/拇指未独立
+驱动, 伸展架势掌距 2.2-3.2cm, iPad 真机未测不宣称流畅。
+人物冻结, 下一步转游戏系统/NPC 社会/势力/剧情。
+
 ## v2026.12.20-grip3 — Grip 修复 (morph 持械 1.55 / 掌心贴柄 -0.155)
 
 仅 scripts/visual_adapter.gd: Grip_L/R morph 持械外推
