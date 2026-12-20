@@ -325,7 +325,7 @@ var run_audit_slide_samples := 0
 var hud_layer: CanvasLayer
 # ---- 视觉适配层 (Issues #1/#2): 新骨骼/建筑/光影整合进原版玩法 ----
 const VisualAdapter := preload("res://scripts/visual_adapter.gd")
-var visual_enabled := true # --legacy-visual 回退旧程序化身体
+var visual_enabled := false # Hao 21:36 定: 默认最早无贴图火柴人 (程序化身体), --visual-body 才启用模型层
 var visual_adapters := {} # Fighter -> VisualAdapter
 var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
 var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
@@ -889,6 +889,8 @@ func _uv_surface(verts: Array, norms: Array, uvs: Array) -> Array:
 func _uv_part(parent: Node, front_tex: String, size: Vector3, pos: Vector3,
 		rot := Vector3.ZERO, taper_top := 1.0, taper_bot := 1.0,
 		side_tint := Color(0.8, 0.8, 0.8), uv_rect := Rect2(0, 0, 1, 1)) -> MeshInstance3D:
+	if not visual_enabled:
+		return MeshInstance3D.new() # 火柴人默认: 无贴图覆盖层
 	var key := "box|%s|%.3f|%.3f|%s" % [str(size), taper_top, taper_bot, str(uv_rect)]
 	var mesh: ArrayMesh
 	if _uv_mesh_cache.has(key):
@@ -1259,7 +1261,7 @@ func _ready() -> void:
 	p0_demo = "--p0-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
-	visual_enabled = not ("--legacy-visual" in args)
+	visual_enabled = "--visual-body" in args
 	multi_demo = "--multi-demo" in args
 	visual_demo = "--visual-demo" in args
 	uv_demo = "--uv-demo" in args
@@ -5162,6 +5164,40 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	f.carry_waist_r = node3d(f.hips)
 	_refresh_carry_mounts(f)
 	_apply_weapon_carry(f, true) # 出生即收纳，非战斗不持械跑
+	if not visual_enabled:
+		# 最早无贴图火柴人 (Hao 21:36 定默认): 隐藏装甲身体网格,
+		# 每关节细胶囊段+球头纯色, 武器/盾/收纳保留, 判定不变。
+		var keep2: Array = [f.sword, f.shield, f.dagger2, f.carry_back,
+			f.carry_shield, f.carry_waist_l, f.carry_waist_r]
+		for mi2 in f.hips.find_children("*", "MeshInstance3D", true, false):
+			var node2: Node = mi2
+			var kept2 := false
+			while node2 != null and node2 != f.hips:
+				if node2 in keep2:
+					kept2 = true
+					break
+				node2 = node2.get_parent()
+			if not kept2:
+				(mi2 as MeshInstance3D).visible = false
+		var stick_c := Color(0.75, 0.78, 0.82) if is_p or nm == "队友" else (Color(0.82, 0.72, 0.55) if nm in ["商贩", "守卫", "工人", "医生", "平民"] else Color(0.85, 0.62, 0.58))
+		var segs: Array = [[f.torso, 0.040, 0.62, 0.31], [f.arm_l, 0.030, 0.30, -0.15],
+			[f.arm_r, 0.030, 0.30, -0.15], [f.fore_l, 0.026, 0.285, -0.14],
+			[f.fore_r, 0.026, 0.285, -0.14], [f.leg_l, 0.034, 0.42, -0.21],
+			[f.leg_r, 0.034, 0.42, -0.21], [f.shin_l, 0.030, 0.42, -0.21],
+			[f.shin_r, 0.030, 0.42, -0.21]]
+		for seg in segs:
+			var sm2 := Merger.new()
+			_add_capsule(sm2, seg[1], seg[2], Vector3(0, seg[3], 0), stick_c)
+			_add_sphere(sm2, seg[1] * 1.15, Vector3.ZERO, stick_c, 10)
+			_part(seg[0], sm2)
+		var hm2 := Merger.new()
+		_add_sphere(hm2, 0.115, Vector3(0, 0.17, 0), skin, 14)
+		_add_capsule(hm2, 0.035, 0.12, Vector3(0, 0.02, 0), stick_c)
+		_part(f.head, hm2)
+		for foot2 in [f.foot_l, f.foot_r]:
+			var fm2 := Merger.new()
+			_add_box(fm2, Vector3(0.07, 0.04, 0.20), Vector3(0, -0.02, 0.05), stick_c.darkened(0.25))
+			_part(foot2, fm2)
 	if visual_enabled:
 		var va = VisualAdapter.new()
 		f.visual_root.add_child(va)

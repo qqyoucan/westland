@@ -9,27 +9,26 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
-## v2026.12.20-geom1 — 取消兜帽全员回滚几何人体
+## v2026.12.20-stick1 — 取消兜帽全员回滚无贴图火柴人
 
-Hao 2026-12-20 21:15 定: 取消兜帽系列, 全员回滚几何
-人物模型为默认。主角 Body_male / 队友+商贩+守卫
-Body_female / 匪徒 Body_strong / 工人+医生+平民
-Body_male; 旧 grab/rocket/v3/v4 键在 visual_adapter
-一律映射几何体型, grab3d/rocketbox/Body_v3/v4 已从
-Web 导出排除 (pck 63.0MB->40.9MB)。城镇 NPC 角色
-修正为 npc/town (此前误 enemy/barbarian)。
+Hao 2026-12-20 21:15/21:36 定: 取消兜帽系列, 全员
+回滚最早无贴图火柴人为默认 (非带贴图几何人):
+visual_enabled 默认关, 装甲身体网格隐藏, 每关节细
+胶囊段+球头纯色 (势力色偏), 武器/盾/收纳保留;
+--visual-body 才启用模型层。grab/rocket 已从 Web
+导出排除 (pck 63.0MB->40.9MB)。
 保留: 48 招/判定/操作未改, 武器修 (匕首真握刃朝上
 倾对手/太刀弯曲不反/双手剑宽刃十字护手/长矛尾端
 -0.20+中段+0.24 握段, 前掌沿轴实测 0.201 落握段内),
 单手剑护右胸悬空掌心朝自己三项量测 pass。
 视角保持现默认不动 (三角度图仅保留备选), 音频不动。
-验证 Xvfb: --grip-audit-demo failures=3 (单手剑掌距
-3.8cm/剑盾2.8cm/长矛左掌4.8cm 既存超标如实标注;
+验证 Xvfb: --grip-audit-demo failures=2 (长矛左掌
+4.8cm/转刀手指量测无模型层不适用;
 护胸手/匕首刃向/太刀双手剑握距/虎口/转刀/过渡 pass),
-截图 screenshots/geom-rollback-contact.png。
-Web 导出 export/web-geom1 pck 40,946,948 字节 sha256
-a96ef419c4492115c5f5915e9b2e94266b7856e0a9d4139a1dda55646b9c39f7,
-托管包 export/hosting-geom1 (12 分片逐片解码重组一致,
+截图 screenshots/stick-rollback-contact.png。
+Web 导出 export/web-stick1 pck 40,947,684 字节 sha256
+4c7d8c3d428d858ceeaad4f5293e211fdd08cad14e2121e1a9008c2dd2525223,
+托管包 export/hosting-stick1 (12 分片逐片解码重组一致,
 下载约 67.6MB) 替换同一 slug 不重新 share。
 无新二进制资产, 无增量包。已知: 上述掌距超标,
 iPad 真机未测不宣称流畅。下一步: Hao 验收后冻结
