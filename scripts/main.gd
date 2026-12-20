@@ -325,7 +325,7 @@ var run_audit_slide_samples := 0
 var hud_layer: CanvasLayer
 # ---- 视觉适配层 (Issues #1/#2): 新骨骼/建筑/光影整合进原版玩法 ----
 const VisualAdapter := preload("res://scripts/visual_adapter.gd")
-var visual_enabled := false # Hao 21:36 定: 默认最早无贴图火柴人 (程序化身体), --visual-body 才启用模型层
+var visual_enabled := true # Hao 选历届排列#4 V3人体默认全员; --legacy-visual/--stick-visual 回退火柴人
 var visual_adapters := {} # Fighter -> VisualAdapter
 var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
 var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
@@ -1261,7 +1261,7 @@ func _ready() -> void:
 	p0_demo = "--p0-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
-	visual_enabled = "--visual-body" in args
+	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
 	multi_demo = "--multi-demo" in args
 	visual_demo = "--visual-demo" in args
 	uv_demo = "--uv-demo" in args
@@ -1417,7 +1417,7 @@ func _build_town_npcs() -> void:
 			visual_adapters.erase(f)
 			var va = VisualAdapter.new()
 			f.visual_root.add_child(va)
-			va.setup(f, "npc", spec[5], "town")
+			va.setup(f, "npc", "v3male", "town")
 			visual_adapters[f] = va
 		town_npcs.append({"f": f, "a": spec[1], "b": spec[2], "to_b": true,
 			"wait": rng.randf_range(0.5, 2.0), "speed": spec[3],
@@ -5204,7 +5204,7 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		# P1 体型: 玩家标准男 / 队友标准女 / 敌人强壮男 (同骨骼动作兼容)
 		var town_npc: bool = nm in ["商贩", "守卫", "工人", "医生", "平民"]
 		va.setup(f, "player" if is_p else ("npc" if nm == "队友" or town_npc else "enemy"),
-			model_key if model_key != "" else ("male" if is_p else ("female" if nm == "队友" else "strong")),
+			"v3male", # 全员 V3 人体 Body_v3male.glb, 势力靠脚环/旗贴/染色区分
 			"legion" if (is_p or nm == "队友") else ("town" if town_npc else "barbarian"))
 		visual_adapters[f] = va
 	return f
@@ -14888,7 +14888,7 @@ func _idle_demo(delta: float) -> void:
 				Vector3(0.0, 0, 1.9), Vector3(1.7, 0, 2.2), Vector3(3.4, 0, 2.05)]
 			var seeds := [1.3, 4.7, 8.1, 6.2, 2.9]
 			var row := _idle_row()
-			for i in row.size():
+			for i in mini(row.size(), spots.size()): # v3check: row=7>spots=5 防越界(仅演示布景)
 				var f: Fighter = row[i]
 				f.global_position = spots[i]
 				f.rotation = Vector3(0, [0.12, -0.08, 0.28, -0.22, -0.18][i], 0)
@@ -14913,7 +14913,7 @@ func _idle_demo(delta: float) -> void:
 				n["wait"] = 999.0
 			# P2 装备套装样板: 标准/轻装露发型/重甲/轻装/重甲
 			var equip_ids := [0, 1, 2, 1, 2]
-			for i in row.size():
+			for i in mini(row.size(), equip_ids.size()):
 				if visual_adapters.has(row[i]):
 					visual_adapters[row[i]].set_equipment(equip_ids[i])
 					print("[char] ", row[i].display_name, " body=",

@@ -265,11 +265,12 @@ static func skin_mat(body: String) -> StandardMaterial3D:
 		# Clothing Rebuild: MakeHuman CC0 young_asian_male 真皮肤贴图
 		# (原 UV), 不再叠顶点色双重压暗
 		m.albedo_texture = _tex(PBR_DIR + "charv3/skin_diffuse.jpg")
-		m.albedo_color = Color(0.74, 0.72, 0.70)
+		m.albedo_color = Color(0.66, 0.60, 0.55) # 暖肤压过曝, 防夜光下惨白
 	else:
 		m.albedo_texture = _tex("res://assets/pbr/skin/skin_" + body + "_diffuse.png")
 		m.albedo_color = Color(0.80, 0.78, 0.76) # 压过曝, 肤色顶点色承担色相
 		m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED # 袖口/领口/裤脚开口内侧不镂空
 	m.normal_enabled = true
 	m.normal_texture = _tex("res://assets/pbr/skin/skin_" + body + "_normal.png")
 	m.normal_scale = 0.55
@@ -326,14 +327,15 @@ static func detail_mat(kind: String) -> StandardMaterial3D:
 ## Clothing Rebuild (MakeHuman CC0 独立网格): 服装/靴/发用资产自带
 ## diffuse/normal/AO 派生 1024 贴图 (tools/rebuild_clothing_v3.py),
 ## 低饱和灰褐, 不走 atlas/挤出壳材质。
-static func cloth_rebuild_mat(kind: String) -> StandardMaterial3D:
-	var key := "clothrebuild|" + kind
+static func cloth_rebuild_mat(kind: String, tint := Color(0.92, 0.90, 0.88)) -> StandardMaterial3D:
+	var key := "clothrebuild|" + kind + "|" + str(tint)
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _tex(PBR_DIR + "charv3/" + kind + "_diffuse." +
 		("png" if kind == "hair" else "jpg"))
-	m.albedo_color = Color(0.92, 0.90, 0.88)
+	m.albedo_color = tint
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED # 开口服装壳双面, 防袖口裤脚靴口镂空
 	m.roughness = 0.88
 	m.metallic = 0.0
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -364,7 +366,8 @@ func _equip_material(mesh_name: String) -> Material:
 	if mesh_name.begins_with("V4 "):
 		return vc_mat("hair") # v4 现成人物: 顶点色即材质 (rig.mjs)
 	if mesh_name == "Garment suit":
-		return cloth_rebuild_mat("suit")
+		var suit_tint := Color(0.80, 0.82, 0.84) if faction == "legion" else (Color(0.86, 0.78, 0.72) if faction == "barbarian" else Color(0.84, 0.81, 0.74)) # lowfix1 低饱和废土
+		return cloth_rebuild_mat("suit", suit_tint)
 	if mesh_name == "Boots":
 		return cloth_rebuild_mat("boots")
 	if mesh_name == "Hair" and body_type == "v3male":
@@ -399,17 +402,13 @@ func _equip_material(mesh_name: String) -> Material:
 func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void:
 	role = role_name
 	faction = faction_name if faction_name != "" else ("legion" if role == "player" else ("barbarian" if role == "enemy" else "town"))
-	body_type = body if body != "" else \
-		("male" if role == "player" else ("strong" if role == "enemy" else "female"))
-	# Hao 2026-12-20 21:15 定版: 取消兜帽系列, 全员回滚最早几何
-	# 人体 Body_male/female/strong 为默认。旧 grab/rocket/v3/v4
-	# 键一律映射几何体型 (性别/身份对应), 不再加载现成模型。
-	if body_type in ["grab_rogue", "grab_cyber", "v3male", "v4male"]:
+	body_type = body if body != "" else "v3male"
+	# Hao 选历届排列#4: 全员 V3 人体 Body_v3male.glb 真实加载,
+	# 不再把 v3male 映射成 male/female 几何体。旧 grab/v4 键仍映射回退。
+	if body_type in ["grab_rogue", "grab_cyber", "v4male"]:
 		body_type = "female" if role == "npc" else "male"
-	elif body_type in ["rocket_civilian_f", "rocket_military_f", "rocket_police_f"]:
-		body_type = "female"
-	elif ROCKET_MODELS.has(body_type):
-		body_type = "strong" if role == "enemy" else "male"
+	elif ROCKET_MODELS.has(body_type) or body_type in ["male", "female", "strong"]:
+		body_type = "v3male" # 全员统一 V3, 不再分几何体型
 	is_grab = GRAB_MODELS.has(body_type)
 	is_rocket = ROCKET_MODELS.has(body_type) or is_grab
 	bone_map = GRAB_BONE if is_grab else (ROCKET_BONE if is_rocket else BONE)
@@ -503,6 +502,8 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	hips_rest_pos = sk.get_bone_rest(idx["hips"]).origin
 	inst.scale = Vector3.ONE # 体型差异在独立模型内, 不缩放 (IK 坐标空间根修)
 	_add_role_accessories()
+	if body_type == "v3male":
+		_add_lowfix_covers()
 	# 默认套装突出体型辨识: 女轻装露脸发 / 强壮重甲 / 标准男标准甲
 	set_equipment(1 if body_type in ["female", "v3male", "v4male"] or is_rocket else (2 if body_type == "strong" else 0))
 	_hide_legacy_body(f)
@@ -577,7 +578,17 @@ func _add_role_accessories() -> void:
 	var box := BoxMesh.new(); box.size = Vector3.ONE
 	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
 	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
-	if is_grab:
+	if body_type == "v3male":
+		# V3 全员同体: 势力靠脚环(主) + 胸前旗贴 + 服装染色区分,
+		# 不加兜帽/宽檐/背包/天线等旧配件遮挡人体完整性核对
+		var fac2 := Color(0.15, 0.45, 1.0) if faction == "legion" else (Color(0.9, 0.16, 0.10) if faction == "barbarian" else Color(0.95, 0.65, 0.15))
+		var fm2 := StandardMaterial3D.new()
+		fm2.albedo_color = fac2
+		fm2.emission_enabled = true
+		fm2.emission = fac2
+		fm2.emission_energy_multiplier = 0.35
+		mk.call(chest_att, box, fm2, Vector3(0.12, 0.18, 0.15), Vector3.ZERO, Vector3(0.07, 0.045, 0.014))
+	elif is_grab:
 		pass # cm 骨架缩放下旗贴不可见, 势力靠脚环; 不加盒子配件
 	elif is_rocket:
 		# 势力小旗贴按 team/faction (不按 body_type, 换模型不变色):
@@ -611,6 +622,100 @@ func _add_role_accessories() -> void:
 
 	# 发型在独立 GLB 内 (Hair 部件), 不再程序化盒子拼发
 
+
+## lowfix1 基础外观修正 (Hao 保留 V3 低模, 仅覆盖件+姿态微调):
+## 衣领/围巾遮颈缝, 斜面护肩压肩尖耸, 袖口遮腕缝, 腰封+垂片遮胯缝,
+## 靴口遮靴筒缝, 眉骨补五官层次。全部 BoneAttachment 低面数共享材质,
+## 不改骨骼枢轴/蒙皮/动画/48 招判定。
+func _add_lowfix_covers() -> void:
+	var leather := pbr_mat(role, "leather", Color(0.42, 0.36, 0.30), 0.0)
+	var cloth_dark := detail_mat("wrap")
+	var strap := detail_mat("strap")
+	var steel := detail_mat("steel")
+	var hair_dark := StandardMaterial3D.new()
+	hair_dark.albedo_color = Color(0.10, 0.085, 0.07)
+	hair_dark.roughness = 0.9
+	var sph := SphereMesh.new(); sph.radius = 0.5; sph.height = 1.0
+	sph.radial_segments = 14; sph.rings = 8
+	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5
+	cyl.height = 1.0; cyl.radial_segments = 16
+	var collar_cyl := CylinderMesh.new()
+	collar_cyl.top_radius = 0.42; collar_cyl.bottom_radius = 0.5
+	collar_cyl.height = 1.0; collar_cyl.radial_segments = 16
+	var torus := TorusMesh.new(); torus.inner_radius = 0.058; torus.outer_radius = 0.088
+	torus.rings = 18; torus.ring_segments = 8
+	var box := BoxMesh.new(); box.size = Vector3.ONE
+	var att := func(key: String) -> BoneAttachment3D:
+		var a := BoneAttachment3D.new()
+		a.bone_name = bone_map[key]
+		sk.add_child(a)
+		return a
+	var mk := func(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3,
+			rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh; mi.material_override = mat
+		mi.position = pos; mi.rotation = rot; mi.scale = scl
+		parent.add_child(mi)
+		return mi
+	# 颈: 立领 + 围巾圈遮头/胸接缝
+	var chest_a: BoneAttachment3D = att.call("chest")
+	mk.call(chest_a, collar_cyl, cloth_dark, Vector3(0, 0.20, 0.004),
+		Vector3(0.05, 0, 0), Vector3(0.185, 0.072, 0.165))
+	mk.call(chest_a, torus, strap, Vector3(0, 0.175, 0.004),
+		Vector3(0.05, 0, 0), Vector3(1.0, 0.55, 0.92))
+	# 霓虹机械横条眼罩: 深色罩体+势力色发光横条+侧绑带
+	var head_a: BoneAttachment3D = att.call("head")
+	var visor_mat := StandardMaterial3D.new()
+	visor_mat.albedo_color = Color(0.08, 0.09, 0.10)
+	visor_mat.roughness = 0.45; visor_mat.metallic = 0.55
+	var neon := StandardMaterial3D.new()
+	var neon_col := Color(0.15, 0.85, 0.95) if faction == "legion" else (Color(0.95, 0.22, 0.14) if faction == "barbarian" else Color(0.98, 0.66, 0.16))
+	neon.albedo_color = neon_col
+	neon.emission_enabled = true; neon.emission = neon_col
+	neon.emission_energy_multiplier = 2.2
+	mk.call(head_a, box, visor_mat, Vector3(0, 0.090, 0.118),
+		Vector3(-0.06, 0, 0), Vector3(0.132, 0.032, 0.026))
+	mk.call(head_a, box, neon, Vector3(0, 0.090, 0.133),
+		Vector3(-0.06, 0, 0), Vector3(0.116, 0.009, 0.006))
+	for vside in [-1.0, 1.0]:
+		mk.call(head_a, box, visor_mat, Vector3(vside * 0.072, 0.092, 0.055),
+			Vector3(0, vside * 0.5, 0), Vector3(0.02, 0.02, 0.11))
+	for side in [-1.0, 1.0]:
+		var sfx := "l" if side < 0.0 else "r"
+		# 护肩: 斜面圆顶压住肩尖, 外缘下垂随上臂走
+		var arm_a: BoneAttachment3D = att.call(sfx + "arm")
+		mk.call(arm_a, sph, cloth_dark, Vector3(side * 0.038, 0.012, 0),
+			Vector3(0, 0, -side * 0.38), Vector3(0.23, 0.12, 0.20))
+		mk.call(arm_a, cyl, cloth_dark, Vector3(side * 0.018, -0.075, 0),
+			Vector3(0, 0, side * 0.13), Vector3(0.165, 0.17, 0.165))
+		# 肘垫遮肘关节黑缝 + 袖口遮腕缝
+		var fore_a: BoneAttachment3D = att.call(sfx + "fore")
+		mk.call(fore_a, sph, leather, Vector3(0, 0.005, -0.038),
+			Vector3(0.2, 0, 0), Vector3(0.095, 0.11, 0.06))
+		mk.call(fore_a, cyl, strap, Vector3(side * 0.024, -0.222, 0),
+			Vector3(0, 0, side * 0.11), Vector3(0.112, 0.10, 0.112))
+		# 膝垫 + 靴口遮靴筒缝
+		var shin_a: BoneAttachment3D = att.call(sfx + "leg")
+		mk.call(shin_a, sph, leather, Vector3(0, -0.055, 0.052),
+			Vector3(0.15, 0, 0), Vector3(0.115, 0.14, 0.065))
+		mk.call(shin_a, cyl, strap, Vector3(0, -0.335, 0.002),
+			Vector3.ZERO, Vector3(0.135, 0.095, 0.135))
+	# 胯: 腰封 + 前后侧垂片遮髋缝
+	var hips_a: BoneAttachment3D = att.call("hips")
+	mk.call(hips_a, cyl, cloth_dark, Vector3(0, 0.085, 0.008),
+		Vector3.ZERO, Vector3(0.355, 0.19, 0.255))
+	mk.call(hips_a, cyl, strap, Vector3(0, 0.112, 0.008),
+		Vector3.ZERO, Vector3(0.335, 0.072, 0.235))
+	mk.call(hips_a, box, steel, Vector3(0, 0.112, 0.126),
+		Vector3.ZERO, Vector3(0.072, 0.050, 0.018))
+	mk.call(hips_a, box, cloth_dark, Vector3(0, 0.005, 0.108),
+		Vector3(0.13, 0, 0), Vector3(0.22, 0.20, 0.016))
+	mk.call(hips_a, box, cloth_dark, Vector3(0, 0.005, -0.108),
+		Vector3(-0.13, 0, 0), Vector3(0.22, 0.20, 0.016))
+	for side in [-1.0, 1.0]:
+		mk.call(hips_a, box, cloth_dark, Vector3(side * 0.156, 0.0, 0),
+			Vector3(0, 0, -side * 0.07), Vector3(0.016, 0.19, 0.18))
+
 ## P2 模块化装备套装更换 (非换色: 部件显隐+材质类别+肩甲体积):
 ## 0 标准甲 (盔+胸甲+肩甲+臂甲+胫甲+靴) / 1 轻装 (去盔露发型、
 ## 去肩甲胸甲、布衣+皮靴) / 2 重甲 (全甲+钢材质+肩甲放大)。
@@ -619,6 +724,14 @@ func set_equipment(set_id: int) -> void:
 	equip_set = clampi(set_id, 0, 2)
 	if is_rocket:
 		return # 现成模型整套装备, 不做旧部件显隐/材质覆盖
+	if body_type == "v3male":
+		# V3 六部件: 穿衣状态 Skin masked 隐藏(防气球/穿模), 其余常显
+		for pn in ["Skin body", "Garment suit", "Boots", "Hair", "Eyes"]:
+			if part_nodes.has(pn):
+				(part_nodes[pn] as MeshInstance3D).visible = true
+		garment_equipped = true
+		_update_body_mask()
+		return
 	var show := func(prefixes: Array, vis: bool) -> void:
 		for part_name in part_nodes:
 			for pre in prefixes:
@@ -799,6 +912,11 @@ func _ik(root_key: String, mid_key: String, target: Vector3, desired: Dictionary
 	var l1: float = sk.get_bone_rest(idx[mid_key]).origin.length()
 	var end_key: String = CHILD[mid_key]
 	var l2: float = sk.get_bone_rest(idx[end_key]).origin.length()
+	if body_type == "v3male":
+		# lowfix1 骨姿态缩放后段长以实际全局骨距为准 (rest 长会系统性
+		# 贴合偏差); 段长刚体恒定, 当前姿态量测即真值。
+		l1 = root_pos.distance_to(mid_pos)
+		l2 = mid_pos.distance_to(sk.get_bone_global_pose(idx[end_key]).origin)
 	if is_grab and root_key in ["larm", "rarm"]:
 		var arm_scale := 1.22 if body_type == "grab_rogue" else 1.16
 		l1 *= arm_scale
@@ -842,6 +960,16 @@ func update_from_fighter(f: Node3D) -> void:
 		"rleg": _dir(f, f.shin_r, f.foot_r),
 		"rfoot": _fwd(f, f.foot_r),
 	}
+	# lowfix1 自然站姿微调 (仅视觉): 脱战时躯干少前探, 双臂外展
+	# 离开大腿并略前移, 肩线微降带不对称; 拔刀后衰减为零不碰握持。
+	var idle_k := 0.0
+	if body_type == "v3male":
+		idle_k = (1.0 - clampf(float(f.get("draw_k")), 0.0, 1.0)) \
+			* (1.0 if str(f.get("state")) in ["idle", "move"] else 0.25)
+		if idle_k > 0.01:
+			var lean := Basis(Vector3.RIGHT, -0.045 * idle_k)
+			dirs["spine"] = (lean * (dirs["spine"] as Vector3)).normalized()
+			dirs["chest"] = (lean * (dirs["chest"] as Vector3)).normalized()
 	var desired := {} # bone idx -> 期望全局 Basis (骨骼空间)
 	for k in order:
 		var i: int = idx[k]
@@ -858,8 +986,26 @@ func update_from_fighter(f: Node3D) -> void:
 	# 非 idle 时 main.gd 衰减回 0), 肩随动由权威 alz/arz 呼吸项带入。
 	# 只缩放胸骨不缩放整人, 髋高不动 => 不是上下弹跳。
 	var br: float = clampf(float(f.get("idle_breath")), -1.0, 1.0)
-	sk.set_bone_pose_scale(idx["chest"], Vector3(1.0 + 0.018 * br, 1.0, 1.0 + 0.026 * br))
-	sk.set_bone_pose_scale(idx["spine"], Vector3(1.0 + 0.008 * br, 1.0, 1.0 + 0.012 * br))
+	if body_type == "v3male":
+		# lowfix1 比例: 收肩宽/袖筒/髋宽 (骨姿态缩放, IK 贴合补偿,
+		# 不改 rest 枢轴); 呼吸叠加其上。头略放大补五官可读性。
+		sk.set_bone_pose_scale(idx["chest"], Vector3(0.94 + 0.016 * br, 0.985, 0.97 + 0.024 * br))
+		sk.set_bone_pose_scale(idx["spine"], Vector3(0.96 + 0.008 * br, 1.0, 0.98 + 0.012 * br))
+		sk.set_bone_pose_scale(idx["hips"], Vector3(0.96, 1.0, 0.97))
+		sk.set_bone_pose_scale(idx["head"], Vector3(1.03, 1.01, 1.03))
+		for ak2 in ["larm", "rarm"]:
+			sk.set_bone_pose_scale(idx[ak2], Vector3(0.90, 1.05, 0.90)) # Y 补偿胸缩放缩短的水平臂展, 保腕贴合
+		for fk2 in ["lfore", "rfore"]:
+			sk.set_bone_pose_scale(idx[fk2], Vector3(0.93, 1.05, 0.93))
+		for lk2 in ["lup", "rup"]:
+			sk.set_bone_pose_scale(idx[lk2], Vector3(0.95, 1.02, 0.95))
+		for sk2 in ["lleg", "rleg"]:
+			sk.set_bone_pose_scale(idx[sk2], Vector3(0.96, 1.02, 0.96))
+		for hk2 in ["lhand", "rhand"]:
+			sk.set_bone_pose_scale(idx[hk2], Vector3(0.95, 0.97, 0.95))
+	else:
+		sk.set_bone_pose_scale(idx["chest"], Vector3(1.0 + 0.018 * br, 1.0, 1.0 + 0.026 * br))
+		sk.set_bone_pose_scale(idx["spine"], Vector3(1.0 + 0.008 * br, 1.0, 1.0 + 0.012 * br))
 	# 髋高/重心偏移跟随权威 hy/hipsz/hipfz
 	var off: Vector3 = f.hips.position - Vector3(0, 0.96, 0)
 	# 独立模型肩高 1.46 vs 权威臂原点 1.52: 髋抬 2cm 对齐肩线, 腿 IK 贴脚补偿
@@ -870,7 +1016,7 @@ func update_from_fighter(f: Node3D) -> void:
 	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + (hips_drop + _rel_basis(f).inverse() * off) / unit)
 	# 终端骨骼完整基 (Issue #3): 头/手/脚不再用单方向最短弧对齐。
 	# 头: 权威 head 基 (含躯干前倾+头回正/搏斗低头) * rest_global(head)
-	_set_basis("head", _auth_basis(f, f.head) * rest_global[idx["head"]], desired)
+	_set_basis("head", Basis(Vector3.RIGHT, -0.055 * idle_k) * _auth_basis(f, f.head) * rest_global[idx["head"]], desired) # lowfix1 脱战抬头平视
 	head_fwd_local = (desired[idx["head"]] as Basis).z.normalized()
 	head_up_local = (desired[idx["head"]] as Basis).y.normalized()
 	# 双骨 IK 贴合: 手骨原点=腕, 目标=权威 pron 原点 (腕), 掌心再由
@@ -885,14 +1031,32 @@ func update_from_fighter(f: Node3D) -> void:
 		for ak in ["larm", "lfore", "rarm", "rfore"]:
 			sk.set_bone_pose_scale(idx[ak], Vector3(1.0, arm_scale2, 1.0))
 	for _pass in 2:
-		_ik("rarm", "rfore", _to_skel_pos(_grip_ik_target(f, false)), desired)
-		_ik("larm", "lfore", _to_skel_pos(_grip_ik_target(f, true)), desired)
+		var arm_off := Vector3.ZERO
+		if idle_k > 0.01:
+			var rb := _basis_root(f)
+			arm_off = (rb.x.normalized() * 0.042 + rb.z.normalized() * 0.028) * idle_k
+		_ik("rarm", "rfore", _to_skel_pos(_grip_ik_target(f, false) + arm_off + Vector3(0, -0.014, 0) * idle_k), desired)
+		_ik("larm", "lfore", _to_skel_pos(_grip_ik_target(f, true) - arm_off + Vector3(0, -0.005, 0) * idle_k), desired)
 		_ik("rup", "rleg", _to_skel_pos(f.foot_r.global_position), desired)
 		_ik("lup", "lleg", _to_skel_pos(f.foot_l.global_position), desired)
 	var hand_calib_r: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["rhand"]])
 	var hand_calib_l: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]])
 	_set_basis("rhand", _auth_basis(f, f.pron_r) * hand_calib_r, desired)
 	_set_basis("lhand", _auth_basis(f, f.pron_l) * hand_calib_l, desired)
+	if body_type == "v3male":
+		# lowfix1 武器手柄与手粘连: IK 臂长极限够不到 pron 时, 手骨
+		# 沿误差向量微移贴柄 (钳 5cm, 袖口遮腕缝); 脱战回 rest 不漂移。
+		var drawn_k := clampf(float(f.get("draw_k")), 0.0, 1.0)
+		for hk3 in ["rhand", "lhand"]:
+			var hi: int = idx[hk3]
+			var pron3: Node3D = f.pron_r if hk3 == "rhand" else f.pron_l
+			var wrist3: Vector3 = sk.global_transform * sk.get_bone_global_pose(hi).origin
+			var err3: Vector3 = (pron3.global_position - wrist3) * drawn_k
+			if err3.length() > 0.07:
+				err3 = err3.normalized() * 0.07
+			var parent_b: Basis = desired[idx["rfore" if hk3 == "rhand" else "lfore"]]
+			var err_skel: Vector3 = sk.global_transform.basis.inverse() * err3
+			sk.set_bone_pose_position(hi, sk.get_bone_rest(hi).origin + parent_b.inverse() * err_skel)
 	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
 	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
 	_apply_fingers(f)
@@ -939,15 +1103,15 @@ func _grip_ik_target(f: Node3D, left: bool) -> Vector3:
 func _apply_fingers(f: Node3D) -> void:
 	var drawn: float = clampf(float(f.get("draw_k")), 0.0, 1.0)
 	var w: int = int(f.get("weapon"))
-	var target_r := lerpf(0.22, 1.0, drawn) # 右手持械握紧, 脱战放松
-	var target_l := 0.22
+	var target_r := lerpf(0.30, 1.0, drawn) # lowfix1 放松半屈自然张合 # 右手持械握紧, 脱战放松
+	var target_l := 0.30
 	if drawn > 0.03:
 		if w == 4 or w == 3:
-			target_l = lerpf(0.22, 1.0, drawn) # 左匕 / 持盾
+			target_l = lerpf(0.30, 1.0, drawn) # 左匕 / 持盾
 		elif w == 0 or w == 1 or w == 5:
-			target_l = lerpf(0.22, 0.96, drawn) # 双手握柄/杆
+			target_l = lerpf(0.30, 0.96, drawn) # 双手握柄/杆
 		else:
-			target_l = lerpf(0.22, 0.28, drawn) # 单手剑护胸手手指放松微屈不握拳
+			target_l = lerpf(0.30, 0.28, drawn) # 单手剑护胸手手指放松微屈不握拳
 	# 匕首转刀: 转刀手手指松开拨动 (fu 0.10-0.55 松到 0.32) 再重握,
 	# 与 main.gd 腕部带动同一曲线; 另一手保持握紧
 	if w == 4 and float(f.get("flourish_t")) >= 0.0 and drawn > 0.9:
