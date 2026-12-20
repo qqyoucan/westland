@@ -938,7 +938,7 @@ func _snap_hands_to_grip(f: Node3D) -> void:
 				# 本模型手长 ~23cm, 掌心/卷指包柄中心在腕下 ~11cm
 				# (顶点统计 centroid 腕下 13cm), 非权威掌偏移 7.5cm
 				var palm_auth: Vector3 = pron.global_position \
-					+ pron.global_transform.basis * Vector3(0, -0.11, 0.01)
+					+ pron.global_transform.basis * Vector3(0, -0.155, 0.01)
 				var wrist: Vector3 = sk.global_transform \
 					* sk.get_bone_global_pose(hi).origin - hand_snap[si]
 				var palm: Vector3 = wrist + (palm_auth - pron.global_position)
@@ -988,7 +988,9 @@ func _apply_fingers(f: Node3D) -> void:
 	# 拔/收刀由 draw_k 目标 + grip_cur 平滑过渡, 转刀松指同步。
 	if blend_mesh and grip_blend_idx.size() == 2:
 		var bl := func(g: float) -> float:
-			return 0.18 + 0.82 * pow(clampf((g - 0.22) / 0.78, 0.0, 1.0), 1.2)
+			# morph 1.0 实测仅半卷 (指尖离柄张开), 持械外推到 ~1.9
+			# 才绕柄抓紧; 放松仍 0.12 不握拳
+			return 0.12 + 1.43 * pow(clampf((g - 0.22) / 0.78, 0.0, 1.0), 1.15)
 		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_L"], bl.call(grip_cur.y))
 		blend_mesh.set_blend_shape_value(grip_blend_idx["Grip_R"], bl.call(grip_cur.x))
 	# 逐武器指节弯曲: 匕首细柄卷紧, 长矛粗杆略松, 单手剑食指伸直贴护手

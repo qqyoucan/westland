@@ -9,6 +9,26 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-grip3 — Grip 修复 (morph 持械 1.55 / 掌心贴柄 -0.155)
+
+仅 scripts/visual_adapter.gd: Grip_L/R morph 持械外推
+0.12+1.43*pow((g-0.22)/0.78,1.15), 持械 g=1 时 1.55
+(morph 1.0 实测仅半卷, 指尖离柄张开; 放松仍 0.12 不握拳);
+握柄吸附掌心估计改腕下 0.155m (本模型手长 ~23cm,
+卷指包柄中心), 偏移钳制 7.5cm 不变。main.gd/48 招/
+判定/操作/建筑未动, 无新二进制资产, 无增量包。
+验证 Xvfb: --grip-audit-demo 22 PASS failures=1
+(太刀 w1 左手掌距 2.9cm 超标, 其余右手 0.2cm/左手
+双手类 0.2-2.0cm/转刀/虎口/待机 pass, 如实标注);
+Web 导出 export/web-grip3 成功 pck 58,989,412 字节
+sha256 bc093ab0b57abfc0aad012a02c5062cdeef6065055dc09b31c19599460e42c96,
+托管包 export/hosting-grip3 (12 分片重组校验一致,
+wasm 与 grab2 逐字节一致) 替换同一 slug
+kuang-ye-yu-jin-godotxiao-yang 不重新 share。
+已知: w1 左手掌距 2.9cm 待 Hao 实机验收裁决,
+morph 近景局部不自然, iPad 真机未测不宣称流畅。
+下一步: Hao 验收后转玩法/NPC 社会/势力/剧情。
+
 ## v2026.12.20-grab2 — 主角手部开合 morph (Grip_L/R)
 
 Hao 附件 Westland-548c17a1.zip: cyberpunk-character-grip.glb
