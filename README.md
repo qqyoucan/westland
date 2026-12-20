@@ -9,6 +9,47 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-charv3polish1 — Character V3 Polish (锁定人体局部增量)
+
+基础技术验收通过后锁定人体不重建: 骨架 45 骨/IBM/原 16 网格权重/
+UV/索引与 charv3fix 逐项一致 (脚本校验), 总三角 9258 -> 9996
+(<=10000), main.gd/48 招判定/建筑/操作未动。tools/polish_character_v3.py
+在锁定 GLB 上局部编辑 (重跑前先恢复 backup/pre-charv3polish-2026-12-20/
+的 GLB, 脚本有防重复守卫), 改 GLB 后 godot --headless --import。
+
+1. 平滑法线: 全部件面积加权+重合顶点焊接+折痕角阈值 (皮肤/服装/
+   发 180 度全平滑, 甲片/盔/靴 55 度), 皮肤/服装轻 Taubin 平滑
+   (脸/手/脚锁定) 减低模切面; 服装法线强度 0.85->0.42, 甲/皮革
+   0.85->0.58 减碎光。
+2. 肩甲缩小: 顶高 1.536->1.497, 外缘 0.278->0.257, 下沉 14mm;
+   服装肩部去膨/领口降低内收, 消耸肩膨胀轮廓。
+3. 穿插修复: 胸甲顶边下移 12mm 离颈, 护臂肘端收紧, 服装肘部内收,
+   覆盖区皮肤颈/肩/肘/背腰/胸前再内缩 4-10mm。
+4. 拇指对掌: 拇指权重顶点绕指根旋转 (尖端 x 0.281->0.257,
+   向下向前沿食指), adapter 指姿握紧/放松对掌角加大; 握持审计
+   与锁定版一致。
+5. 真实贴图: 皮肤改 CC0 皮革 (Poly Haven fabric_leather_01 已处理
+   leather_*) 毛孔结构派生 (近白低对比, 肤色仍走顶点色), 旧布/
+   皮革/磨损金属沿用 CC0 fabric/leather/painted_metal, 程序化噪声
+   皮肤贴图退役。服装改暖灰褐旧布色。
+6. 废土生存者细节 (+738 三角, 单骨刚性权重): 围巾环/斜挎胸带+
+   钢扣/腰包/背部铺盖卷/前臂绑带/腕套/小腿绑腿/护膝/大腿补丁;
+   皮带/绑带贴图 CC0 皮革/布料派生+缝线/补丁绘制
+   (assets/pbr/charv3/strap|wrap_*, ORM 无损 PNG, 其余 JPG)。
+
+验证 (Xvfb 软件渲染 960x540, 0 脚本错误): --idle-demo fail=0;
+--grip-audit-demo failures=2 (单手剑右掌距 3.8cm/剑盾 2.8cm 既存,
+其余六武器/转刀/击剑后手/待机掌心朝腿 pass; 个别轮次软件渲染
+时序抖动出现额外 fail, 复跑恢复); --fencing-demo exit=0 正式自动
+战斗 101 帧; --p0-demo 20 次死亡重生 failures=0; --buildings-demo
+failures=0。对比图 screenshots/charv3polish-compare.png (同 demo/
+光照/机位新旧), 战斗 GIF screenshots/charv3polish-combat.gif。
+已知: 肩部极端姿态仍有小块皮肤斑, 脸仍低模, 单手剑/剑盾掌距
+既存超标, iPad 真机未测不宣称流畅。托管包 export/hosting-charv3polish
+(pck 39.1MB, 12 分片重组校验一致) 替换 slug
+kuang-ye-yu-jin-godotxiao-yang, 公开链接不重新 share; 二进制增量包
+westland-increment-charv3polish.zip (<=25MB, 解压到项目根目录)。
+
 ## v2026.12.20-charv3fix1 — Character V3 六项定点修复 (Issue #8 审查)
 
 按 Issue #8 最新独立审查修复, 保留 V3 基础不推倒, 总三角 9380 -> 9258

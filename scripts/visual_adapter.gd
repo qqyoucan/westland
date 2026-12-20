@@ -140,10 +140,10 @@ static func garment_mat(role_name: String) -> StandardMaterial3D:
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _tex(PBR_DIR + "fabric_diffuse.jpg")
-	m.albedo_color = ROLE_TINT[role_name].cloth * Color(0.68, 0.70, 0.74) # V3 fix: garment was too dark
+	m.albedo_color = {"player": Color(0.54, 0.50, 0.42), "npc": Color(0.57, 0.50, 0.40), "enemy": Color(0.52, 0.42, 0.36)}[role_name] # Polish: 旧布暖灰褐, 非绿甲
 	m.normal_enabled = true
 	m.normal_texture = _tex(PBR_DIR + "fabric_normal.jpg")
-	m.normal_scale = 0.85
+	m.normal_scale = 0.42 # Polish: 降法线切面碎光
 	m.roughness = 1.0
 	m.metallic = 0.0
 	_apply_orm(m, PBR_DIR + "fabric_orm.png")
@@ -187,7 +187,7 @@ static func pbr_mat(role_name: String, cat: String, tint: Color,
 	m.albedo_color = tint
 	m.normal_enabled = true
 	m.normal_texture = _tex(PBR_DIR + cat + "_normal.jpg")
-	m.normal_scale = 0.85
+	m.normal_scale = 0.58 # Polish: 磨损金属/皮革法线收敛
 	m.roughness = 1.0
 	m.metallic = metallic
 	_apply_orm(m, PBR_DIR + cat + "_orm.png")
@@ -208,7 +208,7 @@ static func skin_mat(body: String) -> StandardMaterial3D:
 	m.vertex_color_use_as_albedo = true
 	m.normal_enabled = true
 	m.normal_texture = _tex("res://assets/pbr/skin/skin_" + body + "_normal.png")
-	m.normal_scale = 0.45
+	m.normal_scale = 0.55
 	m.roughness = 1.0
 	m.metallic = 0.0
 	_apply_orm(m, "res://assets/pbr/skin/skin_" + body + "_orm.png")
@@ -228,7 +228,47 @@ static func vc_mat(kind: String) -> StandardMaterial3D:
 	_mat_cache[key] = m
 	return m
 
+## Polish 细节件材质: 缝线皮带/绑带布 (CC0 皮革/布料派生, 见
+## tools/polish_character_v3.py), 扣件裸钢, 护膝磨损涂装金属。
+static func detail_mat(kind: String) -> StandardMaterial3D:
+	var key := "detail|" + kind
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	if kind == "steel":
+		m.albedo_texture = _tex(PBR_DIR + "bare_steel_diffuse.jpg")
+		m.albedo_color = Color(0.62, 0.64, 0.66)
+		m.normal_enabled = true
+		m.normal_texture = _tex(PBR_DIR + "bare_steel_normal.jpg")
+		m.normal_scale = 0.5
+		m.roughness = 1.0
+		m.metallic = 0.9
+		_apply_orm(m, PBR_DIR + "bare_steel_orm.png")
+	else:
+		m.albedo_texture = _tex(PBR_DIR + "charv3/" + kind + "_diffuse.jpg")
+		m.albedo_color = Color(0.92, 0.90, 0.88)
+		m.normal_enabled = true
+		m.normal_texture = _tex(PBR_DIR + "charv3/" + kind + "_normal.jpg")
+		m.normal_scale = 0.6
+		m.roughness = 1.0
+		m.metallic = 0.0
+		_apply_orm(m, PBR_DIR + "charv3/" + kind + "_orm.png")
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED # 开口绑带双面
+	m.set("texture_repeat", 1)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_mat_cache[key] = m
+	return m
+
 func _equip_material(mesh_name: String) -> Material:
+	if mesh_name.begins_with("Strap") or mesh_name.begins_with("Pouch"):
+		return detail_mat("strap")
+	if mesh_name.begins_with("Wrap") or mesh_name.begins_with("Scarf") \
+			or mesh_name.begins_with("Bedroll") or mesh_name.begins_with("Patch"):
+		return detail_mat("wrap")
+	if mesh_name.begins_with("Buckle"):
+		return detail_mat("steel")
+	if mesh_name.begins_with("Pad knee"):
+		return pbr_mat(role, "painted_metal", ROLE_TINT[role].paint, 0.9)
 	if mesh_name == "Face" or mesh_name == "Skin body" or mesh_name.begins_with("Hand "):
 		return skin_mat(body_type)
 	if mesh_name == "Eyes":
@@ -673,10 +713,10 @@ func _apply_fingers(f: Node3D) -> void:
 		var t1: int = finger_idx.get("thumb1" + side, -1)
 		var t2: int = finger_idx.get("thumb2" + side, -1)
 		if t1 >= 0:
-			sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.08, 0.42, g))
-				* Quaternion(Vector3.RIGHT, lerpf(0.05, -0.38, g)))
+			sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.20, 0.52, g))
+				* Quaternion(Vector3.RIGHT, lerpf(-0.12, -0.46, g)))
 		if t2 >= 0:
-			sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.06, 0.36, g)))
+			sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.14, 0.44, g)))
 
 ## 逐体型 IK 贴合审计: [腕误差, 脚踝误差, 鞋底世界y] (米)
 func ik_errors(f: Node3D) -> Vector3:
