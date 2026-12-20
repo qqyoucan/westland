@@ -292,6 +292,14 @@ var run_audit_slide_sum := 0.0 # 稳态跑步支撑脚滑移
 var run_audit_slide_max := 0.0
 var run_audit_slide_samples := 0
 var hud_layer: CanvasLayer
+# ---- 视觉适配层 (Issues #1/#2): 新骨骼/建筑/光影整合进原版玩法 ----
+const VisualAdapter := preload("res://scripts/visual_adapter.gd")
+var visual_enabled := true # --legacy-visual 回退旧程序化身体
+var visual_adapters := {} # Fighter -> VisualAdapter
+var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
+var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
+var integrated_demo := false # 原版玩法+新美术整合验收录制
+var _glb_mat_cache := {} # 源材质 -> 去重副本 (遮挡材质不再逐面复制)
 # 节流计时
 var sun_accum := 1.0
 var occl_accum := 1.0
@@ -1053,11 +1061,15 @@ func _ready() -> void:
 	repos_demo = "--repos-demo" in args
 	carry_demo = "--carry-demo" in args
 	balance_demo = "--balance-demo" in args
+	integrated_demo = "--integrated-demo" in args
+	if integrated_demo:
+		real_demo = true # 真实自动战斗录制, 非摆拍
+	visual_enabled = not ("--legacy-visual" in args)
 	multi_demo = "--multi-demo" in args
 	visual_demo = "--visual-demo" in args
 	uv_demo = "--uv-demo" in args
 	fix_demo = "--fix-demo" in args
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or multi_demo or visual_demo or uv_demo or fix_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1093,6 +1105,7 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_carry")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_multi")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_visual")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_integrated")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_uv")
 		print("[demo] start quality=", QUALITY_NAMES[quality])
 
@@ -1288,6 +1301,8 @@ func _apply_quality(q: int, announce: bool) -> void:
 				ember_particles.emitting = true
 			if fire_particles:
 				fire_particles.amount = 16
+	for nl in neon_lights:
+		(nl as OmniLight3D).visible = quality >= 1
 	env.glow_enabled = quality >= 1 # 霓虹辉光（流畅/均衡档；极速靠 unshaded 霓虹本身）
 	# 假阴影只在无阴影档显示，避免与真阴影叠加
 	if blob_node:
@@ -1320,7 +1335,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.58, 0.66)
+	env.ambient_light_color = Color(0.50, 0.56, 0.52) # 灰绿环境光
 	env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.fog_enabled = false
@@ -1332,7 +1347,7 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.32
 	env.adjustment_enabled = true # 低饱和+微对比：废土夜色不艳俗
-	env.adjustment_saturation = 0.82
+	env.adjustment_saturation = 0.74 # 低饱和灰绿 (Issue #1 氛围)
 	env.adjustment_contrast = 1.08
 	env.adjustment_brightness = 0.99
 	env.glow_enabled = false # 由画质档控制
@@ -1471,8 +1486,7 @@ func _build_town() -> void:
 	_house(Vector3(11.0, 0, -7.0), -0.28, 5.0, 5.2, 4.4, COL.plaster2, COL.roof2)
 	_house(Vector3(-13.5, 0, 4.5), 1.25, 4.6, 3.6, 3.8, COL.plaster2, COL.roof)
 	_house(Vector3(13.5, 0, 2.5), -1.15, 6.0, 4.4, 4.8, COL.plaster, COL.roof)
-	_house(Vector3(-4.5, 0, -15.5), 0.08, 7.0, 5.6, 5.2, COL.plaster, COL.roof2)
-	_house(Vector3(5.5, 0, -16.5), -0.12, 6.2, 6.8, 5.0, COL.plaster2, COL.roof)
+	_glb_buildings_main() # 新版 GLB 建筑整合 (替代北侧两栋程序化房屋, 布局不变)
 	_house(Vector3(-16.5, 0, -9.0), 0.9, 5.4, 5.0, 4.4, COL.plaster2, COL.roof2)
 	_house(Vector3(16.5, 0, -10.0), -0.8, 5.8, 4.2, 4.6, COL.plaster, COL.roof)
 	# 市场摊位沿街外围排布（图1）：招牌霓虹+篷布+货箱，不进中央
@@ -1531,6 +1545,167 @@ func _build_town() -> void:
 	if scatter_inst:
 		scatter_inst.visibility_range_end = 60.0
 		scatter_inst.visibility_range_end_margin = 10.0
+
+
+# ---------------------------------------------------------------- GLB 建筑整合 (Issue #1/#2)
+## 材质去重: 同源材质只复制一份 (旧样板左楼 499 份逐面复制, 每帧遍历写 alpha)
+func _glb_dedup_mats(root: Node3D) -> Array:
+	var mats: Array = []
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m2 := mi as MeshInstance3D
+		if m2.mesh == null:
+			continue
+		for si in m2.mesh.get_surface_count():
+			var src: Material = m2.get_surface_override_material(si)
+			if src == null:
+				src = m2.mesh.surface_get_material(si)
+			if src is StandardMaterial3D:
+				var key := src.get_instance_id()
+				if not _glb_mat_cache.has(key):
+					var dup: StandardMaterial3D = src.duplicate()
+					dup.albedo_color = dup.albedo_color * Color(0.58, 0.64, 0.60) # 灰绿压暗融入低饱和
+					dup.metallic = minf(dup.metallic, 0.45)
+					_glb_mat_cache[key] = dup
+					mats.append(dup)
+				m2.set_surface_override_material(si, _glb_mat_cache[key])
+	return mats
+
+
+## 静态合批: GLB 建筑按材质合并为每材质一个 MeshInstance (原数百 draw call)
+func _merge_static(root: Node3D) -> int:
+	var groups := {} # material -> SurfaceTool
+	var merged_from := 0
+	var root_inv := root.global_transform.inverse()
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var m2 := mi as MeshInstance3D
+		if not m2.visible or m2.mesh == null:
+			continue
+		for si in m2.mesh.get_surface_count():
+			var matl: Material = m2.get_surface_override_material(si)
+			if matl == null:
+				matl = m2.mesh.surface_get_material(si)
+			if matl == null:
+				continue
+			if not groups.has(matl):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				groups[matl] = st
+			(groups[matl] as SurfaceTool).append_from(m2.mesh, si, root_inv * m2.global_transform)
+			merged_from += 1
+		m2.visible = false
+	for matl in groups:
+		var inst := MeshInstance3D.new()
+		inst.mesh = (groups[matl] as SurfaceTool).commit()
+		inst.material_override = matl
+		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		root.add_child(inst)
+	print("[glb-merge] surfaces=", merged_from, " merged_draw_calls=", groups.size())
+	return groups.size()
+
+func _register_glb_occluder(root: Node3D, aabb: AABB) -> void:
+	var mats := _glb_dedup_mats(root)
+	_merge_static(root)
+	occluders.append({"pos": aabb.get_center(), "radius": maxf(aabb.size.x, aabb.size.z) * 0.62,
+		"mats": mats, "target_a": 1.0, "cur_a": 1.0})
+	building_aabbs.append(aabb)
+	print("[glb-building] occluder_mats=", mats.size(), " aabb=", aabb)
+
+var _kit_src: Node3D = null
+func _kit_module_main(parent: Node3D, mod_name: String, pos: Vector3, yaw_deg := 0.0) -> void:
+	if _kit_src == null:
+		_kit_src = load("res://assets/models/Wasteland_Modular_Kit.glb").instantiate()
+	var src: Node = _kit_src.find_child(mod_name, false, false)
+	if src == null:
+		push_warning("kit module missing: " + mod_name)
+		return
+	var dup: Node3D = src.duplicate()
+	dup.position = pos
+	dup.rotation_degrees.y = yaw_deg
+	parent.add_child(dup)
+
+func _neon_light(pos: Vector3, color: Color, energy: float) -> void:
+	var l := OmniLight3D.new()
+	l.position = pos
+	l.light_color = color
+	l.light_energy = energy
+	l.omni_range = 7.5
+	l.omni_attenuation = 1.6
+	l.shadow_enabled = false
+	add_child(l)
+	neon_lights.append(l)
+
+## 北侧两栋 GLB 建筑替代程序化房屋: 左整栋样板 (楼梯/露台/屋顶种植/霓虹几何),
+## 右模块拼装 (卷帘门/窗墙/走廊/楼梯/灯管/种植/空调)。中央交战区与布局不变。
+func _glb_buildings_main() -> void:
+	var town: Node3D = load("res://assets/models/Wasteland_Town_Sample.glb").instantiate()
+	town.position = Vector3(-6.5, 0, -14.6)
+	town.scale = Vector3.ONE * 0.95
+	add_child(town)
+	for n in town.find_children("*", "MeshInstance3D", true, false):
+		if "courtyard" in n.name.to_lower():
+			(n as Node3D).visible = false
+	for l in town.find_children("*", "OmniLight3D", true, false):
+		var ol := l as OmniLight3D
+		ol.light_energy = 0.35 # GLB 内嵌物理强度数千, 直接用爆光
+		ol.omni_range = 6.0
+		ol.omni_attenuation = 1.6
+		neon_lights.append(ol)
+	_register_glb_occluder(town, AABB(Vector3(-10.6, 0, -17.3), Vector3(8.2, 5.6, 5.4)))
+	var kit := Node3D.new()
+	add_child(kit)
+	var bx := 6.5
+	var bz := -14.2
+	_kit_module_main(kit, "Wall_Shutter_3x3", Vector3(bx - 3.0, 0.12, bz))
+	_kit_module_main(kit, "Wall_Door_3x3", Vector3(bx, 0.12, bz))
+	_kit_module_main(kit, "Wall_Window_3x3", Vector3(bx + 3.0, 0.12, bz))
+	_kit_module_main(kit, "Wall_Window_3x3", Vector3(bx - 3.0, 3.12, bz))
+	_kit_module_main(kit, "Wall_Plain_3x3", Vector3(bx, 3.12, bz))
+	_kit_module_main(kit, "Wall_Window_3x3", Vector3(bx + 3.0, 3.12, bz))
+	_kit_module_main(kit, "Wall_Plain_3x3", Vector3(bx - 4.5, 0.12, bz - 1.5), 90)
+	_kit_module_main(kit, "Wall_Plain_3x3", Vector3(bx + 4.5, 0.12, bz - 1.5), -90)
+	_kit_module_main(kit, "Wall_Plain_3x3", Vector3(bx - 4.5, 3.12, bz - 1.5), 90)
+	_kit_module_main(kit, "Wall_Plain_3x3", Vector3(bx + 4.5, 3.12, bz - 1.5), -90)
+	for dx in [-3.0, 0.0, 3.0]:
+		_kit_module_main(kit, "Roof_Floor_Slab_3x3", Vector3(bx + dx, 6.12, bz - 1.5))
+		_kit_module_main(kit, "Catwalk_3m", Vector3(bx + dx, 3.02, bz + 0.85))
+	_kit_module_main(kit, "Stair_3m_Rise", Vector3(bx + 4.6, 0.1, bz + 2.6), 180)
+	_kit_module_main(kit, "Neon_Warm_2p5m", Vector3(bx, 2.85, bz + 0.25))
+	_kit_module_main(kit, "Neon_Cyan_2p5m", Vector3(bx - 3.0, 5.85, bz + 0.25))
+	_kit_module_main(kit, "Roof_Planter", Vector3(bx - 2.6, 6.2, bz - 1.8))
+	_kit_module_main(kit, "Roof_Planter", Vector3(bx + 1.8, 6.2, bz - 2.2))
+	_kit_module_main(kit, "Outdoor_Table_Benches", Vector3(bx + 0.4, 6.2, bz - 0.9))
+	_kit_module_main(kit, "Wall_Condenser", Vector3(bx + 3.6, 4.6, bz + 0.3))
+	_kit_module_main(kit, "Outdoor_Table_Benches", Vector3(bx - 3.4, 0.12, bz + 1.9))
+	_register_glb_occluder(kit, AABB(Vector3(bx - 4.6, 0, bz - 3.1), Vector3(9.2, 6.2, 3.4)))
+	# 局部动态霓虹光: 青蓝轮廓 / 橙红店铺 / 暖黄生活 (克制, 无 Bloom 堆叠)
+	_neon_light(Vector3(-6.5, 3.4, -11.2), Color(0.25, 0.85, 1.0), 0.55)
+	_neon_light(Vector3(6.5, 3.0, -11.6), Color(1.0, 0.42, 0.25), 0.5)
+	_neon_light(Vector3(-9.5, 2.4, 7.5), Color(1.0, 0.78, 0.45), 0.4)
+
+## 建筑碰撞: xz 平面 AABB 推挤 (地面层不可穿墙; 屋顶/楼梯动线未接, 见 Issue #1)
+func _collide_buildings(f: Fighter) -> void:
+	if f.state == "dead":
+		return
+	var r := 0.35
+	for aabb_v in building_aabbs:
+		var aabb: AABB = aabb_v
+		var p := f.global_position
+		if p.x > aabb.position.x - r and p.x < aabb.position.x + aabb.size.x + r \
+				and p.z > aabb.position.z - r and p.z < aabb.position.z + aabb.size.z + r:
+			var dxl := p.x - (aabb.position.x - r)
+			var dxr := (aabb.position.x + aabb.size.x + r) - p.x
+			var dzl := p.z - (aabb.position.z - r)
+			var dzr := (aabb.position.z + aabb.size.z + r) - p.z
+			var m := minf(minf(dxl, dxr), minf(dzl, dzr))
+			if m == dxl:
+				p.x = aabb.position.x - r
+			elif m == dxr:
+				p.x = aabb.position.x + aabb.size.x + r
+			elif m == dzl:
+				p.z = aabb.position.z - r
+			else:
+				p.z = aabb.position.z + aabb.size.z + r
+			f.global_position = p
 
 ## 远景废土天际线（图2）：暗色高楼剪影+零星霓虹窗+红障碍灯，雾里若隐若现
 func _skyline() -> void:
@@ -2470,6 +2645,11 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	f.carry_waist_r = node3d(f.hips)
 	_refresh_carry_mounts(f)
 	_apply_weapon_carry(f, true) # 出生即收纳，非战斗不持械跑
+	if visual_enabled:
+		var va = VisualAdapter.new()
+		f.add_child(va)
+		va.setup(f, "player" if is_p else ("npc" if nm == "队友" else "enemy"))
+		visual_adapters[f] = va
 	return f
 
 ## 由刃向（武器 +Y）构造正交基底：刃身朝 dir，刃面尽量朝 ref 侧
@@ -5854,7 +6034,7 @@ func _build_hud() -> void:
 	hp_label = _label(title_panel, "", 13, Vector2(10, 27))
 	opp_label = _label(title_panel, "", 13, Vector2(10, 47), Color(1.0, 0.78, 0.55))
 	prof_label = _label(title_panel, "", 12, Vector2(10, 67), Color(0.80, 0.92, 1.0))
-	var back_btn := _button(layer, "样板街道", func() -> void: get_tree().change_scene_to_file("res://sample_retarget.tscn"))
+	var back_btn := _button(layer, "技术美术测试", func() -> void: get_tree().change_scene_to_file("res://sample_retarget.tscn"))
 	_anchor(back_btn, Control.PRESET_TOP_LEFT, 8, 108, 92, 30)
 	# 顶部中央：大字 FPS + 档位 + 帧时间/draw call（真机报数字用）
 	var fps_panel := _panel(layer)
@@ -7704,15 +7884,19 @@ func _process(delta: float) -> void:
 			var occluding := proj > 1.0 and proj < to_cam2.length() - 1.0 \
 				and closest.distance_to(pos) < radius
 			o["target_a"] = 0.30 if occluding else 1.0
-			for m in o["mats"]:
-				var mm := m as StandardMaterial3D
-				var target_a: float = o["target_a"]
-				if target_a < 1.0 and mm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
-					mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				mm.albedo_color.a = lerpf(mm.albedo_color.a, target_a, clampf(dt * 7.0, 0.0, 1.0))
-				if target_a >= 1.0 and mm.albedo_color.a > 0.99:
-					mm.albedo_color.a = 1.0
-					if mm.alpha_scissor_threshold <= 0.0:
+			var target_a: float = o["target_a"]
+			var cur_a: float = o.get("cur_a", 1.0)
+			if absf(cur_a - target_a) > 0.004: # 仅状态变化时写材质 (Issue #1 性能)
+				cur_a = lerpf(cur_a, target_a, clampf(dt * 7.0, 0.0, 1.0))
+				if target_a >= 1.0 and cur_a > 0.99:
+					cur_a = 1.0
+				o["cur_a"] = cur_a
+				for m in o["mats"]:
+					var mm := m as StandardMaterial3D
+					if cur_a < 1.0 and mm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+						mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					mm.albedo_color.a = cur_a
+					if cur_a >= 1.0 and mm.alpha_scissor_threshold <= 0.0:
 						mm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	# 篝火闪烁（真光仅均衡档；假光晕呼吸）
 	if fire_light and fire_light.visible:
@@ -8333,7 +8517,10 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 				f.rotation.x = 0.0
 				f.position = Vector3(-4.5, 0, 6.5)
 				_banner("")
+	_collide_buildings(f)
 	_pose(f, delta)
+	if visual_adapters.has(f):
+		visual_adapters[f].update_from_fighter(f)
 	_update_weapon_carry(f, delta) # 拔/收推进在姿态之后：手位已定，武器插值到手
 
 # ---------------------------------------------------------------- 演示/截图自动化
@@ -8454,8 +8641,8 @@ var uv_frames := 0
 var uv_combat_t := -1.0
 func _uv_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
 	if uv_church and is_instance_valid(uv_church) and uv_phase < 4:
 		_update_fighter(uv_church, delta) # 教会展示者不在 fighters 名单，手动推进姿态/收纳
 	if not uv_started and demo_t > 0.3:
@@ -8839,11 +9026,20 @@ var real_demo_started := false
 var real_demo_switched := false
 func _real_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
-	cam_override_dist = 5.2 # 长矛杆长，镜头稍远看全花枪拉距
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
+	cam_override_dist = 22.0 if (integrated_demo and demo_t < 1.4) else 5.2 # 整合版先全景看新建筑, 后近景战斗
+	cam_focus_override = Vector3(0, 0, -9.0) if (integrated_demo and demo_t < 1.4) else Vector3.INF
+	if integrated_demo and demo_t > 1.15 and demo_t < 1.4:
+		_shot("integrated_01_wide.png")
+	if integrated_demo and demo_t > 8.0:
+		_shot("integrated_02_combat.png")
+	if integrated_demo and demo_t > 20.0:
+		_shot("integrated_03_combat.png")
 	if not real_demo_started:
-		cam_dist_cur = 5.2
+		cam_dist_cur = 22.0 if integrated_demo else 5.2
+		if integrated_demo:
+			cam_target = Vector3(0, 0, -9.0)
 		real_demo_started = true
 		prof_xp = [150, 150, 150, 150, 150, 150]
 		_set_weapon(player, 0, false) # 玩家太刀大师进攻：切落拨杆压长矛
@@ -8942,14 +9138,23 @@ func _real_demo(delta: float) -> void:
 			" blade_y_avg=", snappedf(slash_audit_y_sum / maxf(slash_audit_n, 1), 0.001),
 			" blade_y_max=", snappedf(slash_audit_y_max, 0.001))
 		_print_leg_run_audit()
+		for ff in fighters:
+			if visual_adapters.has(ff):
+				print("[visual-adapter] ", ff.display_name, " ", visual_adapters[ff].audit_line())
+		var occ_mats := 0
+		for o in occluders:
+			occ_mats += (o["mats"] as Array).size()
+		print("[integrated] occluders=", occluders.size(), " occluder_mats_total=", occ_mats,
+			" building_aabbs=", building_aabbs.size(), " neon_lights=", neon_lights.size(),
+			" draw_calls=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
 		get_tree().quit()
 
 ## 多人演示：2v2 混战（玩家长矛大师回马枪佯逃 + 队友击剑 vs 太刀/剑盾），
 ## 后半 1v2 玩家太刀压长枪。正常 AI/冷却，非摆拍；强制触发一次回马枪验佯逃。
 func _multi_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
 	cam_override_dist = 7.2
 	if not multi_started:
 		multi_started = true
@@ -9275,8 +9480,8 @@ var run_demo_started := false
 var run_demo_switched := false
 func _run_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
 	if hud_layer:
 		hud_layer.visible = false
 	enemy.visible = false
@@ -9336,8 +9541,8 @@ func _run_demo(delta: float) -> void:
 var dagger_demo_stage := -1
 func _dagger_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
 	if hud_layer:
 		hud_layer.visible = false
 	enemy.visible = false
@@ -9495,8 +9700,8 @@ var knight_demo_frames := 0
 var knight_last_stance := -1
 func _knight_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
 	cam_override_dist = 5.1
 	var stage := 0 if demo_t < 8.5 else 1
 	if demo_t >= 17.5:
@@ -9953,8 +10158,8 @@ var carry_demo_phase := -1
 var carry_demo_auto_done := false
 func _carry_demo(delta: float) -> void:
 	demo_t += delta
-	time_of_day = 0.42
-	tod_target = 0.42
+	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
+	tod_target = time_of_day
 	cam_override_dist = 3.1
 	if hud_layer:
 		hud_layer.visible = false

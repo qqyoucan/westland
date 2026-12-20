@@ -78,7 +78,7 @@ func _ready() -> void:
 	if demo:
 		run_sample()
 	else:
-		act_label.text = "样板街道 · 点地面移动 / 挥砍格挡闪避"
+		act_label.text = "技术美术测试街区 (非正式玩法) · 正式版点右上进入战斗小样"
 		travel(chars[0], "stance")
 
 func set_cam55(target: Vector3, dist: float, yaw_deg: float) -> void:
@@ -97,7 +97,7 @@ func _build_sample_hud() -> void:
 	add_child(layer)
 	var font: Font = load("res://assets/font_subset.ttf")
 	act_label = Label.new()
-	act_label.text = "样板街道 · 新旧对照"
+	act_label.text = "技术美术测试 · 新旧对照 (非正式玩法)"
 	act_label.position = Vector2(12, 10)
 	act_label.add_theme_font_size_override("font_size", 20)
 	act_label.add_theme_color_override("font_color", Color(0.92, 0.88, 0.76))
@@ -119,25 +119,7 @@ func _build_sample_hud() -> void:
 	fps_label.add_theme_color_override("font_color", Color(0.65, 1.0, 0.65))
 	fps_label.add_theme_font_override("font", font)
 	layer.add_child(fps_label)
-	var specs := [["挥砍", "slash", 0.95], ["格挡", "block", 0.8], ["闪避", "dodge", 0.5]]
-	for i in specs.size():
-		var b := Button.new()
-		b.text = specs[i][0]
-		b.custom_minimum_size = Vector2(76, 40)
-		b.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		b.position = Vector2(-250 + i * 84, -52)
-		b.add_theme_font_size_override("font_size", 15)
-		b.add_theme_font_override("font", font)
-		var st: String = specs[i][1]
-		var dur: float = specs[i][2]
-		b.pressed.connect(func() -> void:
-			if t >= chars[0].busy_until:
-				travel(chars[0], st)
-				chars[0].busy_until = t + dur
-				has_target = false
-				var P := poses()
-				_old_goto(P.slash if st == "slash" else P.block if st == "block" else P.dodge, 0.22))
-		layer.add_child(b)
+	# Issue #2: 手动挥砍/格挡/闪避按钮已删除, 正式玩法为点击自动战斗 (main.tscn)
 	var go := Button.new()
 	go.text = "进入战斗小样"
 	go.custom_minimum_size = Vector2(128, 36)
@@ -258,7 +240,7 @@ func _build_sample_street() -> void:
 
 # ---------- GLB 建筑整合 (Hao 资源包: Modular Kit + Town Sample) ----------
 var _kit_inst: Node3D = null
-func _kit_module(name: String, pos: Vector3, yaw_deg := 0.0) -> Node3D:
+func _kit_module(name: String, pos: Vector3, yaw_deg := 0.0, parent: Node3D = null) -> Node3D:
 	if _kit_inst == null:
 		_kit_inst = load("res://assets/models/Wasteland_Modular_Kit.glb").instantiate()
 	var src: Node = _kit_inst.find_child(name, false, false)
@@ -266,22 +248,16 @@ func _kit_module(name: String, pos: Vector3, yaw_deg := 0.0) -> Node3D:
 		push_warning("kit module missing: " + name)
 		return null
 	var dup: Node3D = src.duplicate()
-	for mi in dup.find_children("*", "MeshInstance3D", true, false):
-		var m2 := mi as MeshInstance3D
-		if m2.mesh:
-			for si in m2.mesh.get_surface_count():
-				var sm: Material = m2.mesh.surface_get_material(si)
-				if sm is StandardMaterial3D:
-					var dm: StandardMaterial3D = sm.duplicate()
-					dm.albedo_color = dm.albedo_color * Color(0.52, 0.58, 0.54)
-					m2.set_surface_override_material(si, dm)
+	# 材质不在此逐面复制 (旧版右楼 297 份); _register_occluder 统一去重+染色
 	dup.position = pos
 	dup.rotation_degrees.y = yaw_deg
-	add_child(dup)
+	(parent if parent else self).add_child(dup)
 	return dup
 
+var _occ_mat_cache := {}
 func _register_occluder(root: Node3D, aabb: AABB) -> void:
-	# 遮挡渐隐: 复制材质后收集, _process 按角色位置调 alpha; AABB 同时作碰撞/不可行走区
+	# 遮挡渐隐: 同源材质只复制一份去重 (旧版左楼 499 份逐面复制, Issue #1);
+	# _process 仅遮挡状态变化时写 alpha。AABB 同时作碰撞/不可行走区
 	var mats: Array = []
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		var m2 := mi as MeshInstance3D
@@ -291,11 +267,14 @@ func _register_occluder(root: Node3D, aabb: AABB) -> void:
 				if src == null:
 					src = m2.mesh.surface_get_material(si)
 				if src is StandardMaterial3D:
-					var dup: StandardMaterial3D = src.duplicate()
-					dup.albedo_color = dup.albedo_color * Color(0.52, 0.58, 0.54)
-					m2.set_surface_override_material(si, dup)
-					mats.append(dup)
-	buildings.append({"root": root, "mats": mats, "aabb": aabb})
+					var key := src.get_instance_id()
+					if not _occ_mat_cache.has(key):
+						var dup: StandardMaterial3D = src.duplicate()
+						dup.albedo_color = dup.albedo_color * Color(0.52, 0.58, 0.54)
+						_occ_mat_cache[key] = dup
+						mats.append(dup)
+					m2.set_surface_override_material(si, _occ_mat_cache[key])
+	buildings.append({"root": root, "mats": mats, "aabb": aabb, "occluded": false})
 	print("[sample] occluder mats=", mats.size(), " first_albedo=", mats[0].albedo_color if mats.size() else null)
 
 func _glb_buildings(street: Node3D) -> void:
@@ -317,28 +296,30 @@ func _glb_buildings(street: Node3D) -> void:
 	# 右: 模块套件拼第二栋 (卷帘门店+门墙+窗墙两层+楼板屋顶+走廊+楼梯+种植/桌凳/空调/灯管)
 	var bx := 5.5
 	var bz := -4.2
-	_kit_module("Wall_Shutter_3x3", V(bx - 3.0, 0.12, bz))
-	_kit_module("Wall_Door_3x3", V(bx, 0.12, bz))
-	_kit_module("Wall_Window_3x3", V(bx + 3.0, 0.12, bz))
-	_kit_module("Wall_Window_3x3", V(bx - 3.0, 3.12, bz))
-	_kit_module("Wall_Plain_3x3", V(bx, 3.12, bz))
-	_kit_module("Wall_Window_3x3", V(bx + 3.0, 3.12, bz))
-	_kit_module("Wall_Plain_3x3", V(bx - 4.5, 0.12, bz - 1.5), 90)
-	_kit_module("Wall_Plain_3x3", V(bx + 4.5, 0.12, bz - 1.5), -90)
-	_kit_module("Wall_Plain_3x3", V(bx - 4.5, 3.12, bz - 1.5), 90)
-	_kit_module("Wall_Plain_3x3", V(bx + 4.5, 3.12, bz - 1.5), -90)
+	var kit_root := Node3D.new()
+	add_child(kit_root)
+	_kit_module("Wall_Shutter_3x3", V(bx - 3.0, 0.12, bz), 0, kit_root)
+	_kit_module("Wall_Door_3x3", V(bx, 0.12, bz), 0, kit_root)
+	_kit_module("Wall_Window_3x3", V(bx + 3.0, 0.12, bz), 0, kit_root)
+	_kit_module("Wall_Window_3x3", V(bx - 3.0, 3.12, bz), 0, kit_root)
+	_kit_module("Wall_Plain_3x3", V(bx, 3.12, bz), 0, kit_root)
+	_kit_module("Wall_Window_3x3", V(bx + 3.0, 3.12, bz), 0, kit_root)
+	_kit_module("Wall_Plain_3x3", V(bx - 4.5, 0.12, bz - 1.5), 90, kit_root)
+	_kit_module("Wall_Plain_3x3", V(bx + 4.5, 0.12, bz - 1.5), -90, kit_root)
+	_kit_module("Wall_Plain_3x3", V(bx - 4.5, 3.12, bz - 1.5), 90, kit_root)
+	_kit_module("Wall_Plain_3x3", V(bx + 4.5, 3.12, bz - 1.5), -90, kit_root)
 	for dx in [-3.0, 0.0, 3.0]:
-		_kit_module("Roof_Floor_Slab_3x3", V(bx + dx, 6.12, bz - 1.5))
-		_kit_module("Catwalk_3m", V(bx + dx, 3.02, bz + 0.85))
-	_kit_module("Stair_3m_Rise", V(bx + 4.6, 0.1, bz + 2.6), 180)
-	_kit_module("Neon_Warm_2p5m", V(bx, 2.85, bz + 0.25))
-	_kit_module("Neon_Cyan_2p5m", V(bx - 3.0, 5.85, bz + 0.25))
-	_kit_module("Roof_Planter", V(bx - 2.6, 6.2, bz - 1.8))
-	_kit_module("Roof_Planter", V(bx + 1.8, 6.2, bz - 2.2))
-	_kit_module("Outdoor_Table_Benches", V(bx + 0.4, 6.2, bz - 0.9))
-	_kit_module("Wall_Condenser", V(bx + 3.6, 4.6, bz + 0.3))
-	_kit_module("Outdoor_Table_Benches", V(bx - 3.4, 0.12, bz + 1.9))
-	buildings.append({"root": street, "mats": [], "aabb": AABB(V(bx - 4.5, 0, bz - 3.0), Vector3(9.0, 6.1, 3.2))})
+		_kit_module("Roof_Floor_Slab_3x3", V(bx + dx, 6.12, bz - 1.5), 0, kit_root)
+		_kit_module("Catwalk_3m", V(bx + dx, 3.02, bz + 0.85), 0, kit_root)
+	_kit_module("Stair_3m_Rise", V(bx + 4.6, 0.1, bz + 2.6), 180, kit_root)
+	_kit_module("Neon_Warm_2p5m", V(bx, 2.85, bz + 0.25), 0, kit_root)
+	_kit_module("Neon_Cyan_2p5m", V(bx - 3.0, 5.85, bz + 0.25), 0, kit_root)
+	_kit_module("Roof_Planter", V(bx - 2.6, 6.2, bz - 1.8), 0, kit_root)
+	_kit_module("Roof_Planter", V(bx + 1.8, 6.2, bz - 2.2), 0, kit_root)
+	_kit_module("Outdoor_Table_Benches", V(bx + 0.4, 6.2, bz - 0.9), 0, kit_root)
+	_kit_module("Wall_Condenser", V(bx + 3.6, 4.6, bz + 0.3), 0, kit_root)
+	_kit_module("Outdoor_Table_Benches", V(bx - 3.4, 0.12, bz + 1.9), 0, kit_root)
+	_register_occluder(kit_root, AABB(V(bx - 4.5, 0, bz - 3.0), Vector3(9.0, 6.1, 3.2))) # 右楼同样注册去重遮挡材质 (旧版 mats 为空)
 
 func _life_modules(street: Node3D) -> void:
 	var metal := mat("", 0.5, 0.75, "", Vector3.ONE, Color(0.34, 0.33, 0.31))
@@ -536,7 +517,7 @@ func _process(delta: float) -> void:
 					var push := d.normalized() * (0.85 - dist) * 0.5
 					a.position -= push
 					b.position += push
-	# 建筑遮挡半透明
+	# 建筑遮挡半透明: 仅状态变化时写材质 (旧版每帧遍历全部材质重设, Issue #1)
 	for bd in buildings:
 		var ab: AABB = bd.aabb
 		var occluded := false
@@ -544,10 +525,12 @@ func _process(delta: float) -> void:
 			var p: Vector3 = c.root.position
 			if p.y < 1.0 and p.z < ab.position.z and p.x > ab.position.x - 1.0 and p.x < ab.position.x + ab.size.x + 1.0:
 				occluded = true
-		for m in bd.mats:
-			var mm: StandardMaterial3D = m
-			mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if occluded else BaseMaterial3D.TRANSPARENCY_DISABLED
-			mm.albedo_color.a = 0.32 if occluded else 1.0
+		if occluded != bool(bd.get("occluded", false)):
+			bd["occluded"] = occluded
+			for m in bd.mats:
+				var mm: StandardMaterial3D = m
+				mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if occluded else BaseMaterial3D.TRANSPARENCY_DISABLED
+				mm.albedo_color.a = 0.32 if occluded else 1.0
 	if capturing:
 		frame_acc2 += delta
 		if frame_acc2 > 0.13:
@@ -627,7 +610,7 @@ func run_sample() -> void:
 	await wait(1.1)
 	await shot2("07_npc_life")
 	set_cam55(V(0, 1.4, -1.8), 27.0, -16)
-	act_label.text = "样板街道 · 新旧对照"
+	act_label.text = "技术美术测试 · 新旧对照 (非正式玩法)"
 	await wait(0.9)
 	await shot2("08_final")
 	capturing = false

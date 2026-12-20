@@ -7,7 +7,8 @@ config_version=5
 [application]
 
 config/name="旷野余烬 · Godot 小样"
-run/main_scene="res://sample_retarget.tscn"
+; 正式入口=原版玩法 (Issue #2); 样板街区仅技术美术测试
+run/main_scene="res://main.tscn"
 run/max_fps=60
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
