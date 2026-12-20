@@ -7,6 +7,17 @@ extends Node3D
 # 权威姿态链, 不逐招硬编码时长, 不把未迁移招式偷偷映射成同一砍击。
 # 旧程序化身体网格隐藏 (关节节点保留作隐藏驱动代理, 可 --legacy-visual
 # 回退); 六武器/盾/收纳挂载仍用旧网格与旧轨迹, 判定与拖尾不变。
+#
+# Issue #3 终端骨骼轴向 (2026-12-20 实测 GLB): head rest 全局基=单位矩阵,
+# 面罩 AABB z +0.049..+0.104 => 真实朝前=+Z, 上=+Y, 与旧代理 head 节点
+# (+Z 前/眼条 z+0.145) 一致。旧版 seg_local=head 默认 UP 再对齐旧 _fwd
+# (basis.z 前向) => 最短弧把头顶转向前方, 面罩朝下约 90° (长期低头根因)。
+# 修复: 头/手/脚终端骨骼用完整基变换 desired = 权威节点基(角色空间) *
+# rest_global: 权威中立姿态时 desired=rest (蒙皮不变), 跑步前倾/搏斗
+# 动态低头/腕旋前/踝屈伸全部由权威基带入, 不锁头、不硬编码反向角。
+# 手: 权威 pron 基 (手指 -Y/握柄轴 Y) * rest_global, 掌心贴握把朝向;
+# 脚: 权威 foot 基 * rest_global (rest gy=(0,-0.493,0.87) 为踝->趾方向,
+# 旧版把该轴对齐水平前向会把靴尖抬起约 30°)。
 
 const BONE := {
 	"hips": "pelvis", "spine": "spine", "chest": "chest", "head": "head",
@@ -47,6 +58,9 @@ var hand_err_max := 0.0
 var hand_err_sum := 0.0
 var hand_err_n := 0
 var foot_err_max := 0.0
+var wrist_err_max := 0.0
+var head_fwd_local := Vector3(0, 0, 1) # 最近一帧头骨朝前 (角色空间)
+var head_up_local := Vector3(0, 1, 0)
 
 static func _tex(path: String) -> Texture2D:
 	if not _tex_cache.has(path):
@@ -114,6 +128,10 @@ func setup(f: Node3D, role_name: String) -> void:
 		cloth_tint = Color(0.4, 0.3, 0.28)
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m2 := mi as MeshInstance3D
+		if (m2.name.begins_with("Abdominal") or m2.name.begins_with("Belt")
+				or m2.name.begins_with("Hip pouch") or m2.name.begins_with("Utility")):
+			m2.visible = false # 小件减 draw call (游戏距离不可见), 剪影件保留
+			continue
 		var em := _equip_material(m2.name, tint, cloth_tint)
 		if em:
 			m2.material_override = em
@@ -150,7 +168,62 @@ func setup(f: Node3D, role_name: String) -> void:
 	order.sort_custom(func(a: String, b: String) -> bool:
 		return _depth(idx[a]) < _depth(idx[b]))
 	hips_rest_pos = sk.get_bone_rest(idx["hips"]).origin
+	# Issue #6 势力轮廓差异 (非仅换色): 体型比例 + 头/背配件剪影
+	if role == "enemy":
+		inst.scale = Vector3(1.05, 0.99, 1.05) # 宽厚压迫感
+	elif role == "npc":
+		inst.scale = Vector3(0.96, 1.02, 0.96) # 瘦高
+	_add_role_accessories()
 	_hide_legacy_body(f)
+
+## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
+## NPC 兜帽+背包卷。低面数共享材质, 远距离靠剪影辨认势力。
+func _add_role_accessories() -> void:
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.16, 0.17, 0.18)
+	dark.roughness = 0.85
+	var accent := StandardMaterial3D.new()
+	accent.albedo_color = Color(0.1, 0.8, 0.9) if role == "player" else Color(0.85, 0.2, 0.14)
+	accent.emission_enabled = true
+	accent.emission = accent.albedo_color
+	accent.emission_energy_multiplier = 1.6
+	var cloth := StandardMaterial3D.new()
+	cloth.albedo_color = Color(0.35, 0.30, 0.22) if role == "npc" else Color(0.25, 0.16, 0.14)
+	cloth.roughness = 0.95
+	var head_att := BoneAttachment3D.new()
+	head_att.bone_name = BONE["head"]
+	sk.add_child(head_att)
+	var chest_att := BoneAttachment3D.new()
+	chest_att.bone_name = BONE["chest"]
+	sk.add_child(chest_att)
+	var mk := func(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3,
+			rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		mi.position = pos
+		mi.rotation = rot
+		mi.scale = scl
+		parent.add_child(mi)
+		return mi
+	var box := BoxMesh.new(); box.size = Vector3.ONE
+	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
+	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
+	if role == "player":
+		mk.call(head_att, cyl, dark, Vector3(-0.11, 0.30, -0.03), Vector3(0, 0, 0.16), Vector3(0.016, 0.30, 0.016))
+		mk.call(head_att, box, accent, Vector3(0, 0.17, 0.115), Vector3.ZERO, Vector3(0.15, 0.022, 0.02))
+		mk.call(chest_att, box, dark, Vector3(-0.24, 0.17, 0), Vector3(0, 0, 0.18), Vector3(0.15, 0.045, 0.20))
+		mk.call(chest_att, box, accent, Vector3(-0.24, 0.20, 0.08), Vector3.ZERO, Vector3(0.12, 0.015, 0.025))
+	elif role == "enemy":
+		mk.call(head_att, cyl, cloth, Vector3(0, 0.24, 0), Vector3(0.05, 0, -0.04), Vector3(0.44, 0.02, 0.44))
+		mk.call(head_att, cone, cloth, Vector3(0, 0.32, 0), Vector3.ZERO, Vector3(0.28, 0.15, 0.28))
+		mk.call(chest_att, cyl, dark, Vector3(0.15, 0.34, -0.19), Vector3(0.10, 0, -0.08), Vector3(0.02, 0.72, 0.02))
+		mk.call(chest_att, box, cloth, Vector3(0.19, 0.55, -0.23), Vector3(0.10, 0, -0.08), Vector3(0.20, 0.30, 0.015))
+		mk.call(head_att, box, accent, Vector3(0, 0.16, 0.12), Vector3.ZERO, Vector3(0.13, 0.02, 0.02))
+	else: # npc
+		mk.call(head_att, cone, cloth, Vector3(0, 0.22, -0.03), Vector3(0.12, 0, 0), Vector3(0.34, 0.34, 0.34))
+		mk.call(chest_att, box, cloth, Vector3(0, 0.02, -0.24), Vector3.ZERO, Vector3(0.34, 0.44, 0.18))
+		mk.call(chest_att, cyl, dark, Vector3(0, 0.30, -0.25), Vector3(0, 0, PI / 2.0), Vector3(0.13, 0.40, 0.13))
 
 func _depth(i: int) -> int:
 	var d := 0
@@ -209,6 +282,18 @@ func _set_dir(key: String, dir_skel: Vector3, desired: Dictionary) -> void:
 	var dg: Basis = Basis(Quaternion(rest_dir, dir_skel.normalized())) * rest_global[i]
 	desired[i] = dg
 	sk.set_bone_pose_rotation(i, (parent_global.inverse() * dg).get_rotation_quaternion())
+
+## 终端骨骼完整基变换: desired_global 直接给定 (角色/骨骼空间)
+func _set_basis(key: String, dg: Basis, desired: Dictionary) -> void:
+	var i: int = idx[key]
+	var p := sk.get_bone_parent(i)
+	var parent_global: Basis = desired.get(p, _rest_global(p) if p >= 0 else Basis.IDENTITY)
+	desired[i] = dg
+	sk.set_bone_pose_rotation(i, (parent_global.inverse() * dg).get_rotation_quaternion())
+
+func _auth_basis(f: Node3D, n: Node3D) -> Basis:
+	# 权威节点基 -> Fighter 角色空间 (x右 y上 z前), 与骨骼空间一致
+	return (f.global_transform.basis.inverse() * n.global_transform.basis).orthonormalized()
 
 ## 双骨 IK: 根骨/中骨方向解到目标点 (手掌/脚踝), 极向量取当前中关节位置保弯曲面
 func _ik(root_key: String, mid_key: String, target: Vector3, desired: Dictionary) -> void:
@@ -271,23 +356,36 @@ func update_from_fighter(f: Node3D) -> void:
 		sk.set_bone_pose_rotation(i, (parent_global.inverse() * dg).get_rotation_quaternion())
 	# 髋高/重心偏移跟随权威 hy/hipsz/hipfz
 	var off: Vector3 = f.hips.position - Vector3(0, 0.96, 0)
+	off.y += 0.030 # GLB 肩高 1.43 vs 权威臂原点 1.52: 髋抬 3cm 对齐肩线, 腿 IK 贴脚补偿
 	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + off)
-	# 双骨 IK 贴合: 手到旧掌心 (武器握把), 脚到旧脚踝 (落脚点钉地)
-	_ik("rarm", "rfore", f.to_local(f.pron_r.global_transform * Vector3(0, -0.075, 0.012)), desired)
-	_ik("larm", "lfore", f.to_local(f.pron_l.global_transform * Vector3(0, -0.075, 0.012)), desired)
-	_ik("rup", "rleg", f.to_local(f.foot_r.global_position), desired)
-	_ik("lup", "lleg", f.to_local(f.foot_l.global_position), desired)
-	_set_dir("rhand", dirs["rhand"], desired)
-	_set_dir("lhand", dirs["lhand"], desired)
-	_set_dir("rfoot", dirs["rfoot"], desired)
-	_set_dir("lfoot", dirs["lfoot"], desired)
+	# 终端骨骼完整基 (Issue #3): 头/手/脚不再用单方向最短弧对齐。
+	# 头: 权威 head 基 (含躯干前倾+头回正/搏斗低头) * rest_global(head)
+	_set_basis("head", _auth_basis(f, f.head) * rest_global[idx["head"]], desired)
+	head_fwd_local = (desired[idx["head"]] as Basis).z.normalized()
+	head_up_local = (desired[idx["head"]] as Basis).y.normalized()
+	# 双骨 IK 贴合: 手骨原点=腕, 目标=权威 pron 原点 (腕), 掌心再由
+	# 完整手基落到握把; 旧版拿腕骨原点去贴掌心目标, 天然差一掌长
+	# (Issue #5 极端偏差 0.396m 的一部分)。两轮迭代: 第二轮以更新后
+	# 肘/膝为极向量, 收紧极端招式 (双匕交叉等) 贴合。
+	for _pass in 2:
+		_ik("rarm", "rfore", f.to_local(f.pron_r.global_position), desired)
+		_ik("larm", "lfore", f.to_local(f.pron_l.global_position), desired)
+		_ik("rup", "rleg", f.to_local(f.foot_r.global_position), desired)
+		_ik("lup", "lleg", f.to_local(f.foot_l.global_position), desired)
+	_set_basis("rhand", _auth_basis(f, f.pron_r) * rest_global[idx["rhand"]], desired)
+	_set_basis("lhand", _auth_basis(f, f.pron_l) * rest_global[idx["lhand"]], desired)
+	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
+	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
 	# 审计记录 (不影响玩法)
 	if f.attack_t >= 0.0 and f.act_kind != "":
 		acts_seen[f.act_kind] = int(acts_seen.get(f.act_kind, 0)) + 1
 		last_act = f.act_kind
 		last_progress = clampf(f.attack_t / maxf(f.act_dur, 0.01), 0.0, 1.0)
 		var palm: Vector3 = f.pron_r.global_transform * Vector3(0, -0.075, 0.012)
-		var hand_world: Vector3 = sk.global_transform * sk.get_bone_global_pose(idx["rhand"]).origin
+		var wrist_world: Vector3 = sk.global_transform * sk.get_bone_global_pose(idx["rhand"]).origin
+		wrist_err_max = maxf(wrist_err_max, wrist_world.distance_to(f.pron_r.global_position))
+		# 掌心估计: 腕骨原点 + 权威掌心偏移 (手基已完整对齐权威 pron 基)
+		var hand_world: Vector3 = wrist_world + (palm - f.pron_r.global_position)
 		var err := palm.distance_to(hand_world)
 		hand_err_max = maxf(hand_err_max, err)
 		hand_err_sum += err
@@ -295,7 +393,14 @@ func update_from_fighter(f: Node3D) -> void:
 	var foot_world: Vector3 = sk.global_transform * sk.get_bone_global_pose(idx["lfoot"]).origin
 	foot_err_max = maxf(foot_err_max, foot_world.distance_to(f.foot_l.global_position))
 
+func reset_audit() -> void:
+	acts_seen.clear()
+	hand_err_max = 0.0; hand_err_sum = 0.0; hand_err_n = 0
+	wrist_err_max = 0.0; foot_err_max = 0.0
+
 func audit_line() -> String:
-	return "acts_driven=%d %s hand_err_avg=%.3f hand_err_max=%.3f foot_err_max=%.3f" % [
+	return "acts_driven=%d %s hand_err_avg=%.3f hand_err_max=%.3f wrist_err_max=%.3f foot_err_max=%.3f head_fwd=%s head_up=%s" % [
 		acts_seen.size(), str(acts_seen.keys()),
-		hand_err_sum / maxf(hand_err_n, 1), hand_err_max, foot_err_max]
+		hand_err_sum / maxf(hand_err_n, 1), hand_err_max, wrist_err_max, foot_err_max,
+		str(head_fwd_local.snapped(Vector3.ONE * 0.01)),
+		str(head_up_local.snapped(Vector3.ONE * 0.01))]

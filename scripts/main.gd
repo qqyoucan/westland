@@ -111,7 +111,8 @@ var enemy_skill_override := -1 # -1=轮换 0=新手 1=高手（HUD 切换锁定�
 var multi_demo := false # 多人+回马枪+压长枪演示 GIF
 var visual_demo := false # 赛博废土画面小样演示：全景街区+近景战斗截图/GIF
 var uv_demo := false
-var fix_demo := false # 五项根修验证：贴图/标识环/重生/武器贴皮/关节 # 人物 UV 化对比：五势力并排正面/侧面/背面+真实战斗（改前/改后同机位）
+var fix_demo := false
+var milestone_demo := false # 里程碑验收: #3/#5/#4/#6 综合录制 # 五项根修验证：贴图/标识环/重生/武器贴皮/关节 # 人物 UV 化对比：五势力并排正面/侧面/背面+真实战斗（改前/改后同机位）
 var multi_started := false
 var multi_frames := 0
 var fence_hand_dy_min := 99.0
@@ -136,10 +137,32 @@ var spark_audit_min_edge_dot := 1.0
 var spark_audit_max_gap := 0.0
 # 程序化音效（合成 PCM，Web 版走 WebAudio 后端；首次点按解锁）
 var audio_unlocked := false
-var sfx_streams := {}
-var sfx_players: Array = []
+var sfx_streams := {} # 旧合成回退 (缺音频文件时)
+var sfx_players: Array = [] # AudioStreamPlayer3D 空间池
+var sfx_ui_players: Array = []
 var sfx_next := 0
 var sfx_played := {}
+# Issue #4 写实拟音: CC0 真录音变体 (assets/audio, 来源见 AUDIO_SOURCES.md)
+var sfx_variants := {} # category -> [AudioStream]
+var sfx_last_variant := {}
+var sfx_cat_cooldown := {}
+var sfx_event_log: Array = [] # demo 审计/A-B 混音: [t, category, variant, pos, vol]
+var amb_players: Array = []
+var town_npcs: Array = [] # Issue #6 生活 NPC: {f, a, b, t, wait, speed}
+const SFX_MAP := {
+	"swing": "swing_light", "swing_heavy": "swing_heavy", "parry": "clash",
+	"block": "block", "shield_block": "shield_block", "shield_bash": "shield_bash",
+	"hit": "hit", "stab": "stab", "kick_hit": "kick_hit", "dodge": "dodge",
+	"draw": "draw", "gear": "gear", "slide": "slide", "ui": "ui",
+}
+const SFX_BUS := {
+	"swing_light": "Foley", "swing_heavy": "Foley", "dodge": "Foley",
+	"gear": "Foley", "draw": "Foley", "ui": "UI",
+} # 其余战斗类默认 Combat; 脚步 Foley; 氛围 Ambience
+const SFX_MAX_CONCURRENT := {
+	"clash": 3, "block": 3, "shield_block": 3, "hit": 3, "swing_light": 4,
+	"swing_heavy": 2, "gear": 2,
+}
 # 穿模审计（demo 采样）：剑身-躯干最小距 / 盾面朝向 / 握柄-掌心距
 var audit_min_blade_torso := 99.0
 var audit_min_shield_dot := 1.0
@@ -1069,7 +1092,8 @@ func _ready() -> void:
 	visual_demo = "--visual-demo" in args
 	uv_demo = "--uv-demo" in args
 	fix_demo = "--fix-demo" in args
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo
+	milestone_demo = "--milestone-demo" in args
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1086,6 +1110,7 @@ func _ready() -> void:
 	player.rotation.y = -0.6
 	add_child(player)
 	_spawn_enemy()
+	_build_town_npcs()
 	_build_spark_pool()
 	_build_hud()
 	_apply_quality(demo_quality, false)
@@ -1107,6 +1132,7 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_visual")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_integrated")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_uv")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_milestone")
 		print("[demo] start quality=", QUALITY_NAMES[quality])
 
 func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
@@ -1140,6 +1166,7 @@ func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
 func _spawn_enemy() -> void:
 	for old in [enemy, enemy2, ally]:
 		if old and is_instance_valid(old):
+			visual_adapters.erase(old) # Issue #5: 旧适配器字典残留清理
 			old.queue_free()
 	enemy = null
 	enemy2 = null
@@ -1167,6 +1194,74 @@ func _spawn_enemy() -> void:
 	_refresh_fighters()
 	_banner(BATTLE_MODE_NAMES[battle_mode] + " 对手：" + ("高手" if enemy.skill == 1 else "新手")
 		+ "匪徒 · " + WEAPON_NAMES[enemy.weapon] + " · " + STYLE_NAMES[enemy.style])
+
+## Issue #6 城镇生活 NPC: 商贩守摊/守卫巡逻城门/工人在金属区往返,
+## 目的性作息 (走动-停留), 不参战、不进 fighters、不显示头顶系统标签。
+func _build_town_npcs() -> void:
+	var specs := [
+		["商贩", Vector3(-8.0, 0, -4.0), Vector3(-11.0, 0, -7.0), 0.9, 6.0],
+		["守卫", Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5), 1.25, 2.5],
+		["工人", Vector3(9.0, 0, 7.0), Vector3(13.0, 0, 4.0), 1.1, 4.0],
+	]
+	for spec in specs:
+		var f := _make_fighter(false, spec[0], Color(0.30, 0.28, 0.22),
+			Color(0.14, 0.12, 0.10), COL.skin)
+		f.team = 0
+		f.state = "idle"
+		f.position = spec[1]
+		f.rotation.y = atan2((spec[2] as Vector3).x - (spec[1] as Vector3).x,
+			(spec[2] as Vector3).z - (spec[1] as Vector3).z)
+		add_child(f)
+		_set_weapon(f, 2, false)
+		f.draw_k = 0.0
+		f.draw_target = 0.0
+		if f.bar_bg: f.bar_bg.visible = false
+		if f.bar_fg: f.bar_fg.visible = false
+		if f.name_label: f.name_label.visible = false
+		if f.blob: f.blob.visible = quality == 0
+		# 视觉适配角色改 npc (瘦高+兜帽背包剪影): 重建适配器
+		if visual_adapters.has(f):
+			visual_adapters[f].queue_free()
+			visual_adapters.erase(f)
+			var va = VisualAdapter.new()
+			f.add_child(va)
+			va.setup(f, "npc")
+			visual_adapters[f] = va
+		town_npcs.append({"f": f, "a": spec[1], "b": spec[2], "to_b": true,
+			"wait": rng.randf_range(0.5, 2.0), "speed": spec[3],
+			"pause": spec[4]})
+
+func _update_town_npcs(delta: float) -> void:
+	for n in town_npcs:
+		var f: Fighter = n["f"]
+		if not is_instance_valid(f):
+			continue
+		if float(n["wait"]) > 0.0:
+			n["wait"] = float(n["wait"]) - delta
+			f.state = "idle"
+		else:
+			var target: Vector3 = n["b"] if n["to_b"] else n["a"]
+			var d := target - f.global_position
+			d.y = 0.0
+			if d.length() < 0.25:
+				n["to_b"] = not n["to_b"]
+				n["wait"] = float(n["pause"]) * rng.randf_range(0.7, 1.3)
+				f.state = "idle"
+			else:
+				f.state = "move"
+				f.move_target = target
+				f.face_towards(target, delta, 5.0)
+				f.global_position += d.normalized() * float(n["speed"]) * delta
+				f.gait_vel = d.normalized() * float(n["speed"])
+		if f.state == "idle":
+			f.gait_vel = Vector3.ZERO
+		_pose(f, delta)
+		if visual_adapters.has(f):
+			visual_adapters[f].update_from_fighter(f)
+		_update_weapon_carry(f, delta)
+		if f.blob and f.blob.visible:
+			f.blob.global_position = Vector3(f.global_position.x, 0.06, f.global_position.z)
+			f.blob.global_rotation = Vector3.ZERO
 
 func _refresh_fighters() -> void:
 	fighters.clear()
@@ -1209,11 +1304,7 @@ func _alive_enemies() -> int:
 ## 切换对战人数：重刷参战者（玩家保留武器/熟练度，位置复位）
 func _set_battle_mode(m: int, announce: bool) -> void:
 	battle_mode = clampi(m, 0, 2)
-	player.state = "idle"
-	player.opponent = null
-	player.reposition = false
-	player.hp = player.hp_max
-	player.position = Vector3(-4.5, 0, 6.5)
+	_reset_player_fighter() # 与重生同一完整重置 (含根旋转/姿态缓存)
 	enemy_respawn_t = -1.0
 	_spawn_enemy()
 	_refresh_battle_hud()
@@ -2749,7 +2840,7 @@ func _update_weapon_carry(f: Fighter, delta: float) -> void:
 		if want > 0.5:
 			carry_audit_draws += 1
 			_stat("draw_weapon")
-			_play_sfx("swing", -13.0, 1.30) # 拔刀出鞘声借挥砍高音
+			_play_sfx("draw", -9.0, 1.0, f.global_position + Vector3(0, 1.1, 0)) # 拔刀真录音
 		else:
 			carry_audit_sheathes += 1
 			_stat("sheathe_weapon")
@@ -2948,7 +3039,7 @@ func _set_weapon(f: Fighter, w: int, announce: bool) -> void:
 		_refresh_weapon_hud()
 		if announce:
 			_banner("武器：%s · %s" % [WEAPON_NAMES[f.weapon], TIER_NAMES[f.tier]])
-			_play_sfx("swing", -10.0, 1.15)
+			_play_sfx("draw", -11.0, 1.05, f.global_position + Vector3(0, 1.1, 0))
 
 ## 玩家熟练度增长（命中/招架格挡/击杀），阶段提升解锁新招式姿势
 func _gain_xp(amount: int) -> void:
@@ -2981,7 +3072,7 @@ func _set_style(f: Fighter, st: int, announce: bool) -> void:
 		if announce:
 			_banner("打法：" + STYLE_NAMES[f.style] + (" · 压迫出手" if f.style == 0
 				else (" · 读招反击" if f.style == 1 else " · 全力格挡")))
-			_play_sfx("swing", -12.0, 0.9)
+			_play_sfx("ui", -10.0, 1.0)
 
 func _refresh_weapon_hud() -> void:
 	if prof_label == null or player == null:
@@ -3526,8 +3617,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 					gait_audit_stride_sum += Vector2(
 						f.foot_to[i].x - f.foot_from[i].x,
 						f.foot_to[i].z - f.foot_from[i].z).length()
-				_play_sfx("step", -10.0 if f.state == "move" else -17.0,
-					rng.randf_range(0.9, 1.1))
+				_play_step(f, -8.0 if f.state == "move" else -15.0) # 落脚瞬间
 	if demo and advance and f.state == "move" and speed > 2.0 and f.run_blend > 0.95:
 		run_audit_sub_samples += 1
 		run_audit_time += delta
@@ -3568,7 +3658,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 				fyaws[i] = lerp_angle(float(f.brake_yaw_from[i]), yaw, e)
 				if advance and u >= 1.0 and not f.brake_step_done[i]:
 					f.brake_step_done[i] = true
-					_play_sfx("step", -12.0, rng.randf_range(0.92, 1.04)) # 收步落脚声
+					_play_step(f, -11.0) # 收步落脚声
 			else:
 				tgt_b = pos + f.brake_from[i] # 撑地脚相对身体钉死（接战移动不拖腿）
 				f.foot_swing[i] = false
@@ -3631,7 +3721,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 					run_audit_landing_rel_sum += run_land_rel
 					gait_audit_steps += 1
 					gait_audit_stride_sum += run_step_len * 2.0
-					_play_sfx("step", -10.0, rng.randf_range(0.92, 1.08))
+					_play_step(f, -8.0) # 跑步落地
 				elif prev_p < run_stance_frac and pp >= run_stance_frac:
 					run_audit_liftoffs += 1
 					run_audit_toeoff_behind_sum += run_toe_rel
@@ -4191,6 +4281,13 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		var k := clampf(f.dead_t / 0.7, 0.0, 1.0)
 		f.rotation.x = -PI / 2.0 * k * 0.94
 		f.position.y = 0.16 * k
+	else:
+		# Issue #3 防御: 根俯仰/横滚只属于死亡倒地, 活人每帧归零,
+		# 任何重生入口漏清都不会再横躺 (朝向 rotation.y 不动)
+		f.rotation.x = 0.0
+		f.rotation.z = 0.0
+		if f.position.y != 0.0 and f.state != "dead":
+			f.position.y = 0.0
 
 ## 刃光拖尾更新：刃速够快才采样历史刃段，条带 alpha 头浓尾淡；
 ## 淡（峰值 0.15，匕首 0.11）、短（寿命 0.15s），不廉价不糊屏。
@@ -6128,7 +6225,7 @@ func _set_game_speed(idx: int, announce: bool) -> void:
 	_refresh_speed_hud()
 	if announce:
 		_banner("速度：" + GAME_SPEED_NAMES[game_speed_idx])
-		_play_sfx("swing", -12.0, 0.9 + 0.25 * game_speed_idx)
+		_play_sfx("ui", -10.0, 0.9 + 0.25 * game_speed_idx)
 	_stat("speed_" + str(game_speed_idx))
 
 func _refresh_speed_hud() -> void:
@@ -6212,24 +6309,99 @@ func _unhandled_input(event: InputEvent) -> void:
 				pinch_prev = d
 				_stat("pinch_zoom")
 
-## 玩家重生：满血、清状态、回出生点、敌人重置一波（保留武器/熟练度/击杀）
+## 玩家完整重置 (Issue #3): 所有重生入口统一走这里。根旋转俯仰/横滚
+## 归零保留出生朝向、高度归零, 清死亡/受击/恢复/硬直/步态/移动目标/
+## 旧姿态缓存/拖尾, 立即刷新权威姿态+视觉骨骼。保留武器/熟练度/击杀。
+var _revive_guard_msec := 0
+func _reset_player_fighter() -> void:
+	var f := player
+	f.hp = f.hp_max
+	f.state = "idle"
+	f.prev_state = "idle"
+	f.opponent = null
+	f.move_target = Vector3(-4.5, 0, 6.5)
+	f.reposition = false
+	f.reposition_target = f.move_target
+	f.position = Vector3(-4.5, 0, 6.5)
+	f.rotation = Vector3(0.0, -0.6, 0.0) # x/z 归零 (旧版只设 y, 横躺根因)
+	f.dead_t = 0.0
+	f.attack_t = -1.0
+	f.attack_cd = 0.55
+	f.act_kind = ""
+	f.act_hit_done = true
+	f.act_counter = false
+	f.react_t = -1.0
+	f.react_kind = ""
+	f.recover_t = 0.0
+	f.counter_t = 0.0
+	f.guard_dir = ""
+	f.guard_t = 0.0
+	f.guard_k = 0.0
+	f.combo_left = 0
+	f.combo_kind = ""
+	f.bleed_stacks = 0
+	f.bleed_t = 0.0
+	f.bleed_decay = 0.0
+	f.pressure = 0
+	f.pressure_t = 0.0
+	f.flourish_t = -1.0
+	f.feint_flee_t = -1.0
+	f.press_t = 0.0
+	f.slow_t = 0.0
+	f.retreat_t = 0.0
+	f.probe_cd = 0.0
+	f.ai_t = 0.0
+	f.strafe_t = 0.0
+	f.kamae = 5 if f.weapon == 3 else 0
+	f.stance_from = f.kamae
+	f.stance_blend = 1.0
+	f.kamae_t = 1.0
+	f.draw_k = 0.0
+	f.draw_target = 0.0
+	# 步态/落脚/刹步缓存全清, 下一帧按出生点重建 (防旧落脚点拖拽)
+	f.gait_init = false
+	f.gait_vel = Vector3.ZERO
+	f.gait_k = 0.0
+	f.gait_prev_pos = f.position
+	f.foot_swing = [false, false]
+	f.foot_was_swing = [false, false]
+	f.run_blend = 0.0
+	f.run_phase = 0.17
+	f.run_prev_p = [0.17, 0.67]
+	f.run_swing_val = 0.0
+	f.run_rel = [0.0, 0.0]
+	f.brake_t = -1.0
+	f.phase = 0.0
+	f.pose_cur.clear() # 旧姿态平滑缓存: 首帧即站立姿态, 不从躺姿插值
+	f.stance_z_smooth = [0.0, 0.0]
+	_cut_trail(f) # 清残留拖尾
+	f.trail_prev_tip = Vector3.ZERO
+	f.trail2_prev_tip = Vector3.ZERO
+	f.trail_speed = 0.0
+	f.trail2_speed = 0.0
+	if f.blood:
+		f.blood.emitting = false
+	if f.blood_mist:
+		f.blood_mist.emitting = false
+	# 立即刷新权威姿态与视觉骨骼: 重生首帧就是站立, 不等下一子步
+	_pose(f, 0.0, false)
+	if visual_adapters.has(f):
+		visual_adapters[f].update_from_fighter(f)
+	_update_weapon_carry(f, 0.0)
+
 func _revive_player() -> void:
-	player.hp = player.hp_max
-	player.state = "idle"
-	player.opponent = null
-	player.reposition = false
-	player.attack_t = -1.0
-	player.act_kind = ""
-	player.bleed_stacks = 0
-	player.pressure = 0
-	player.dead_t = 0.0
-	player.position = Vector3(-4.5, 0, 6.5)
-	player.rotation.y = -0.6
+	# 防一次触摸/点击重复触发 (触屏松手+鼠标模拟/连点)
+	var now := Time.get_ticks_msec()
+	if player.state != "dead" or now - _revive_guard_msec < 350:
+		return
+	_revive_guard_msec = now
+	_reset_player_fighter()
 	enemy_respawn_t = -1.0
 	_spawn_enemy()
 	_stat("revive")
 	_banner("重生 · 点匪徒再战")
-	print("[revive] player hp=", player.hp, " state=", player.state)
+	print("[revive] player hp=", player.hp, " state=", player.state,
+		" rot=", player.rotation, " pos=", player.position)
 
 func _click(screen_pos: Vector2) -> void:
 	if player.state == "dead":
@@ -6567,15 +6739,15 @@ func _start_act(f: Fighter, kind: String, counter := false) -> void:
 			"kiriotoshi", "disengage", "bind_thrust", "spear_thrust", "spear_feint", "spear_sweep", "spear_flower", "spear_lanna", "spear_ring", "spear_return"]:
 		var pitch := 1.35 if kind.begins_with("dagger") else (0.82 if kind.begins_with("spear") else 1.0)
 		if f.weapon == 1 and kind in ["men", "do", "slash", "overhead", "whirl", "crush", "great_earthsplit"]:
-			_play_sfx("swing_heavy", -3.0, 0.96 + 0.05 * sin(elapsed * 13.7)) # 重剑风压
+			_play_sfx("swing_heavy", -4.0, 0.96 + 0.05 * sin(elapsed * 13.7), f.global_position + Vector3(0, 1.3, 0)) # 重剑风压
 		else:
-			_play_sfx("swing", -6.0, pitch + 0.06 * sin(elapsed * 13.7))
+			_play_sfx("swing", -7.0, pitch + 0.06 * sin(elapsed * 13.7), f.global_position + Vector3(0, 1.3, 0))
 	elif kind == "feint":
-		_play_sfx("swing", -14.0, 1.25)
+		_play_sfx("swing", -15.0, 1.25, f.global_position + Vector3(0, 1.3, 0))
 	elif kind == "kick":
-		_play_sfx("swing", -9.0, 0.8)
+		_play_sfx("swing", -11.0, 0.8, f.global_position + Vector3(0, 1.0, 0))
 	elif kind in ["shield_bash", "shield_charge", "pommel"]:
-		_play_sfx("swing", -8.0, 0.65)
+		_play_sfx("swing", -10.0, 0.65, f.global_position + Vector3(0, 1.2, 0))
 	if counter:
 		var spd := 0.68 if f.style == 1 else 0.82 # 防反反击更快
 		f.act_dur *= spd
@@ -7115,7 +7287,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 			_emit_guard_sparks(attacker, defender, "shield_counter" if defender.weapon == 3 else "block", 1.6, inc_dir)
 			_hitstop(0.09)
 			_shake(0.11)
-			_play_sfx("shield_block" if defender.weapon == 3 else "block", -1.5, 0.82)
+			_play_sfx("shield_block" if defender.weapon == 3 else "block", -2.5, 0.82, defender.global_position + Vector3(0, 1.2, 0))
 			defender.hp = maxf(1.0, defender.hp - 4.0) # 震伤小量，主要代价是破绽
 			_floater(defender.global_position + Vector3(0, 2.3, 0), "破防！架势崩", Color(1.0, 0.55, 0.30))
 			attacker.attack_cd = minf(attacker.attack_cd, 0.35) # 进攻方追打窗口
@@ -7146,7 +7318,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		_emit_guard_sparks(attacker, defender, "block", 1.35, inc_dir)
 		_hitstop(0.08)
 		_shake(0.09)
-		_play_sfx("block", -2.0, 0.88)
+		_play_sfx("block", -3.0, 0.88, defender.global_position + Vector3(0, 1.2, 0))
 		defender.hp = maxf(1.0, defender.hp - 3.0)
 		if defender.bleed_stacks < 5:
 			defender.bleed_stacks += 1
@@ -7168,7 +7340,8 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 			guard_shot_queue.append(inc_dir)
 		_hitstop(0.045)
 		_shake(0.035)
-		_play_sfx("parry", -3.0, 0.98 + 0.025 * sin(elapsed * 13.7))
+		_play_sfx("parry", -3.5, 0.98 + 0.025 * sin(elapsed * 13.7), defender.global_position + Vector3(0, 1.3, 0))
+		_play_sfx("slide", -13.0, 1.0, defender.global_position + Vector3(0, 1.3, 0)) # 滑刃层
 		defender.counter_t = 0.0 if defender.style == 2 else (0.75 if defender.style == 1 else 0.60)
 		if defender.weapon == 1:
 			_set_stance(defender, 0, 0.36, "身前格挡反击")
@@ -7205,9 +7378,9 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		_shake(0.055)
 		# 盾挡专属声：守方剑盾（或攻方盾击被架住）走低沉木盾声，不用剑格挡声
 		if shield_guard:
-			_play_sfx("shield_block", -2.5, 0.98 + 0.025 * sin(elapsed * 13.7))
+			_play_sfx("shield_block", -3.5, 0.98 + 0.025 * sin(elapsed * 13.7), defender.global_position + Vector3(0, 1.2, 0))
 		else:
-			_play_sfx("block", -3.5, 0.98 + 0.025 * sin(elapsed * 13.7))
+			_play_sfx("block", -4.5, 0.98 + 0.025 * sin(elapsed * 13.7), defender.global_position + Vector3(0, 1.2, 0))
 		defender.counter_t = 0.0 if defender.style == 2 else (0.70 if defender.style == 1 else 0.45)
 		if defender.weapon == 1:
 			_set_stance(defender, 0, 0.36, "身前格挡反击")
@@ -7267,7 +7440,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 			# 所有武器打长矛：闪避斜切入内圈（不后撤），钻进杆内贴身压迫
 			defender.react_to = defender.global_position + side * 0.85 \
 				- back_d.normalized() * (0.62 if defender.weapon == 4 else 0.50)
-		_play_sfx("dodge", -5.0, 1.18 if defender.weapon == 4 else 1.0) # 闪身风声+衣料
+		_play_sfx("dodge", -6.0, 1.18 if defender.weapon == 4 else 1.0, defender.global_position + Vector3(0, 1.1, 0)) # 闪身衣布
 		if defender.weapon != 0:
 			_flow_next_stance(defender, 0.36) # 闪开顺势换架势
 		if defender.weapon == 4 and defender.style != 2:
@@ -7391,7 +7564,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		hit_sfx = "shield_bash"
 	elif kind in ["kick", "pommel", "great_mordhau", "spear_sweep", "spear_trip"]:
 		hit_sfx = "kick_hit"
-	_play_sfx(hit_sfx, -2.0, 1.0 + 0.06 * sin(elapsed * 13.7))
+	_play_sfx(hit_sfx, -3.0, 1.0 + 0.06 * sin(elapsed * 13.7), defender.global_position + Vector3(0, 1.2, 0)) # 命中不叠挥空
 	var label: String = ACT_NAMES.get(kind, "命中")
 	if vulnerable:
 		label = "破绽·" + label
@@ -7465,7 +7638,7 @@ func _shake(amp: float) -> void:
 # ---------------------------------------------------------------- 程序化音效
 ## 合成 PCM 波形（噪声/正弦衰减/金属泛音），无外部音频文件。
 ## Web 导出走 WebAudio 后端；首次点按/触摸解锁后才播放。
-func _build_audio() -> void:
+func _build_audio_synth_fallback() -> void:
 	# 音效 v4 打铁时代中世纪（Hao 追加）：铁匠铺锤砧+战场甲胄——
 	# 拼刀=锤打热铁的钝重铿锵+铁砧长鸣+火星颗粒，砍击=刃破锁子甲
 	# 金属环崩断+皮革撕裂+血肉，盾挡=橡木盾+铁箍+甲片震，闪身=
@@ -7585,11 +7758,6 @@ func _build_audio() -> void:
 	_sfx_noise(b, 0.0, 0.11, 420.0, 420.0, 0.7, 0.7, 1, -30.0)
 	_sfx_tone(b, 0.0, 0.11, 86.0, 60.0, 0.35, 26.0)
 	sfx_streams["step"] = _sfx_finish(b, 0.42)
-	for i in 12:
-		var pl := AudioStreamPlayer.new()
-		pl.bus = "Master"
-		add_child(pl)
-		sfx_players.append(pl)
 	var rms := {}
 	for key in sfx_streams:
 		var data: PackedByteArray = (sfx_streams[key] as AudioStreamWAV).data
@@ -7598,7 +7766,7 @@ func _build_audio() -> void:
 			var v := data.decode_s16(i) / 32768.0
 			acc += v * v
 		rms[key] = snappedf(sqrt(acc / maxf(data.size() / 2.0, 1.0)), 0.001)
-	print("[audio] synth streams=", rms)
+	print("[audio] synth fallback streams=", rms)
 	if demo:
 		for key in ["parry", "block", "hit", "stab", "dodge", "swing", "swing_heavy", "shield_block", "shield_bash"]:
 			(sfx_streams[key] as AudioStreamWAV).save_to_wav(
@@ -7738,24 +7906,164 @@ func _sfx_finish(b: PackedFloat32Array, peak: float, drive := 1.5) -> AudioStrea
 	w.data = data
 	return w
 
+## Issue #4: 总线 Combat/Foley/Ambience/UI -> Master (限幅防削波),
+## CC0 真录音变体池 + AudioStreamPlayer3D 空间混音。缺文件时回退旧合成,
+## 保证无资产包的仓库克隆仍可运行 (判定/触发时钟不变)。
+func _build_audio() -> void:
+	for bus_name in ["Combat", "Foley", "Ambience", "UI"]:
+		if AudioServer.get_bus_index(bus_name) < 0:
+			AudioServer.add_bus()
+			var bi := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(bi, bus_name)
+			AudioServer.set_bus_send(bi, "Master")
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Combat"), -2.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Foley"), -4.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Ambience"), -6.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("UI"), -8.0)
+	var comp := AudioEffectCompressor.new()
+	comp.threshold = -14.0
+	comp.ratio = 4.0
+	comp.attack_us = 800.0
+	comp.release_ms = 160.0
+	AudioServer.add_bus_effect(AudioServer.get_bus_index("Combat"), comp)
+	var limiter := AudioEffectLimiter.new()
+	limiter.ceiling_db = -1.0
+	limiter.threshold_db = -3.0
+	AudioServer.add_bus_effect(0, limiter) # Master 不削波 (手机外放)
+	var cats := ["swing_light", "swing_heavy", "clash", "slide", "block",
+		"shield_block", "shield_bash", "hit", "stab", "kick_hit", "dodge",
+		"gear", "draw", "ui", "step_asphalt", "step_stone", "step_gravel",
+		"step_metal"]
+	var total := 0
+	for cat in cats:
+		var arr: Array = []
+		for i in 8:
+			var path := "res://assets/audio/%s_%d.wav" % [cat, i]
+			if ResourceLoader.exists(path):
+				arr.append(load(path))
+		if not arr.is_empty():
+			sfx_variants[cat] = arr
+			total += arr.size()
+	if total == 0:
+		_build_audio_synth_fallback()
+		print("[audio] no recorded variants, synth fallback")
+	for i in 24: # 空间池: 限并发, 距离衰减, 混战不爆炸
+		var pl := AudioStreamPlayer3D.new()
+		pl.unit_size = 2.2
+		pl.max_distance = 34.0
+		pl.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		pl.max_polyphony = 1
+		add_child(pl)
+		sfx_players.append(pl)
+	for i in 4:
+		var up := AudioStreamPlayer.new()
+		up.bus = "UI"
+		add_child(up)
+		sfx_ui_players.append(up)
+	# 氛围: 风/远处工业电流/雨/稀疏人声, 低音量循环, 解锁后启动
+	for spec in [["amb_wind", -10.0], ["amb_industrial", -16.0],
+			["amb_rain", -20.0], ["amb_crowd", -22.0]]:
+		var path := "res://assets/audio/%s.ogg" % spec[0]
+		if ResourceLoader.exists(path):
+			var ap := AudioStreamPlayer.new()
+			ap.stream = load(path)
+			if ap.stream is AudioStreamOggVorbis:
+				(ap.stream as AudioStreamOggVorbis).loop = true
+			ap.bus = "Ambience"
+			ap.volume_db = float(spec[1])
+			add_child(ap)
+			amb_players.append(ap)
+	print("[audio] recorded variants=", total, " cats=", sfx_variants.size(),
+		" ambience=", amb_players.size(), " buses=Combat/Foley/Ambience/UI+MasterLimiter")
+
 func _unlock_audio() -> void:
 	if audio_unlocked:
 		return
 	audio_unlocked = true
-	_play_sfx("step", -18.0, 1.0) # 轻点一声确认解锁（WebAudio 需用户手势）
+	for ap in amb_players:
+		if not ap.playing:
+			ap.play()
+	_play_sfx("ui", -14.0, 1.0) # 轻点一声确认解锁 (WebAudio 需用户手势)
 
-func _play_sfx(kind: String, vol_db: float, pitch: float) -> void:
+## 地面材质 (与 _build_town 地面分区贴图对齐): 中央沥青街/西北石板/
+## 东南金属板/外围泥沙碎石。脚步只在落脚事件调用 (步态系统触发点)。
+func _ground_surface(pos: Vector3) -> String:
+	if pos.x > 4.5 and pos.x < 17.5 and pos.z > 1.5 and pos.z < 11.5:
+		return "step_metal"
+	if pos.x > -19.0 and pos.x < -4.0 and pos.z > -11.5 and pos.z < -0.5:
+		return "step_stone"
+	if absf(pos.x - 0.4) < 4.75:
+		return "step_asphalt"
+	return "step_gravel"
+
+func _play_step(f: Fighter, vol_db: float) -> void:
+	_play_sfx(_ground_surface(f.global_position), vol_db,
+		rng.randf_range(0.94, 1.06), f.global_position + Vector3(0, 0.1, 0))
+	if rng.randf() < 0.18: # 装备晃动低音量跟随步伐
+		_play_sfx("gear", vol_db - 13.0, rng.randf_range(0.92, 1.05),
+			f.global_position + Vector3(0, 1.0, 0))
+
+func _play_sfx(kind: String, vol_db: float, pitch: float,
+		pos := Vector3.INF) -> void:
 	if not audio_unlocked and not demo:
 		return
-	if not sfx_streams.has(kind):
+	var cat: String = SFX_MAP.get(kind, kind)
+	if not sfx_variants.has(cat):
+		# 回退旧合成 (非空间): 仅缺资产时
+		if sfx_streams.has(kind):
+			var up: AudioStreamPlayer = sfx_ui_players[sfx_next % sfx_ui_players.size()]
+			sfx_next += 1
+			up.stream = sfx_streams[kind]
+			up.volume_db = vol_db
+			up.pitch_scale = pitch
+			up.play()
+			sfx_played[kind] = int(sfx_played.get(kind, 0)) + 1
 		return
-	var pl: AudioStreamPlayer = sfx_players[sfx_next]
-	sfx_next = (sfx_next + 1) % sfx_players.size()
-	pl.stream = sfx_streams[kind]
-	pl.volume_db = vol_db
-	pl.pitch_scale = pitch
-	pl.play()
-	sfx_played[kind] = int(sfx_played.get(kind, 0)) + 1
+	# 同类冷却防叠爆 (脚步/挥空除外, 靠变体与并发上限)
+	var now := elapsed
+	if cat in ["clash", "block", "shield_block", "hit", "gear"]:
+		if now - float(sfx_cat_cooldown.get(cat, -9.0)) < 0.045:
+			return
+		sfx_cat_cooldown[cat] = now
+	var variants: Array = sfx_variants[cat]
+	var vi := rng.randi_range(0, variants.size() - 1)
+	if variants.size() > 1 and vi == int(sfx_last_variant.get(cat, -1)):
+		vi = (vi + 1 + rng.randi_range(0, variants.size() - 2)) % variants.size()
+	sfx_last_variant[cat] = vi
+	var bus: String = SFX_BUS.get(cat, "Foley" if cat.begins_with("step_") else "Combat")
+	var vol := vol_db + rng.randf_range(-1.2, 1.2)
+	var pit := pitch * rng.randf_range(0.96, 1.04)
+	if pos == Vector3.INF or cat == "ui":
+		var up2: AudioStreamPlayer = sfx_ui_players[sfx_next % sfx_ui_players.size()]
+		sfx_next += 1
+		up2.bus = bus
+		up2.stream = variants[vi]
+		up2.volume_db = vol
+		up2.pitch_scale = pit
+		up2.play()
+	else:
+		# 并发上限: 同类已达上限则跳过低优先级新声 (不抢占战斗关键声)
+		var maxc := int(SFX_MAX_CONCURRENT.get(cat, 4 if cat.begins_with("step_") else 3))
+		var playing_same := 0
+		var free_pl: AudioStreamPlayer3D = null
+		for pl in sfx_players:
+			if pl.playing:
+				if str(pl.get_meta("cat", "")) == cat:
+					playing_same += 1
+			elif free_pl == null:
+				free_pl = pl
+		if playing_same >= maxc or free_pl == null:
+			return
+		free_pl.bus = bus
+		free_pl.stream = variants[vi]
+		free_pl.volume_db = vol
+		free_pl.pitch_scale = pit
+		free_pl.global_position = pos
+		free_pl.set_meta("cat", cat)
+		free_pl.play()
+	sfx_played[cat] = int(sfx_played.get(cat, 0)) + 1
+	if demo:
+		sfx_event_log.append([elapsed, cat, vi, pos, vol])
 
 func _floater(pos: Vector3, text: String, color: Color) -> void:
 	var l := Label3D.new()
@@ -7807,6 +8115,7 @@ func _process(delta: float) -> void:
 		for f in fighters:
 			if is_instance_valid(f):
 				_update_fighter(f, sub_dt)
+	_update_town_npcs(delta)
 	if enemy_respawn_t > 0.0:
 		enemy_respawn_t -= delta
 		if enemy_respawn_t <= 0.0:
@@ -7945,7 +8254,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if fix_demo:
+		if milestone_demo:
+			_milestone_demo(delta)
+		elif fix_demo:
 			_fix_demo(delta)
 		elif uv_demo:
 			_uv_demo(delta)
@@ -8512,11 +8823,7 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 		"dead":
 			f.dead_t += delta
 			if f.is_player and f.dead_t > 0.5 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-				f.hp = f.hp_max
-				f.state = "idle"
-				f.rotation.x = 0.0
-				f.position = Vector3(-4.5, 0, 6.5)
-				_banner("")
+				_revive_player() # 旧鼠标按住路径统一走完整重置 (Issue #3)
 	_collide_buildings(f)
 	_pose(f, delta)
 	if visual_adapters.has(f):
@@ -10206,7 +10513,7 @@ func _carry_demo(delta: float) -> void:
 		_set_style(enemy, 0, false)
 		player.hp = player.hp_max
 		enemy.hp = enemy.hp_max
-		player.global_position = Vector3(-1.2, 0, 7.6)
+		player.global_position = Vector3(-1.2, 0, 2.0)
 		player.rotation.y = -PI / 2.0 # 背对敌人撤离
 		player.state = "move"
 		player.opponent = null
@@ -10262,6 +10569,273 @@ func _carry_demo(delta: float) -> void:
 			" stance=", _stance_name(player))
 		print("[audio] played=", sfx_played)
 		get_tree().quit()
+
+
+# ---------------------------------------------------------------- 里程碑验收
+## --milestone-demo (Issues #3/#5/#4/#6): 站立正/侧面 -> 跑步 -> 对峙攻击
+## -> 死亡 -> 真实 _click 轻点重生首帧审计 -> 跑步 -> 再战斗, 连续 3 次;
+## 六武器自动战斗; 1v1/1v2/2v2; 20 次刷怪/复活/切武器泄漏检查;
+## 48 招 x 双熟练度运行值采样写 act_runtime.json。真实系统非摆拍
+## (死亡由 _on_fighter_dead, 重生走 _click 入口, 战斗走正常 AI)。
+var ms_phase := -1
+var ms_t := 0.0
+var ms_cycle := 0
+var ms_weapon := 0
+var ms_frames := 0
+var ms_results: Array = []
+var ms_leak_n := 0
+var ms_stats0 := {}
+
+func _ms_audit(tag: String) -> void:
+	var va = visual_adapters.get(player)
+	var hf: Vector3 = va.head_fwd_local if va else Vector3.ZERO
+	var hu: Vector3 = va.head_up_local if va else Vector3.ZERO
+	var line := "[milestone] %s state=%s hp=%.0f rot=(%.3f,%.3f,%.3f) pos=%s head_fwd=%s head_up=%s" % [
+		tag, player.state, player.hp, player.rotation.x, player.rotation.y,
+		player.rotation.z, str(player.position.snapped(Vector3.ONE * 0.01)),
+		str(hf.snapped(Vector3.ONE * 0.001)), str(hu.snapped(Vector3.ONE * 0.001))]
+	print(line)
+	ms_results.append(line)
+
+func _milestone_demo(delta: float) -> void:
+	demo_t += delta
+	ms_t += delta
+	time_of_day = 0.42
+	tod_target = time_of_day
+	if demo_t - demo_last_cap > 0.14 and ms_frames < 420:
+		demo_last_cap = demo_t
+		_capture_frame("frames_milestone", ms_frames)
+		ms_frames += 1
+	if ms_phase == -1:
+		ms_phase = 0
+		ms_t = 0.0
+		prof_xp = [150, 150, 150, 150, 150, 150]
+		_set_weapon(player, 3, false)
+		player.tier = 3
+		player.position = Vector3(-1.0, 0, 2.0)
+		player.rotation = Vector3(0, 0, 0)
+		player.state = "idle"
+		enemy.position = Vector3(6.0, 0, 3.0)
+		enemy.state = "idle"
+		cam_yaw = 0.0
+		cam_pitch_override = deg_to_rad(16.0)
+		cam_override_dist = 4.4
+		cam_dist_cur = 4.4
+		cam_focus_override = player.global_position + Vector3(0, 0.95, 0)
+		cam_target = cam_focus_override
+		print("[milestone] start stand front/side")
+	match ms_phase:
+		0: # 站立正面 -> 侧面
+			cam_focus_override = player.global_position + Vector3(0, 0.95, 0)
+			if ms_t > 0.7 and not shot_done.has("ms_stand_front.png"):
+				_shot("ms_stand_front.png")
+				_ms_audit("stand_front")
+				cam_yaw = PI / 2.0
+			if ms_t > 1.5:
+				_shot("ms_stand_side.png")
+				_ms_audit("stand_side")
+				ms_phase = 1; ms_t = 0.0
+				player.state = "move"
+				player.move_target = Vector3(1.6, 0, 2.0)
+				print("[milestone] run")
+		1: # 跑步 (侧面跟随)
+			cam_focus_override = player.global_position + Vector3(0, 0.9, 0)
+			if ms_t > 0.8 and not shot_done.has("ms_run.png"):
+				_shot("ms_run.png")
+				_ms_audit("run")
+			if ms_t > 1.8 or player.global_position.distance_to(player.move_target) < 0.4:
+				ms_phase = 2; ms_t = 0.0
+				enemy.global_position = player.global_position + Vector3(2.4, 0, -0.6)
+				enemy.hp = enemy.hp_max
+				player.hp = player.hp_max
+				cam_yaw = 0.5
+				cam_override_dist = 5.4
+				_engage(enemy)
+				print("[milestone] combat cycle=", ms_cycle)
+		2: # 对峙/攻击真实战斗
+			cam_focus_override = (player.global_position + enemy.global_position) * 0.5 + Vector3(0, 0.9, 0)
+			if ms_t > 1.2 and ms_cycle == 0 and not shot_done.has("ms_combat.png"):
+				_shot("ms_combat.png")
+				_ms_audit("combat")
+			if ms_t > 4.0:
+				ms_phase = 3; ms_t = 0.0
+				_on_fighter_dead(player)
+				print("[milestone] player dead cycle=", ms_cycle)
+		3: # 死亡横躺 -> 轻点重生
+			cam_focus_override = player.global_position + Vector3(0, 0.6, 0)
+			if ms_t > 1.1 and not shot_done.has("ms_dead%d.png" % ms_cycle):
+				_shot("ms_dead%d.png" % ms_cycle)
+				_ms_audit("dead_lying")
+			if ms_t > 1.5:
+				# 真实入口: 与 iPad 单指轻点松手同一 _click 路径
+				_click(get_viewport().get_visible_rect().size * 0.5)
+				_ms_audit("revive_first_frame")
+				ms_phase = 4; ms_t = 0.0
+		4: # 重生首帧站立截图 -> 跑向敌人
+			cam_yaw = 3.0 # 相机北侧看出生点, 箱堆在人物身后
+			cam_target = player.global_position + Vector3(0, 0.95, 0)
+			cam_pitch_override = deg_to_rad(16.0)
+			cam_override_dist = 4.6
+			cam_focus_override = player.global_position + Vector3(0, 0.95, 0)
+			if ms_t > 0.15 and not shot_done.has("ms_revived%d.png" % ms_cycle):
+				_shot("ms_revived%d.png" % ms_cycle)
+				_ms_audit("revived_standing")
+				player.state = "move"
+				player.move_target = enemy.global_position + Vector3(-2.2, 0, 0.8)
+			if ms_t > 2.2:
+				ms_cycle += 1
+				if ms_cycle < 3:
+					ms_phase = 2; ms_t = 0.0
+					enemy.global_position = player.global_position + Vector3(2.4, 0, -0.6)
+					enemy.hp = enemy.hp_max
+					player.hp = player.hp_max
+					cam_override_dist = 5.4
+					_engage(enemy)
+					print("[milestone] combat cycle=", ms_cycle)
+				else:
+					ms_phase = 5; ms_t = 0.0; ms_weapon = 0
+					if visual_adapters.has(player):
+						visual_adapters[player].reset_audit() # 六武器真实战斗握持审计与强制采样分开
+					print("[milestone] six weapons auto combat")
+		5: # 六武器自动战斗各 3.2s
+			cam_focus_override = (player.global_position + enemy.global_position) * 0.5 + Vector3(0, 0.9, 0)
+			cam_override_dist = 5.6
+			if ms_t <= delta * 1.5:
+				_set_weapon(player, ms_weapon, false)
+				_set_weapon(enemy, (ms_weapon + 2) % 6, false)
+				player.tier = 3; enemy.tier = 3; enemy.skill = 1
+				player.hp = player.hp_max; enemy.hp = enemy.hp_max
+				player.global_position = Vector3(-1.2, 0, 2.0)
+				enemy.global_position = Vector3(1.2, 0, 1.6)
+				ms_stats0 = combat_stats.duplicate()
+				_engage(enemy)
+				print("[milestone] weapon ", WEAPON_NAMES[ms_weapon], " vs ", WEAPON_NAMES[enemy.weapon])
+			if ms_t > 3.2:
+				var acts := 0
+				for k in combat_stats:
+					if str(k).begins_with("act_"):
+						acts += int(combat_stats[k]) - int(ms_stats0.get(k, 0))
+				print("[milestone] weapon_done ", WEAPON_NAMES[ms_weapon],
+					" acts=", acts, " player_hp=", int(player.hp),
+					" enemy_hp=", int(enemy.hp), " sfx=", sfx_played)
+				ms_weapon += 1; ms_t = 0.0
+				if ms_weapon >= 6:
+					ms_phase = 6; ms_t = 0.0
+					_set_battle_mode(1, false)
+					player.hp = player.hp_max
+					_engage(enemy)
+					print("[milestone] mode 1v2")
+		6: # 1v2 -> 2v2
+			cam_focus_override = player.global_position + Vector3(0, 0.9, 0)
+			cam_override_dist = 7.0
+			if ms_t > 4.0 and battle_mode == 1:
+				_shot("ms_1v2.png")
+				print("[milestone] 1v2 done fighters=", fighters.size())
+				_set_battle_mode(2, false)
+				player.hp = player.hp_max
+				_engage(enemy)
+				ms_t = 0.0
+				print("[milestone] mode 2v2")
+			elif ms_t > 4.0 and battle_mode == 2:
+				_shot("ms_2v2.png")
+				print("[milestone] 2v2 done fighters=", fighters.size())
+				_set_battle_mode(0, false)
+				ms_phase = 7; ms_t = 0.0; ms_leak_n = 0
+				print("[milestone] leak cycles x20 adapters=", visual_adapters.size(),
+					" orphans=", Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+		7: # 20 次刷怪/复活/切武器/切人数循环
+			if ms_t > 0.12:
+				ms_t = 0.0
+				ms_leak_n += 1
+				_set_weapon(player, ms_leak_n % 6, false)
+				_spawn_enemy()
+				if ms_leak_n % 4 == 0:
+					_on_fighter_dead(player)
+					_revive_player()
+				if ms_leak_n >= 20:
+					ms_phase = 8; ms_t = 0.0
+		8: # 等待 queue_free 清理后测残留
+			if ms_t > 1.2:
+				print("[milestone] leak_done cycles=20 adapters=", visual_adapters.size(),
+					" fighters=", fighters.size(), " town_npcs=", town_npcs.size(),
+					" orphans=", Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT),
+					" objects=", Performance.get_monitor(Performance.OBJECT_COUNT))
+				ms_phase = 9; ms_t = 0.0
+				if visual_adapters.has(player):
+					print("[milestone] real_combat_adapter ", visual_adapters[player].audit_line())
+					visual_adapters[player].reset_audit()
+				_ms_sample_acts()
+				if visual_adapters.has(player):
+					print("[milestone] forced_sample_adapter ", visual_adapters[player].audit_line())
+		9:
+			if ms_t > 0.5:
+				_ms_audit("final")
+				for ff in fighters:
+					if visual_adapters.has(ff):
+						print("[milestone] adapter ", ff.display_name, " ",
+							visual_adapters[ff].audit_line())
+				print("[milestone] audio played=", sfx_played,
+					" events=", sfx_event_log.size())
+				var fe := FileAccess.open(capture_dir + "/sfx_events.json", FileAccess.WRITE)
+				if fe:
+					var evs: Array = []
+					for e in sfx_event_log:
+						evs.append([snappedf(float(e[0]), 0.001), e[1], e[2],
+							snappedf(float(e[4]), 0.1)])
+					fe.store_string(JSON.stringify(evs))
+					fe.close()
+				print("[milestone] DONE frames=", ms_frames,
+					" draw_calls=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+				get_tree().quit()
+
+## 48 招运行值采样 (Issue #5): _start_act 权威 dur/hit_at 双熟练度,
+## 姿态采样到命中进度查有限值与握持误差, 写 act_runtime.json。
+func _ms_sample_acts() -> void:
+	var out := {}
+	var kinds: Array = ACT_NAMES.keys()
+	kinds.sort()
+	var saved_weapon := player.weapon
+	var saved_skill := player.skill
+	_set_weapon(player, 0, false)
+	player.state = "combat"
+	player.opponent = enemy
+	enemy.state = "combat"
+	enemy.opponent = player
+	var finite_ok := 0
+	var samples := 0
+	for kind in kinds:
+		out[kind] = {"name": ACT_NAMES[kind]}
+		for skill in [1, 0]:
+			player.skill = skill
+			player.attack_t = -1.0
+			player.recover_t = 0.0
+			_start_act(player, kind, false)
+			var key := "expert" if skill == 1 else "novice"
+			out[kind]["dur_" + key] = snappedf(player.act_dur, 0.001)
+			out[kind]["hit_at_" + key] = snappedf(player.act_hit_at, 0.001)
+			out[kind]["hit_ratio_" + key] = snappedf(
+				player.act_hit_at / maxf(player.act_dur, 0.001), 0.001)
+			for prog in [0.0, 0.5, 1.0]:
+				player.attack_t = player.act_dur * prog
+				_pose(player, 0.016, false)
+				if visual_adapters.has(player):
+					visual_adapters[player].update_from_fighter(player)
+				samples += 1
+				if is_finite(player.rotation.x) and is_finite(player.head.global_position.y):
+					finite_ok += 1
+			player.attack_t = -1.0
+	player.skill = saved_skill
+	_set_weapon(player, saved_weapon, false)
+	player.state = "idle"
+	player.opponent = null
+	var doc := {"source": "runtime _start_act values (authoritative, Issue #5)",
+		"acts": out}
+	var fa := FileAccess.open(capture_dir + "/act_runtime.json", FileAccess.WRITE)
+	if fa:
+		fa.store_string(JSON.stringify(doc, " "))
+		fa.close()
+	print("[milestone] acts_sampled=", kinds.size(), " samples=", samples,
+		" finite=", finite_ok, " -> act_runtime.json")
 
 func _capture_frame(dir_name: String, idx: int) -> void:
 	var img := get_viewport().get_texture().get_image()

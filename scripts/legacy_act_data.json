@@ -1,251 +1,438 @@
 {
- "source": "scripts/main.gd _start_act (extracted, values unchanged)",
+ "source": "runtime _start_act values (authoritative, Issue #5; sampled --milestone-demo 2026-12-20, expert/novice, counter=false, weapon modifiers as in _start_act)",
  "acts": {
   "bind_thrust": {
-   "name": "卷杆突刺",
    "dur_expert": 0.62,
-   "hit_ratio": 0.56
+   "dur_novice": 0.62,
+   "hit_at_expert": 0.347,
+   "hit_at_novice": 0.347,
+   "hit_ratio_expert": 0.56,
+   "hit_ratio_novice": 0.56,
+   "name": "卷杆突刺"
   },
   "crush": {
-   "name": "跳斩·破军",
    "dur_expert": 0.95,
-   "hit_ratio": 0.58
+   "dur_novice": 0.95,
+   "hit_at_expert": 0.551,
+   "hit_at_novice": 0.551,
+   "hit_ratio_expert": 0.58,
+   "hit_ratio_novice": 0.58,
+   "name": "跳斩·破军"
   },
   "dagger_cross": {
-   "name": "十字绞杀",
    "dur_expert": 0.62,
-   "hit_ratio": 0.56
+   "dur_novice": 0.62,
+   "hit_at_expert": 0.347,
+   "hit_at_novice": 0.347,
+   "hit_ratio_expert": 0.56,
+   "hit_ratio_novice": 0.56,
+   "name": "十字绞杀"
   },
   "dagger_flurry": {
-   "name": "双匕连环",
    "dur_expert": 0.68,
-   "hit_ratio": 0.55
+   "dur_novice": 0.68,
+   "hit_at_expert": 0.374,
+   "hit_at_novice": 0.374,
+   "hit_ratio_expert": 0.55,
+   "hit_ratio_novice": 0.55,
+   "name": "双匕连环"
   },
   "dagger_hamstring": {
-   "name": "割腱",
    "dur_expert": 0.42,
-   "hit_ratio": 0.52
+   "dur_novice": 0.42,
+   "hit_at_expert": 0.218,
+   "hit_at_novice": 0.218,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "割腱"
   },
   "dagger_lunge": {
-   "name": "腰手突袭",
-   "dur_expert": 0.46,
-   "hit_ratio": 0.56
+   "dur_expert": 0.5,
+   "dur_novice": 0.5,
+   "hit_at_expert": 0.28,
+   "hit_at_novice": 0.28,
+   "hit_ratio_expert": 0.56,
+   "hit_ratio_novice": 0.56,
+   "name": "腰手突袭"
   },
   "dagger_shadow": {
-   "name": "影袭双杀",
    "dur_expert": 0.68,
-   "hit_ratio": 0.58
+   "dur_novice": 0.68,
+   "hit_at_expert": 0.394,
+   "hit_at_novice": 0.394,
+   "hit_ratio_expert": 0.58,
+   "hit_ratio_novice": 0.58,
+   "name": "影袭双杀"
   },
   "dagger_slash": {
-   "name": "双匕双划",
    "dur_expert": 0.4,
    "dur_novice": 0.52,
-   "hit_ratio": 0.54
+   "hit_at_expert": 0.216,
+   "hit_at_novice": 0.281,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "双匕双划"
   },
   "dagger_slide": {
-   "name": "贴杆滑入",
    "dur_expert": 0.46,
-   "hit_ratio": 0.56
+   "dur_novice": 0.46,
+   "hit_at_expert": 0.258,
+   "hit_at_novice": 0.258,
+   "hit_ratio_expert": 0.56,
+   "hit_ratio_novice": 0.56,
+   "name": "贴杆滑入"
   },
   "dagger_spin": {
-   "name": "旋身双划",
    "dur_expert": 0.6,
-   "hit_ratio": 0.55
+   "dur_novice": 0.6,
+   "hit_at_expert": 0.33,
+   "hit_at_novice": 0.33,
+   "hit_ratio_expert": 0.55,
+   "hit_ratio_novice": 0.55,
+   "name": "旋身双划"
   },
   "dagger_stab": {
-   "name": "双匕交刺",
    "dur_expert": 0.36,
    "dur_novice": 0.46,
-   "hit_ratio": 0.52
+   "hit_at_expert": 0.187,
+   "hit_at_novice": 0.239,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "双匕交刺"
   },
   "disengage": {
-   "name": "绕腕刺",
    "dur_expert": 0.44,
-   "hit_ratio": 0.5
+   "dur_novice": 0.44,
+   "hit_at_expert": 0.22,
+   "hit_at_novice": 0.22,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "绕腕刺"
   },
   "do": {
-   "name": "胴",
    "dur_expert": 0.66,
    "dur_novice": 0.82,
-   "hit_ratio": 0.54
+   "hit_at_expert": 0.356,
+   "hit_at_novice": 0.443,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "胴"
   },
   "feint": {
-   "name": "虚招",
    "dur_expert": 0.38,
-   "hit_at": 99.0
+   "dur_novice": 0.38,
+   "hit_at_expert": 99.0,
+   "hit_at_novice": 99.0,
+   "hit_ratio_expert": null,
+   "hit_ratio_novice": null,
+   "name": "虚招",
+   "note": "feint: no hit frame (hit_at sentinel 99)"
   },
   "fence_flunge": {
-   "name": "飞身刺",
    "dur_expert": 0.58,
-   "hit_ratio": 0.58
+   "dur_novice": 0.58,
+   "hit_at_expert": 0.336,
+   "hit_at_novice": 0.336,
+   "hit_ratio_expert": 0.58,
+   "hit_ratio_novice": 0.58,
+   "name": "飞身刺"
   },
   "fence_remise": {
-   "name": "连续刺",
    "dur_expert": 0.42,
-   "hit_ratio": 0.5
+   "dur_novice": 0.42,
+   "hit_at_expert": 0.21,
+   "hit_at_novice": 0.21,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "连续刺"
   },
   "great_earthsplit": {
-   "name": "裂地横扫",
    "dur_expert": 0.92,
-   "hit_ratio": 0.56
+   "dur_novice": 0.92,
+   "hit_at_expert": 0.515,
+   "hit_at_novice": 0.515,
+   "hit_ratio_expert": 0.56,
+   "hit_ratio_novice": 0.56,
+   "name": "裂地横扫"
   },
   "great_mordhau": {
-   "name": "剑柄锤击",
    "dur_expert": 0.52,
-   "hit_ratio": 0.52
+   "dur_novice": 0.52,
+   "hit_at_expert": 0.27,
+   "hit_at_novice": 0.27,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "剑柄锤击"
   },
   "halfsword": {
-   "name": "半剑刺",
    "dur_expert": 0.5,
-   "hit_ratio": 0.52
+   "dur_novice": 0.5,
+   "hit_at_expert": 0.26,
+   "hit_at_novice": 0.26,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "半剑刺"
   },
   "iaido": {
-   "name": "居合",
    "dur_expert": 0.72,
-   "hit_ratio": 0.52
+   "dur_novice": 0.72,
+   "hit_at_expert": 0.374,
+   "hit_at_novice": 0.374,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "居合"
   },
   "katana_kesa": {
-   "name": "袈裟斩",
    "dur_expert": 0.74,
-   "hit_ratio": 0.56
+   "dur_novice": 0.74,
+   "hit_at_expert": 0.414,
+   "hit_at_novice": 0.414,
+   "hit_ratio_expert": 0.56,
+   "hit_ratio_novice": 0.56,
+   "name": "袈裟斩"
   },
   "katana_suriage": {
-   "name": "摺上打手",
    "dur_expert": 0.4,
-   "hit_ratio": 0.5
+   "dur_novice": 0.4,
+   "hit_at_expert": 0.2,
+   "hit_at_novice": 0.2,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "摺上打手"
   },
   "kick": {
-   "name": "飞身踢",
    "dur_expert": 0.8,
-   "hit_at": 0.46
+   "dur_novice": 0.8,
+   "hit_at_expert": 0.46,
+   "hit_at_novice": 0.46,
+   "hit_ratio_expert": 0.575,
+   "hit_ratio_novice": 0.575,
+   "name": "飞身踢"
   },
   "kiriotoshi": {
-   "name": "切落",
    "dur_expert": 0.56,
-   "hit_ratio": 0.54
+   "dur_novice": 0.56,
+   "hit_at_expert": 0.302,
+   "hit_at_novice": 0.302,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "切落"
   },
   "kote": {
-   "name": "小手",
    "dur_expert": 0.44,
    "dur_novice": 0.58,
-   "hit_ratio": 0.5
+   "hit_at_expert": 0.22,
+   "hit_at_novice": 0.29,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "小手"
   },
   "men": {
-   "name": "面",
    "dur_expert": 0.62,
    "dur_novice": 0.78,
-   "hit_ratio": 0.52
+   "hit_at_expert": 0.322,
+   "hit_at_novice": 0.406,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "面"
   },
   "overhead": {
-   "name": "屋顶劈",
    "dur_expert": 0.64,
-   "hit_ratio": 0.54
+   "dur_novice": 0.64,
+   "hit_at_expert": 0.346,
+   "hit_at_novice": 0.346,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "屋顶劈"
   },
   "ox": {
-   "name": "牛式突刺",
-   "dur_expert": 0.52,
-   "hit_ratio": 0.5
+   "dur_expert": 0.46,
+   "dur_novice": 0.46,
+   "hit_at_expert": 0.23,
+   "hit_at_novice": 0.23,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "牛式突刺"
   },
   "pommel": {
-   "name": "剑柄击",
-   "dur_expert": 0.5,
-   "hit_ratio": 0.52
+   "dur_expert": 0.44,
+   "dur_novice": 0.44,
+   "hit_at_expert": 0.229,
+   "hit_at_novice": 0.229,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "剑柄击"
   },
   "shield_bash": {
-   "name": "盾击",
    "dur_expert": 0.5,
-   "hit_ratio": 0.48
+   "dur_novice": 0.5,
+   "hit_at_expert": 0.24,
+   "hit_at_novice": 0.24,
+   "hit_ratio_expert": 0.48,
+   "hit_ratio_novice": 0.48,
+   "name": "盾击"
   },
   "shield_charge": {
-   "name": "盾墙冲锋",
    "dur_expert": 0.85,
-   "hit_ratio": 0.62
+   "dur_novice": 0.85,
+   "hit_at_expert": 0.527,
+   "hit_at_novice": 0.527,
+   "hit_ratio_expert": 0.62,
+   "hit_ratio_novice": 0.62,
+   "name": "盾墙冲锋"
   },
   "shield_hook": {
-   "name": "勾盾开门",
    "dur_expert": 0.48,
-   "hit_ratio": 0.5
+   "dur_novice": 0.48,
+   "hit_at_expert": 0.24,
+   "hit_at_novice": 0.24,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "勾盾开门"
   },
   "shield_wall_counter": {
-   "name": "盾墙反推",
    "dur_expert": 0.78,
-   "hit_ratio": 0.54
+   "dur_novice": 0.78,
+   "hit_at_expert": 0.421,
+   "hit_at_novice": 0.421,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "盾墙反推"
   },
   "shield_whirl": {
-   "name": "回旋砍",
    "dur_expert": 0.85,
-   "hit_ratio": 0.52
+   "dur_novice": 0.85,
+   "hit_at_expert": 0.442,
+   "hit_at_novice": 0.442,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "回旋砍"
   },
   "slash": {
-   "name": "横斩",
    "dur_expert": 0.58,
-   "hit_ratio": 0.52
+   "dur_novice": 0.58,
+   "hit_at_expert": 0.302,
+   "hit_at_novice": 0.302,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "横斩"
   },
   "spear_dragon": {
-   "name": "毒龙出洞",
    "dur_expert": 0.72,
-   "hit_ratio": 0.58
+   "dur_novice": 0.72,
+   "hit_at_expert": 0.418,
+   "hit_at_novice": 0.418,
+   "hit_ratio_expert": 0.58,
+   "hit_ratio_novice": 0.58,
+   "name": "毒龙出洞"
   },
   "spear_feint": {
-   "name": "虚实刺",
    "dur_expert": 0.5,
-   "hit_ratio": 0.62
+   "dur_novice": 0.5,
+   "hit_at_expert": 0.31,
+   "hit_at_novice": 0.31,
+   "hit_ratio_expert": 0.62,
+   "hit_ratio_novice": 0.62,
+   "name": "虚实刺"
   },
   "spear_flower": {
-   "name": "抖枪花",
    "dur_expert": 0.78,
-   "hit_ratio": 0.6
+   "dur_novice": 0.78,
+   "hit_at_expert": 0.468,
+   "hit_at_novice": 0.468,
+   "hit_ratio_expert": 0.6,
+   "hit_ratio_novice": 0.6,
+   "name": "抖枪花"
   },
   "spear_lanna": {
-   "name": "拦拿扎",
    "dur_expert": 0.62,
-   "hit_ratio": 0.58
+   "dur_novice": 0.62,
+   "hit_at_expert": 0.36,
+   "hit_at_novice": 0.36,
+   "hit_ratio_expert": 0.58,
+   "hit_ratio_novice": 0.58,
+   "name": "拦拿扎"
   },
   "spear_return": {
-   "name": "回马枪",
    "dur_expert": 1.05,
-   "hit_at": 0.7
+   "dur_novice": 1.05,
+   "hit_at_expert": 0.7,
+   "hit_at_novice": 0.7,
+   "hit_ratio_expert": 0.667,
+   "hit_ratio_novice": 0.667,
+   "name": "回马枪"
   },
   "spear_ring": {
-   "name": "绕环连扎",
    "dur_expert": 0.72,
-   "hit_ratio": 0.58
+   "dur_novice": 0.72,
+   "hit_at_expert": 0.418,
+   "hit_at_novice": 0.418,
+   "hit_ratio_expert": 0.58,
+   "hit_ratio_novice": 0.58,
+   "name": "绕环连扎"
   },
   "spear_sweep": {
-   "name": "扫杆",
    "dur_expert": 0.66,
-   "hit_ratio": 0.54
+   "dur_novice": 0.66,
+   "hit_at_expert": 0.356,
+   "hit_at_novice": 0.356,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "扫杆"
   },
   "spear_thrust": {
-   "name": "中平刺",
    "dur_expert": 0.56,
-   "hit_ratio": 0.52
+   "dur_novice": 0.56,
+   "hit_at_expert": 0.291,
+   "hit_at_novice": 0.291,
+   "hit_ratio_expert": 0.52,
+   "hit_ratio_novice": 0.52,
+   "name": "中平刺"
   },
   "spear_trip": {
-   "name": "绊杆扫腿",
    "dur_expert": 0.6,
-   "hit_ratio": 0.54
+   "dur_novice": 0.6,
+   "hit_at_expert": 0.324,
+   "hit_at_novice": 0.324,
+   "hit_ratio_expert": 0.54,
+   "hit_ratio_novice": 0.54,
+   "name": "绊杆扫腿"
   },
   "thrust": {
-   "name": "直刺",
    "dur_expert": 0.52,
-   "hit_ratio": 0.5
+   "dur_novice": 0.52,
+   "hit_at_expert": 0.26,
+   "hit_at_novice": 0.26,
+   "hit_ratio_expert": 0.5,
+   "hit_ratio_novice": 0.5,
+   "name": "直刺"
   },
   "tsubame": {
-   "name": "燕返",
    "dur_expert": 0.78,
-   "hit_ratio": 0.62
+   "dur_novice": 0.78,
+   "hit_at_expert": 0.484,
+   "hit_at_novice": 0.484,
+   "hit_ratio_expert": 0.62,
+   "hit_ratio_novice": 0.62,
+   "name": "燕返"
   },
   "whirl": {
-   "name": "旋风斩",
    "dur_expert": 0.85,
-   "hit_ratio": 0.55
+   "dur_novice": 0.85,
+   "hit_at_expert": 0.468,
+   "hit_at_novice": 0.468,
+   "hit_ratio_expert": 0.55,
+   "hit_ratio_novice": 0.55,
+   "name": "旋风斩"
   },
   "wild": {
-   "name": "乱挥",
    "dur_expert": 0.72,
-   "hit_at": 0.4
+   "dur_novice": 0.72,
+   "hit_at_expert": 0.4,
+   "hit_at_novice": 0.4,
+   "hit_ratio_expert": 0.556,
+   "hit_ratio_novice": 0.556,
+   "name": "乱挥"
   }
- },
- "note": "greatsword heavy acts dur*1.08 hit_ratio 0.60; counter dur/hit *0.68 style1 else *0.82 (legacy rules, unchanged)"
+ }
 }
