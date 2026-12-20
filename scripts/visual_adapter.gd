@@ -55,6 +55,20 @@ const ROCKET_BONE := {
 # 拇指侧 game右(解剖L)=-Z / game左(解剖R)=+Z。映射到权威 pron 帧:
 # 手指->-Y(武器轴向), 拇指侧->旧手拇指侧, 得 C 两手相同 (见推导)。
 const ROCKET_HAND_CALIB := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3(1, 0, 0))
+# 批量对应 (Hao 2026-12-20): 身份/性别对号入座, 不乱配。
+# 主角男警 / 队友女警 / 匪徒高手军人男 / 匪徒新手平民男18 /
+# 商贩平民女 / 守卫军人女 / 工人建筑工 / 医生 / 平民男04。
+const ROCKET_MODELS := {
+	"rocket_police": "Police_Male_02",
+	"rocket_police_f": "Police_Female_01",
+	"rocket_military": "Military_Male_01",
+	"rocket_military_f": "Military_Female_01",
+	"rocket_civilian": "Male_Adult_04",
+	"rocket_civilian18": "Male_Adult_18",
+	"rocket_civilian_f": "Female_Adult_04",
+	"rocket_medical": "Medical_Male_01",
+	"rocket_construction": "Construction_Male_01",
+}
 
 # Issue #8 PBR: 真实 CC0 素材 (ambientCG/Poly Haven 1K, 见 assets/pbr/SOURCES.md)。
 # 按部位分材质, 不再共用 chest AI 图整贴; 势力色仅 tint 涂漆甲/布料。
@@ -373,9 +387,15 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 		body_type = "v3male" if "--v3-body" in OS.get_cmdline_user_args() \
 			else ("v4male" if "--v4-body" in OS.get_cmdline_user_args() \
 			else "rocket_police")
-	is_rocket = body_type == "rocket_police"
+	elif not ROCKET_MODELS.has(body_type) \
+			and not ("--legacy-body" in OS.get_cmdline_user_args()):
+		# 批量对应默认 (main 未显式传身份时): 队友女警/敌人军人男/
+		# NPC 平民女; 显式 rocket_* 由 main 按身份传入, 不在此乱配。
+		body_type = "rocket_police_f" if role == "npc" and body == "female" \
+			else ("rocket_military" if role == "enemy" else body_type)
+	is_rocket = ROCKET_MODELS.has(body_type)
 	bone_map = ROCKET_BONE if is_rocket else BONE
-	var model_path := "res://assets/models/rocketbox/Police_Male_02.glb" \
+	var model_path: String = "res://assets/models/rocketbox/" + str(ROCKET_MODELS[body_type]) + ".glb" \
 		if is_rocket else "res://assets/models/Body_" + body_type + ".glb"
 	print("[visual] role=", role, " body=", body_type, " model=", model_path)
 	var inst: Node3D = load(model_path).instantiate()
@@ -453,7 +473,7 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	inst.scale = Vector3.ONE # 体型差异在独立模型内, 不缩放 (IK 坐标空间根修)
 	_add_role_accessories()
 	# 默认套装突出体型辨识: 女轻装露脸发 / 强壮重甲 / 标准男标准甲
-	set_equipment(1 if body_type in ["female", "v3male", "v4male", "rocket_police"] else (2 if body_type == "strong" else 0))
+	set_equipment(1 if body_type in ["female", "v3male", "v4male"] or is_rocket else (2 if body_type == "strong" else 0))
 	_hide_legacy_body(f)
 
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
@@ -485,7 +505,18 @@ func _add_role_accessories() -> void:
 	var box := BoxMesh.new(); box.size = Vector3.ONE
 	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
 	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
-	if role == "player" and body_type in ["v3male", "v4male", "rocket_police"]:
+	if is_rocket:
+		# 势力小旗贴: 蓝=军团(主角/女警队友) 红=蛮族(匪徒), 城镇中立无贴
+		var fac := Color(0.15, 0.45, 1.0) if body_type in ["rocket_police", "rocket_police_f"] \
+			else (Color(0.9, 0.16, 0.10) if body_type in ["rocket_military", "rocket_civilian18"] else Color.TRANSPARENT)
+		if fac.a > 0.0:
+			var fm := StandardMaterial3D.new()
+			fm.albedo_color = fac
+			fm.emission_enabled = true
+			fm.emission = fac
+			fm.emission_energy_multiplier = 0.7
+			mk.call(chest_att, box, fm, Vector3(0.17, 0.16, 0.145), Vector3.ZERO, Vector3(0.10, 0.07, 0.016))
+	elif role == "player" and body_type in ["v3male", "v4male"]:
 		pass # 样板露脸发, 不加天线/额条/不对称肩盒
 	elif role == "player":
 		mk.call(head_att, cyl, dark, Vector3(-0.11, 0.30, -0.03), Vector3(0, 0, 0.16), Vector3(0.016, 0.30, 0.016))

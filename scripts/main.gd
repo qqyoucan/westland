@@ -119,6 +119,7 @@ var pbr_phase := -1
 var pbr_t := 0.0
 var pbr_frames := 0
 var pbr_saved_mats := {}
+var p0_demo := false # P0: 死亡->触屏重生->移动->战斗 x20 + 六武器
 var milestone_demo := false # 里程碑验收: #3/#5/#4/#6 综合录制 # 五项根修验证：贴图/标识环/重生/武器贴皮/关节 # 人物 UV 化对比：五势力并排正面/侧面/背面+真实战斗（改前/改后同机位）
 var multi_started := false
 var multi_frames := 0
@@ -228,7 +229,7 @@ const ACT_NAMES := {"men": "面", "kote": "小手", "do": "胴", "wild": "乱挥
 # 武器：0太刀 1双手剑（剑道） 2单手剑 3剑盾（骑士） 4匕首（闪避连击）
 # 5长矛（双手持杆/花枪/拉距）
 const WEAPON_NAMES := ["太刀", "双手剑", "单手剑", "剑盾", "双匕首", "长矛"]
-const DAGGER_STANCES := ["右前左腰", "左前右腰", "右探左蓄", "左前旋刀"]
+const DAGGER_STANCES := ["左前右后", "右前左腰", "右探左蓄", "左前旋刀"]
 const SPEAR_STANCES := ["中平枪", "拦拿架势", "花枪绕环", "拖枪回马"]
 const FENCING_STANCES := ["实战姿势", "弓步前压", "高位指喉", "低位指腹"]
 const KNIGHT_STANCES := ["犁式", "牛式", "屋顶式", "尾式", "愚者式",
@@ -329,7 +330,8 @@ var visual_adapters := {} # Fighter -> VisualAdapter
 var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
 var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
 var integrated_demo := false # 原版玩法+新美术整合验收录制
-var idle_demo := false # Issue #9 idle 重做 + 夜晚/遮挡/地面验收录制
+var idle_demo := false
+var rocket_all_demo := false # Rocketbox 9 模型全员同框验收 # Issue #9 idle 重做 + 夜晚/遮挡/地面验收录制
 var buildings_demo := false # Issue #8 建筑整改验收: 三栋+灰模+遮挡/碰撞/导航/真战斗
 var nav_demo := false # Issue #1 分层导航验收: raycast 点击 地面->楼梯->露台->屋顶->地面 + 战斗回归
 var _glb_mat_cache := {} # 源材质 -> 去重副本 (遮挡材质不再逐面复制)
@@ -466,6 +468,8 @@ class Fighter:
 	var slow_t := 0.0 # 割腱/绊杆减速剩余时间（移速与出手节奏下降）
 	var retarget_t := 0.0 # 多人目标重选计时
 	var display_name := ""
+	var visual_root: Node3D # P0: 死亡倒地只转此视觉节点, Fighter 根永不俯仰/横滚
+	var ring_inst: MeshInstance3D # 脚环挂根节点, 死亡/重生保持贴地
 	var hips: Node3D
 	var torso: Node3D
 	var head: Node3D
@@ -1247,8 +1251,12 @@ func _ready() -> void:
 	integrated_demo = "--integrated-demo" in args
 	nav_demo = "--nav-demo" in args
 	idle_demo = "--idle-demo" in args
+	rocket_all_demo = "--rocket-all-demo" in args
+	if rocket_all_demo:
+		battle_mode = 2 # 2v2: 主角+女警队友 vs 军人/平民匪徒, +5 城镇 NPC = 9 人
 	buildings_demo = "--buildings-demo" in args
 	grip_audit_demo = "--grip-audit-demo" in args
+	p0_demo = "--p0-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args)
@@ -1263,7 +1271,7 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or buildings_demo or grip_audit_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1322,7 +1330,9 @@ func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
 	var coat := Color(0.13, 0.16, 0.28) if master else Color(0.40, 0.24, 0.13)
 	if idx == 1:
 		coat = coat.lightened(0.18)
-	var e := _make_fighter(false, nm, coat, Color(0.20, 0.16, 0.12), COL.skin2, lvl)
+	# Rocketbox 对应: 高手=军人男(退伍匪首) / 新手=平民男18(街头匪徒)
+	var e := _make_fighter(false, nm, coat, Color(0.20, 0.16, 0.12), COL.skin2, lvl,
+		"rocket_military" if master else "rocket_civilian18")
 	e.team = 1
 	e.position = pos
 	e.rotation.y = 2.6
@@ -1354,7 +1364,7 @@ func _spawn_enemy() -> void:
 	if battle_mode >= 1: # 1v2 / 2v2 第二名敌人
 		enemy2 = _make_enemy_fighter(1, Vector3(6.4, 0, 0.8))
 	if battle_mode == 2: # 2v2 队友 AI（我方，武器/打法轮换）
-		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill)
+		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "rocket_police_f")
 		ally.team = 0
 		ally.position = Vector3(-6.2, 0, 4.2)
 		ally.rotation.y = -0.6
@@ -1375,10 +1385,13 @@ func _spawn_enemy() -> void:
 ## Issue #6 城镇生活 NPC: 商贩守摊/守卫巡逻城门/工人在金属区往返,
 ## 目的性作息 (走动-停留), 不参战、不进 fighters、不显示头顶系统标签。
 func _build_town_npcs() -> void:
+	# Rocketbox 对应: 商贩平民女/守卫军人女/工人建筑工/医生/平民男
 	var specs := [
-		["商贩", Vector3(-8.0, 0, -4.0), Vector3(-11.0, 0, -7.0), 0.9, 6.0],
-		["守卫", Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5), 1.25, 2.5],
-		["工人", Vector3(9.0, 0, 7.0), Vector3(13.0, 0, 4.0), 1.1, 4.0],
+		["商贩", Vector3(-8.0, 0, -4.0), Vector3(-11.0, 0, -7.0), 0.9, 6.0, "rocket_civilian_f"],
+		["守卫", Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5), 1.25, 2.5, "rocket_military_f"],
+		["工人", Vector3(9.0, 0, 7.0), Vector3(13.0, 0, 4.0), 1.1, 4.0, "rocket_construction"],
+		["医生", Vector3(-9.5, 0, 3.5), Vector3(-6.5, 0, 7.5), 1.0, 5.0, "rocket_medical"],
+		["平民", Vector3(7.5, 0, -6.0), Vector3(11.0, 0, -3.0), 1.05, 4.5, "rocket_civilian"],
 	]
 	for spec in specs:
 		var f := _make_fighter(false, spec[0], Color(0.30, 0.28, 0.22),
@@ -1401,8 +1414,8 @@ func _build_town_npcs() -> void:
 			visual_adapters[f].queue_free()
 			visual_adapters.erase(f)
 			var va = VisualAdapter.new()
-			f.add_child(va)
-			va.setup(f, "npc", ["female", "male", "strong"][town_npcs.size() % 3])
+			f.visual_root.add_child(va)
+			va.setup(f, "npc", spec[5])
 			visual_adapters[f] = va
 		town_npcs.append({"f": f, "a": spec[1], "b": spec[2], "to_b": true,
 			"wait": rng.randf_range(0.5, 2.0), "speed": spec[3],
@@ -1433,9 +1446,12 @@ func _update_town_npcs(delta: float) -> void:
 		if f.state == "idle":
 			f.gait_vel = Vector3.ZERO
 		_collide_buildings(f) # Hao 追加: 生活 NPC 同样不穿建筑/摊位
-		_pose(f, delta)
-		if visual_adapters.has(f):
-			visual_adapters[f].update_from_fighter(f)
+		# 远 NPC 降动画频率: >18m 每 3 帧更新姿态/蒙皮 (位置仍逐帧)
+		var far_npc := player and f.global_position.distance_to(player.global_position) > 18.0
+		if not far_npc or Engine.get_process_frames() % 3 == town_npcs.find(n) % 3:
+			_pose(f, delta * (3.0 if far_npc else 1.0))
+			if visual_adapters.has(f):
+				visual_adapters[f].update_from_fighter(f)
 		_update_weapon_carry(f, delta)
 		if f.blob and f.blob.visible:
 			f.blob.global_position = Vector3(f.global_position.x, f.nav_y + 0.06, f.global_position.z)
@@ -3325,6 +3341,47 @@ func _b_trim(b: Dictionary, x0: float, x1: float, zf: float, ys: Array) -> void:
 		_bx(b, "concrete", Vector3(x1 - x0 + 0.10, 0.13, 0.34),
 			Vector3((x0 + x1) * 0.5, float(y), zf - 0.04), Color(0.68, 0.68, 0.66))
 
+## buildings2 立面风化/线缆细节 (全并入既有材质批, 零新增 draw call):
+## 雨痕条 (檐下/窗下水渍, vc 薄片贴墙)、垂落线缆 (分段下垂管线+
+## 接线盒/绝缘子)、檐口滴水边+落水管弯头、补丁钢板+铆钉行。
+## 只用几何+既有 PBR/vc, 禁整图。front_z=前墙外皮, top=檐口高。
+func _b_weather(b: Dictionary, x0: float, x1: float, front_z: float,
+		top: float, seed_off: float) -> void:
+	# 檐口滴水边 (突出 0.10 的金属压边, 雨水不贴墙)
+	_bx(b, "rusty_metal", Vector3(x1 - x0 + 0.24, 0.07, 0.30),
+		Vector3((x0 + x1) * 0.5, top + 0.02, front_z + 0.02),
+		Color(0.84, 0.80, 0.76))
+	# 雨痕: 檐下长短不一的深色水渍条 (贴墙 0.02, 不穿窗洞区由种子错开)
+	for i in 7:
+		var fx := x0 + (x1 - x0) * (float(i) + 0.5) / 7.0 + sin(seed_off + i * 2.3) * 0.22
+		var ln := 0.55 + 0.45 * absf(sin(seed_off * 1.7 + i * 1.31))
+		_bx(b, "vc", Vector3(0.13 + 0.05 * absf(cos(i * 1.9 + seed_off)), ln, 0.025),
+			Vector3(fx, top - ln * 0.5 - 0.04, front_z + 0.015),
+			Color(0.16, 0.17, 0.15))
+	# 垂落线缆: 两端固定点间 5 段下垂折线 + 接线盒 + 绝缘子
+	var cy := top - 0.55
+	var prev := Vector3(x0 + 0.35, cy, front_z + 0.16)
+	for i in range(1, 6):
+		var u := float(i) / 5.0
+		var pt := Vector3(lerpf(x0 + 0.35, x1 - 0.35, u),
+			cy - sin(u * PI) * 0.34, front_z + 0.16)
+		_bpipe(b, prev, pt, 0.016, "vc", Color(0.07, 0.07, 0.08))
+		prev = pt
+	for ex in [x0 + 0.35, x1 - 0.35]:
+		_bx(b, "painted_metal", Vector3(0.22, 0.30, 0.12),
+			Vector3(ex, cy + 0.05, front_z + 0.08), Color(0.80, 0.82, 0.80))
+		_bcyl(b, "vc", 0.035, 0.09, Vector3(ex, cy - 0.14, front_z + 0.14),
+			Color(0.55, 0.50, 0.44), Vector3.ZERO, 8)
+	# 补丁钢板 (锈板盖破损墙面) + 四角铆钉
+	var px := lerpf(x0, x1, 0.5 + 0.28 * sin(seed_off))
+	_bx(b, "rusty_metal", Vector3(0.85, 1.05, 0.045),
+		Vector3(px, 1.55, front_z + 0.03), Color(0.88, 0.84, 0.80),
+		Vector3(0, 0, 0.02 * sin(seed_off * 3.0)))
+	for dx in [-0.36, 0.36]:
+		for dy in [-0.44, 0.44]:
+			_bsph(b, "bare_steel", 0.028, Vector3(px + dx, 1.55 + dy, front_z + 0.06),
+				Color(0.42, 0.42, 0.40), Vector3.ONE, 6)
+
 ## ---- 义体诊所: 二层退台 + 东侧屋顶露台 + 青色十字/招牌 + 大玻璃门面
 func _build_clinic() -> void:
 	var b := _b_begin("clinic", Vector3(-12.3, 0, -6.2), 0.35, {
@@ -3427,6 +3484,18 @@ func _build_clinic() -> void:
 	for sx in [-1.0, 1.0]:
 		_bx(b, "bare_steel", Vector3(0.06, 0.46, 0.38),
 			Vector3(-2.35 + sx * 0.62, 0.23, 2.85), Color(0.34, 0.35, 0.34))
+	_b_weather(b, -3.1, 3.1, 2.40, 3.02, 1.3) # 雨痕/线缆/补丁 (诊所)
+	# 入口无障碍坡道扶手 (几何管) + 门侧氧气瓶组 (诊所辨识)
+	for sx in [-1.0, 1.0]:
+		_bpipe(b, Vector3(-0.90 + sx * 0.95, 0.55, 3.35),
+			Vector3(-0.90 + sx * 0.95, 0.85, 2.55), 0.028)
+		_bcyl(b, "bare_steel", 0.024, 0.55, Vector3(-0.90 + sx * 0.95, 0.28, 3.35),
+			Color(0.40, 0.41, 0.40), Vector3.ZERO, 8)
+	for i in 3:
+		_bcyl(b, "painted_metal", 0.11, 0.78, Vector3(2.95 - i * 0.26, 0.39, 2.62),
+			Color(0.72, 0.88, 0.86), Vector3.ZERO, 12)
+		_bcyl(b, "bare_steel", 0.045, 0.12, Vector3(2.95 - i * 0.26, 0.84, 2.62),
+			Color(0.55, 0.56, 0.55), Vector3.ZERO, 8)
 	_b_solid(b, Vector3(0, 0, 0), Vector2(3.22, 2.52), 0.0, 6.45)
 	_b_solid(b, Vector3(2.75, 0, 2.95), Vector2(0.42, 0.42), 0.0, 1.1)
 	_b_solid(b, Vector3(-2.80, 0, 2.90), Vector2(0.36, 0.36), 0.0, 0.9)
@@ -3561,6 +3630,17 @@ func _build_tavern() -> void:
 		_bcyl(b, "vc", 0.045, 0.44, sp + Vector3(0, 0.22, 0), timber,
 			Vector3.ZERO, 8)
 	_b_crate(b, Vector3(-3.35, 0, 1.15), 0.58, 0.4)
+	_b_weather(b, -3.0, 3.0, 2.30, 2.92, 4.1) # 雨痕/线缆/补丁 (酒馆石墙)
+	# 坡屋顶瓦楞脊线 (沿坡面横条, 锈板分片感) + 檐沟落水
+	for i in 5:
+		var u := float(i) / 4.0
+		_bx(b, "rusty_metal", Vector3(6.92, 0.05, 0.10),
+			Vector3(0, lerpf(5.92, 7.30, u), lerpf(2.72, 0.18, u)),
+			Color(0.78, 0.74, 0.70), Vector3(0.50, 0, 0))
+	_bpipe(b, Vector3(-3.30, 5.95, 2.85), Vector3(3.30, 5.95, 2.85), 0.055,
+		"rusty_metal", Color(0.82, 0.78, 0.74)) # 檐沟
+	_bpipe(b, Vector3(3.30, 5.95, 2.85), Vector3(3.30, 0.25, 2.85), 0.045,
+		"rusty_metal", Color(0.82, 0.78, 0.74)) # 落水管
 	_b_solid(b, Vector3(0, 0, 0.1), Vector2(3.15, 2.55), 0.0, 5.9)
 	_b_solid(b, Vector3(3.55, 0, 0.3), Vector2(0.55, 2.35), 0.0, 3.15)
 	_b_solid(b, Vector3(-2.35, 0, 3.10), Vector2(0.75, 0.42), 0.0, 0.9)
@@ -3682,6 +3762,19 @@ func _build_residential() -> void:
 	for sx in [-1.0, 1.0]:
 		_bx(b, "bare_steel", Vector3(0.06, 0.46, 0.36),
 			Vector3(0.55 + sx * 0.55, 0.23, 2.78), Color(0.34, 0.36, 0.38))
+	_b_weather(b, -2.8, 2.8, 2.20, 5.36, 7.7) # 雨痕/线缆/补丁 (居民楼)
+	# 二层晾衣第二线 + 阳台滴水边 + 信箱组 (生活气息几何)
+	_bpipe(b, Vector3(-2.55, 4.72, 3.10), Vector3(-1.05, 4.72, 3.10), 0.012)
+	_bx(b, "fabric", Vector3(0.38, 0.55, 0.03), Vector3(-2.28, 4.42, 3.10),
+		Color(0.50, 0.56, 0.60), Vector3(-0.05, 0, -0.04))
+	_bx(b, "fabric", Vector3(0.30, 0.44, 0.03), Vector3(-1.72, 4.48, 3.10),
+		Color(0.62, 0.52, 0.40), Vector3(0.04, 0, 0.05))
+	for i in 4:
+		_bx(b, "painted_metal", Vector3(0.26, 0.34, 0.10),
+			Vector3(-1.28 + i * 0.30, 1.45, 2.28),
+			Color(0.78, 0.84, 0.90) if i % 2 == 0 else Color(0.70, 0.76, 0.84))
+		_bx(b, "vc", Vector3(0.18, 0.035, 0.02),
+			Vector3(-1.28 + i * 0.30, 1.54, 2.34), Color(0.10, 0.10, 0.11))
 	_b_solid(b, Vector3(0, 0, 0), Vector2(2.92, 2.32), 0.0, 8.1)
 	_b_solid(b, Vector3(3.27, 0, -0.6), Vector2(0.58, 1.22), 0.0, 5.66)
 	_b_solid(b, Vector3(2.45, 0, 2.75), Vector2(0.42, 0.42), 0.0, 0.65)
@@ -3991,6 +4084,19 @@ func _grip_audit_demo(delta: float) -> void:
 					var dl2 := _ga_palm_axis_dist(player, true)
 					_ga_assert(dl2 <= 0.020, "palm_grip_left_dagger",
 						"left_axis_dist=%.3f" % dl2)
+					# 双匕站位: 左手更靠近敌人 (人物局部 z 更大), 右手贴身后
+					var ll: Vector3 = player.global_transform.inverse() * player.hand_l.global_position
+					var lr: Vector3 = player.global_transform.inverse() * player.hand_r.global_position
+					_ga_assert(ll.z > lr.z + 0.25, "dagger_left_front_right_back",
+						"left_local=%s right_local=%s" % [str(ll.snapped(Vector3.ONE * 0.01)), str(lr.snapped(Vector3.ONE * 0.01))])
+					# 虎口贴柄口: 护手根 (武器 y+0.042) 距掌心 1.5-4cm
+					for blade in [player.sword, player.dagger2]:
+						var guard_w: Vector3 = blade.global_transform * Vector3(0, 0.042, 0)
+						var pron_n: Node3D = player.pron_r if blade == player.sword else player.pron_l
+						var palm_w: Vector3 = pron_n.global_transform * Vector3(0, -0.075, 0.012)
+						var gd := guard_w.distance_to(palm_w)
+						_ga_assert(gd >= 0.015 and gd <= 0.040, "dagger_hukou_guard",
+							"guard_palm=%.3f" % gd)
 				if ga_phase == 3:
 					var palm_l: Vector3 = player.pron_l.global_transform \
 						* Vector3(0, -0.075, 0.012)
@@ -4633,7 +4739,7 @@ func _make_foot(shin: Node3D, boots: Color) -> Node3D:
 	return ankle
 
 func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Color,
-		skill := 1) -> Fighter:
+		skill := 1, model_key := "") -> Fighter:
 	var f := Fighter.new()
 	f.is_player = is_p
 	f.display_name = nm
@@ -4641,11 +4747,14 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	f.sway_seed = rng.randf() * 10.0
 	var coat_lum := (coat.r + coat.g + coat.b) / 3.0
 	coat = coat.lerp(Color(coat_lum, coat_lum, coat_lum), 0.58).darkened(0.28) # 底色中性压暗：UV 件外露处不再蓝/绿纯色块
-	var accent := "cyan" if (is_p or nm == "队友") else ("red" if skill == 1 else "amber")
+	# 势力辨识: 蓝=军团(主角/队友) 红=蛮族(匪徒) 琥珀=城镇中立
+	var accent := "cyan" if (is_p or nm == "队友") else ("amber" if nm in ["商贩", "守卫", "工人", "医生", "平民"] else "red")
 	var accent_c: Color = {"cyan": COL.neon_cyan, "red": COL.neon_red, "amber": COL.neon_amber}[accent]
 	var pants := Color(0.20, 0.20, 0.23) if is_p else Color(0.24, 0.21, 0.19)
 	var boots := Color(0.09, 0.09, 0.10) # 机械战靴
-	f.hips = node3d(f, Vector3(0, 0.96, 0))
+	f.visual_root = node3d(f, Vector3.ZERO)
+	f.visual_root.name = "VisualRoot"
+	f.hips = node3d(f.visual_root, Vector3(0, 0.96, 0))
 	# 腿：大腿一个网格，小腿+靴+脚合并一个网格
 	var ll := _limb(f.hips, Vector3(-0.11, -0.04, 0), 0.085, 0.42, pants, 0.062, 0.42, pants)
 	f.leg_l = ll[0]
@@ -4904,8 +5013,8 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	ring.outer_radius = 0.465
 	ring.rings = 28
 	ring.ring_segments = 6
-	var ring_inst := mi(ring, mat_glow[accent], f, Vector3(0, 0.045, 0)) # 贴地水平环（TorusMesh 默认 XZ 平面）
-	ring_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f.ring_inst = mi(ring, mat_glow[accent], f, Vector3(0, 0.045, 0)) # 脚环挂 Fighter 根 (非 visual_root): 倒地不竖环
+	f.ring_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 血条+名字（共享材质）
 	var bar_root := node3d(f, Vector3(0, 2.02, 0))
 	f.bar_bg = mi(_unit_box(), bar_bg_mat, bar_root, Vector3.ZERO, Vector3.ZERO, Vector3(0.78, 0.085, 0.02))
@@ -4968,10 +5077,10 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	_apply_weapon_carry(f, true) # 出生即收纳，非战斗不持械跑
 	if visual_enabled:
 		var va = VisualAdapter.new()
-		f.add_child(va)
+		f.visual_root.add_child(va)
 		# P1 体型: 玩家标准男 / 队友标准女 / 敌人强壮男 (同骨骼动作兼容)
 		va.setup(f, "player" if is_p else ("npc" if nm == "队友" else "enemy"),
-			"male" if is_p else ("female" if nm == "队友" else "strong"))
+			model_key if model_key != "" else ("male" if is_p else ("female" if nm == "队友" else "strong")))
 		visual_adapters[f] = va
 	return f
 
@@ -5095,9 +5204,10 @@ func _grip_basis(_weapon: int) -> Basis:
 
 ## Issue #10 逐武器握点 (pron 局部): 掌心基准 (0,-0.075,0.012), 长柄武器
 ## 右手靠护手握 (武器原点沿柄轴退向腕), 食指贴护手不留空档; 匕首掌心
-## 略靠柄尾防刃根顶指; 单手剑/长矛后手握柄中。左手握点见双手 IK along。
+## 匕首柄口(护手根+0.042)贴虎口: off=0.016 使护手距掌心2.6cm
+## (食指根/虎口位), 柄尾帽 protrude 掌后4.6cm 不顶腕; 单手剑/长矛后手握柄中。
 func _grip_pos(weapon: int) -> Vector3:
-	var off: float = {0: 0.045, 1: 0.060, 2: 0.008, 3: 0.008, 4: -0.006,
+	var off: float = {0: 0.045, 1: 0.060, 2: 0.008, 3: 0.008, 4: 0.016,
 		5: 0.0}[weapon]
 	return Vector3(0, -0.075 + off, 0.012)
 
@@ -6609,7 +6719,13 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	for key in p:
 		var cur: float = f.pose_cur.get(key, p[key])
 		if key in ["pry", "ply"]:
-			f.pose_cur[key] = cur + angle_difference(cur, float(p[key])) * w
+			var step := angle_difference(cur, float(p[key])) * w
+			# 非出招时旋前角速率钳 6rad/s: 低帧率 w=1 时防一帧翻腕
+			# (待机->拔剑->对峙过渡无腕翻转); 出招/格挡不钳保刃向时钟
+			if f.attack_t < 0.0 and f.react_t < 0.0 and f.guard_t <= 0.0:
+				var cap := 6.0 * maxf(delta, 1.0 / 60.0)
+				step = clampf(step, -cap, cap)
+			f.pose_cur[key] = cur + step
 		else:
 			f.pose_cur[key] = lerpf(cur, float(p[key]), w)
 	if moving: # 摆臂加速跟随双脚相位，防平滑滞后破坏反相协调
@@ -6648,12 +6764,12 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	if two_hand and fighting and f.draw_k > 0.85 and f.recover_t <= 0.0 \
 			and not (f.attack_t >= 0.0 and f.act_kind in ["kick", "wild"]) \
 			and not (f.react_t >= 0.0 and f.react_kind in ["hit", "stumble", "dodge"]):
-		var along := -0.105 if f.weapon == 0 else (-0.12 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.24)) # Issue #10: 左掌落在可用柄区内 (旧 -0.17/-0.20 落出柄尾外悬空)
+		var along := -0.105 if f.weapon == 0 else (-0.10 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.14)) # Issue #10: 左掌落在可用柄区内; 长矛前手0.14 (0.24 超左臂可达, 掌离杆4.7cm 实测)
 		if f.weapon == 5 and f.attack_t >= 0.0:
 			# 长矛突刺：后手送杆，杆身在前手掌中滑动，前手相对握点后移
 			var aa := clampf(f.attack_t / maxf(f.act_dur, 0.01), 0.0, 1.0)
 			var slide := sin(clampf((aa - 0.30) / 0.34, 0.0, 1.0) * PI)
-			along = lerpf(0.24, 0.16, slide) if f.act_kind in ["spear_thrust", "spear_lanna", "spear_ring", "spear_return"] else 0.38
+			along = lerpf(0.14, 0.08, slide) if f.act_kind in ["spear_thrust", "spear_lanna", "spear_ring", "spear_return"] else 0.20
 		if f.kamae == 2 and f.attack_t < 0.0 and f.weapon == 0:
 			along += 0.035 # 下段手位低、左臂够不到柄尾，握距收窄贴柄优先
 		var target: Vector3 = f.sword.global_position \
@@ -6748,7 +6864,7 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		var palm_r: Vector3 = f.pron_r.global_transform * Vector3(0, -0.075, 0.012)
 		var palm_l: Vector3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
 		var grip_d := palm_r.distance_to(palm_l)
-		var grip_target: Vector3 = f.sword.global_position + f.sword.global_transform.basis.y.normalized() * 0.24
+		var grip_target: Vector3 = f.sword.global_position + f.sword.global_transform.basis.y.normalized() * 0.14
 		if palm_l.distance_to(grip_target) > spear_grip_target_max:
 			spear_grip_target_max = palm_l.distance_to(grip_target)
 			if demo:
@@ -6768,16 +6884,20 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		fence_hand_n += 1
 	_apply_gait(f, delta, p, advance_gait) # 落脚点钉地 IK 覆盖腿/脚（根治滑行）
 	_update_trail(f, delta)
-	if f.state == "dead":
-		var k := clampf(f.dead_t / 0.7, 0.0, 1.0)
-		f.rotation.x = -PI / 2.0 * k * 0.94
-		f.position.y = f.nav_y + 0.16 * k # Issue #1 倒在支撑面高度 (屋顶死不穿楼)
-	else:
-		# Issue #3 防御: 根俯仰/横滚只属于死亡倒地, 活人每帧归零,
-		# 任何重生入口漏清都不会再横躺 (朝向 rotation.y 不动)
-		f.rotation.x = 0.0
-		f.rotation.z = 0.0
-		f.position.y = f.nav_y # Issue #1 根高度=支撑面 (地面/楼梯/露台/屋顶)
+	# P0 根修: Fighter 根永不俯仰/横滚 (碰撞/导航/脚环/朝向只认根
+	# yaw+位置); 死亡倒地只旋转独立 visual_root (身体/武器/骨骼模型),
+	# 脚环/血条/blob 挂根保持贴地。重生只需 visual_root 归零。
+	f.rotation.x = 0.0
+	f.rotation.z = 0.0
+	f.position.y = f.nav_y # 根高度=支撑面 (地面/楼梯/露台/屋顶)
+	if f.visual_root:
+		if f.state == "dead":
+			var k := clampf(f.dead_t / 0.7, 0.0, 1.0)
+			f.visual_root.rotation = Vector3(-PI / 2.0 * k * 0.94, 0, 0)
+			f.visual_root.position.y = 0.16 * k # 倒在支撑面高度
+		else:
+			f.visual_root.rotation = Vector3.ZERO
+			f.visual_root.position.y = 0.0
 
 ## 刃光拖尾更新：刃速够快才采样历史刃段，条带 alpha 头浓尾淡；
 ## 淡（峰值 0.15，匕首 0.11）、短（寿命 0.15s），不廉价不糊屏。
@@ -7030,12 +7150,15 @@ func _greatsword_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: flo
 ## 前手臂+前臂+腕总转角≈-1.72 刃平指前方；腰手收拳腰侧刃仍朝前
 ## （突袭上挑一触即发），pry/ply=π 双刃口朝上。重心低、碎步 S 形。
 func _dagger_stance(idx: int) -> Dictionary:
+	# Hao 2026-12-20 双匕站位: 左手更靠近敌人 (前手封线探距)、右手
+	# 更靠近自己 (后手腰侧蓄势待发) 为默认主架势 0; 1 为换手变式,
+	# 2 右探为环绕变式, 3 左前旋刀。快速进攻招收势回 0 (见 act 表)。
 	match idx:
-		1: # 左前右腰：左拳胸前刃指敌喉封中线，右拳收右腰蓄势
-			return {"tx": 0.18, "ty": 0.16, "tz": -0.04, "hx": -0.06, "hy2": -0.10, "hy": -0.045,
-				"alx": -1.08, "alz": 0.28, "flx": -0.52, "wlx": -0.15, "ply": PI,
-				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.15, "pry": PI,
-				"llx": -0.40, "lrx": 0.42, "slx": 0.34, "srx": 0.52}
+		1: # 右前左腰 (换手变式): 右拳身前刃低指敌腹, 左拳收左腰
+			return {"tx": 0.30, "ty": -0.20, "tz": 0.0, "hx": -0.12, "hy2": 0.20, "hy": -0.070,
+				"arx": -0.95, "arz": 0.26, "frx": -0.62, "wrx": -0.15, "pry": PI,
+				"alx": -0.30, "alz": -0.42, "flx": -1.25, "wlx": -0.15, "ply": PI,
+				"llx": -0.52, "lrx": 0.56, "slx": 0.40, "srx": 0.58}
 		2: # 右探左蓄：侧身右臂前探刃尖探距，左拳收左腰随时跟进划
 			return {"tx": 0.16, "ty": -0.38, "tz": -0.03, "hx": -0.04, "hy2": 0.30, "hy": -0.035,
 				"arx": -1.25, "arz": 0.10, "frx": -0.35, "wrx": -0.12, "pry": PI,
@@ -7046,11 +7169,12 @@ func _dagger_stance(idx: int) -> Dictionary:
 				"alx": -1.08, "alz": 0.05, "flx": -0.52, "wlx": -0.12, "ply": PI,
 				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.15, "pry": PI,
 				"llx": -0.30, "lrx": 0.30, "slx": 0.36, "srx": 0.44}
-		_: # 右前左腰：低伏右拳身前刃低指敌腹，左拳收左腰蓄势
-			return {"tx": 0.30, "ty": -0.20, "tz": 0.0, "hx": -0.12, "hy2": 0.20, "hy": -0.070,
-				"arx": -0.95, "arz": 0.26, "frx": -0.62, "wrx": -0.15, "pry": PI,
-				"alx": -0.30, "alz": -0.42, "flx": -1.25, "wlx": -0.15, "ply": PI,
-				"llx": -0.52, "lrx": 0.56, "slx": 0.40, "srx": 0.58}
+		_: # 左前右后 (主架势): 左拳胸前刃指敌喉封中线探距, 右拳收
+			# 右腰贴身蓄势 (更靠近自己), 左脚领步; 右手后发先至突刺/划
+			return {"tx": 0.18, "ty": 0.16, "tz": -0.04, "hx": -0.06, "hy2": -0.10, "hy": -0.045,
+				"alx": -1.08, "alz": 0.28, "flx": -0.52, "wlx": -0.15, "ply": PI,
+				"arx": -0.30, "arz": 0.48, "frx": -1.25, "wrx": -0.15, "pry": PI,
+				"llx": -0.40, "lrx": 0.42, "slx": 0.34, "srx": 0.52}
 
 func _dagger_pose(f: Fighter, p: Dictionary, master: bool, ph: float, t: float) -> void:
 	var step := sin(ph)
@@ -7272,13 +7396,13 @@ func _desired_stance(f: Fighter) -> Array:
 		return [f.kamae, "盾脸寻隙"]
 	if f.weapon == 4:
 		if opp_attacking:
-			return [1, "左前封线闪避"]
+			return [0, "左前封线闪避"]
 		if opp_vulnerable or (ready and dist < 1.65):
-			return [0, "右前左腰突袭"]
+			return [0, "左前右后突袭"]
 		if circling:
 			return [2, "右探左蓄S形"]
 		if f.style == 2:
-			return [1, "死守左前右腰"]
+			return [0, "死守左前右后"]
 		if f.stance_hold_cycles >= 1:
 			var opts4 := [0, 1, 2, 3]
 			opts4.erase(f.kamae)
@@ -8119,113 +8243,113 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			p["slx"] = maxf(0.0, -sin(run_ph - 0.7)) * 1.1 + 0.1
 			p["srx"] = maxf(0.0, sin(run_ph - 0.7)) * 1.1 + 0.1
 			p["hx"] = 0.30
-		"dagger_stab": # 双匕交刺：右前手先刺，左腰手跟进刺，收势前后手交换
+		"dagger_stab": # 双匕交刺 (左前右后): 左前手虚刺探距, 右后手蓄势突刺, 收势回左前右后
 			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
-				p["arx"] = lerpf(float(p["arx"]), -0.78, wind) # 右前手蓄势
-				p["arz"] = lerpf(float(p["arz"]), 0.28, wind)
-				p["frx"] = lerpf(float(p["frx"]), -0.85, wind)
-				p["alx"] = lerpf(float(p["alx"]), -0.45, wind) # 左腰手蓄势
-				p["alz"] = lerpf(float(p["alz"]), -0.35, wind)
-				p["flx"] = lerpf(float(p["flx"]), -1.12, wind)
-				p["ty"] = lerpf(float(p["ty"]), -0.32, wind)
+				p["alx"] = lerpf(float(p["alx"]), -0.95, wind) # 左前手探敌
+				p["alz"] = lerpf(float(p["alz"]), 0.28, wind)
+				p["flx"] = lerpf(float(p["flx"]), -0.62, wind)
+				p["arx"] = lerpf(float(p["arx"]), -0.38, wind) # 右后手贴腰蓄势
+				p["arz"] = lerpf(float(p["arz"]), 0.50, wind)
+				p["frx"] = lerpf(float(p["frx"]), -1.20, wind)
+				p["ty"] = lerpf(float(p["ty"]), 0.18, wind)
 				p["hy"] = lerpf(float(p["hy"]), 0.82, wind)
 			elif rec <= 0.0:
-				var s1 := clampf(strike * 1.7, 0.0, 1.0) # 前手刺
-				var s2 := clampf(strike * 1.7 - 0.55, 0.0, 1.0) # 腰手跟进
+				var s1 := clampf(strike * 1.7, 0.0, 1.0) # 左前手虚刺
+				var s2 := clampf(strike * 1.7 - 0.55, 0.0, 1.0) # 右后手真刺
 				s1 = s1 * s1 * (3.0 - 2.0 * s1); s2 = s2 * s2 * (3.0 - 2.0 * s2)
-				p["arx"] = lerpf(lerpf(-0.78, -1.48, s1), -0.45, s2) # 右刺出→收回右腰
-				p["arz"] = lerpf(lerpf(0.28, 0.06, s1), 0.45, s2)
-				p["frx"] = lerpf(lerpf(-0.85, -0.14, s1), -1.12, s2)
-				p["alx"] = lerpf(-0.45, -1.48, s2) # 左腰手跟进刺喉胸
-				p["alz"] = lerpf(-0.35, 0.18, s2)
-				p["flx"] = lerpf(-1.12, -0.14, s2)
-				p["ty"] = lerpf(-0.32, 0.30, strike) # 拧腰换手
+				p["alx"] = lerpf(lerpf(-0.95, -1.32, s1), -1.08, s2)
+				p["alz"] = lerpf(lerpf(0.28, 0.12, s1), 0.28, s2)
+				p["flx"] = lerpf(lerpf(-0.62, -0.24, s1), -0.52, s2)
+				p["arx"] = lerpf(-0.38, -1.50, s2) # 右后手后发突刺喉胸
+				p["arz"] = lerpf(0.50, 0.02, s2)
+				p["frx"] = lerpf(-1.20, -0.12, s2)
+				p["ty"] = lerpf(0.18, -0.28, strike) # 拧腰送右肩
 				p["tx"] = lerpf(0.22, 0.40, strike)
 				p["hy"] = lerpf(0.82, 0.79, strike)
-				p["lrx"] = lerpf(0.45, 0.85, strike)
-				p["llx"] = lerpf(-0.45, -0.68, strike)
-			else: # 收势左前右腰（前后手已交换）
-				p["alx"] = lerpf(-1.48, -0.95, rec)
-				p["alz"] = lerpf(0.18, 0.30, rec)
-				p["flx"] = lerpf(-0.14, -0.62, rec)
-				p["arx"] = -0.45; p["arz"] = 0.45; p["frx"] = -1.12
-				p["ty"] = lerpf(0.30, 0.16, rec)
+				p["llx"] = lerpf(-0.40, -0.58, strike)
+				p["lrx"] = lerpf(0.42, 0.72, strike)
+			else: # 收势左前右后
+				p["arx"] = lerpf(-1.50, -0.30, rec)
+				p["arz"] = lerpf(0.02, 0.48, rec)
+				p["frx"] = lerpf(-0.12, -1.25, rec)
+				p["alx"] = -1.08; p["alz"] = 0.28; p["flx"] = -0.52
+				p["ty"] = lerpf(-0.28, 0.16, rec)
 				p["tx"] = lerpf(0.40, 0.20, rec)
 				p["hy"] = lerpf(0.79, 0.84, rec)
-		"dagger_slash", "dagger_hamstring": # 双匕双划/割腱：右刃横划过中线，左腰手跟进反向划，交错双弧
+		"dagger_slash", "dagger_hamstring": # 双匕双划/割腱 (左前右后): 左前封线, 右后手横划过中线, 左前手跟进反划
 			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
-				p["arx"] = lerpf(float(p["arx"]), -1.18, wind)
-				p["arz"] = lerpf(float(p["arz"]), 0.92, wind) # 右拳拉右外侧
-				p["frx"] = lerpf(float(p["frx"]), -0.42, wind)
-				p["alx"] = lerpf(float(p["alx"]), -0.55, wind) # 左腰手蓄势
-				p["alz"] = lerpf(float(p["alz"]), -0.55, wind)
-				p["flx"] = lerpf(float(p["flx"]), -1.05, wind)
-				p["ty"] = lerpf(float(p["ty"]), -0.50, wind)
+				p["alx"] = lerpf(float(p["alx"]), -0.95, wind) # 左前手封线
+				p["alz"] = lerpf(float(p["alz"]), 0.30, wind)
+				p["flx"] = lerpf(float(p["flx"]), -0.60, wind)
+				p["arx"] = lerpf(float(p["arx"]), -1.05, wind) # 右后手拉右外侧蓄划
+				p["arz"] = lerpf(float(p["arz"]), 0.95, wind)
+				p["frx"] = lerpf(float(p["frx"]), -0.45, wind)
+				p["ty"] = lerpf(float(p["ty"]), 0.42, wind)
 				p["hy"] = lerpf(float(p["hy"]), 0.82, wind)
 			elif rec <= 0.0:
 				var s1 := clampf(strike * 1.6, 0.0, 1.0)
 				var s2 := clampf(strike * 1.6 - 0.5, 0.0, 1.0)
 				s1 = s1 * s1 * (3.0 - 2.0 * s1); s2 = s2 * s2 * (3.0 - 2.0 * s2)
-				p["arx"] = lerpf(-1.18, -1.28, s1)
-				p["arz"] = lerpf(0.92, -0.55, s1) # 右刃横扫过中线
-				p["frx"] = lerpf(-0.42, -0.30, s1)
-				p["alx"] = lerpf(-0.55, -1.25, s2) # 左腰手跟进反向划
-				p["alz"] = lerpf(-0.55, 0.80, s2)
-				p["flx"] = lerpf(-1.05, -0.30, s2)
-				p["ty"] = lerpf(-0.50, 0.52, strike)
+				p["arx"] = lerpf(-1.05, -1.22, s1)
+				p["arz"] = lerpf(0.95, -0.55, s1) # 右后手横扫过中线
+				p["frx"] = lerpf(-0.45, -0.30, s1)
+				p["alx"] = lerpf(-0.95, -1.22, s2) # 左前手跟进反向划
+				p["alz"] = lerpf(0.30, 0.85, s2)
+				p["flx"] = lerpf(-0.60, -0.30, s2)
+				p["ty"] = lerpf(0.42, -0.45, strike)
 				p["tx"] = lerpf(0.20, 0.32, strike)
 				p["hy"] = lerpf(0.82, 0.79, strike)
-				p["lrx"] = lerpf(0.40, 0.75, strike)
-				p["llx"] = lerpf(-0.42, -0.60, strike)
-			else: # 收势右腰左前
-				p["arz"] = lerpf(-0.55, 0.45, rec)
-				p["arx"] = lerpf(-1.28, -0.45, rec)
-				p["frx"] = lerpf(-0.30, -1.12, rec)
-				p["alx"] = lerpf(-1.25, -0.95, rec)
-				p["alz"] = lerpf(0.80, 0.30, rec)
-				p["flx"] = lerpf(-0.30, -0.62, rec)
-				p["ty"] = lerpf(0.52, 0.16, rec)
+				p["llx"] = lerpf(-0.40, -0.58, strike)
+				p["lrx"] = lerpf(0.42, 0.72, strike)
+			else: # 收势左前右后
+				p["arz"] = lerpf(-0.55, 0.48, rec)
+				p["arx"] = lerpf(-1.22, -0.30, rec)
+				p["frx"] = lerpf(-0.30, -1.25, rec)
+				p["alx"] = lerpf(-1.22, -1.08, rec)
+				p["alz"] = lerpf(0.85, 0.28, rec)
+				p["flx"] = lerpf(-0.30, -0.52, rec)
+				p["ty"] = lerpf(-0.45, 0.16, rec)
 				p["tx"] = lerpf(0.32, 0.20, rec)
 				p["hy"] = lerpf(0.79, 0.84, rec)
-		"dagger_lunge", "dagger_slide": # 腰手突袭/贴杆滑入：右前手虚探封线，左腰手箭步突入上挑腹胸
+		"dagger_lunge", "dagger_slide": # 后手突袭/贴杆滑入 (左前右后): 左前探敌封线, 右后手箭步突入上挑腹胸
 			p["wlx"] = -0.12; p["wrx"] = -0.12; p["pry"] = PI; p["ply"] = PI
 			if strike <= 0.0:
-				p["arx"] = lerpf(float(p["arx"]), -1.15, wind) # 前手探敌封线
-				p["arz"] = lerpf(float(p["arz"]), 0.15, wind)
-				p["frx"] = lerpf(float(p["frx"]), -0.45, wind)
-				p["alx"] = lerpf(float(p["alx"]), -0.38, wind) # 腰手深收左腰
-				p["alz"] = lerpf(float(p["alz"]), -0.42, wind)
-				p["flx"] = lerpf(float(p["flx"]), -1.20, wind)
-				p["tx"] = lerpf(float(p["tx"]), 0.38, wind)
-				p["hy"] = lerpf(float(p["hy"]), 0.76, wind)
-				p["ty"] = lerpf(float(p["ty"]), -0.45, wind)
+				p["alx"] = lerpf(float(p["alx"]), -1.10, wind) # 左前手探敌封线
+				p["alz"] = lerpf(float(p["alz"]), 0.15, wind)
+				p["flx"] = lerpf(float(p["flx"]), -0.45, wind)
+				p["arx"] = lerpf(float(p["arx"]), -0.35, wind) # 右后手深收右腰
+				p["arz"] = lerpf(float(p["arz"]), 0.50, wind)
+				p["frx"] = lerpf(float(p["frx"]), -1.20, wind)
+				p["tx"] = lerpf(float(p["tx"]), 0.36, wind)
+				p["hy"] = lerpf(float(p["hy"]), 0.78, wind)
+				p["ty"] = lerpf(float(p["ty"]), 0.32, wind)
 			elif rec <= 0.0:
-				p["alx"] = lerpf(-0.38, -1.55, strike) # 腰手箭步上挑全伸
-				p["alz"] = lerpf(-0.42, 0.15, strike)
-				p["flx"] = lerpf(-1.20, -0.10, strike)
-				p["wlx"] = lerpf(-0.12, 0.18, strike) # 上挑腕口
-				p["arx"] = lerpf(-1.15, -0.45, strike) # 前手收回右腰交换
-				p["arz"] = lerpf(0.15, 0.45, strike)
-				p["frx"] = lerpf(-0.45, -1.12, strike)
-				p["ty"] = lerpf(-0.45, 0.28, strike)
-				p["tx"] = lerpf(0.38, 0.52, strike)
-				p["hy"] = lerpf(0.76, 0.74, strike)
-				p["llx"] = lerpf(0.35, 0.95, strike) # 左脚箭步领进
-				p["slx"] = lerpf(0.45, 0.68, strike)
-				p["lrx"] = lerpf(-0.40, -0.82, strike)
-				p["srx"] = lerpf(0.40, 0.08, strike)
+				p["arx"] = lerpf(-0.35, -1.55, strike) # 右后手箭步上挑全伸
+				p["arz"] = lerpf(0.50, 0.05, strike)
+				p["frx"] = lerpf(-1.20, -0.10, strike)
+				p["wrx"] = lerpf(-0.12, 0.18, strike) # 上挑腕口
+				p["alx"] = lerpf(-1.10, -1.08, strike) # 左前手保持封线
+				p["alz"] = lerpf(0.15, 0.28, strike)
+				p["flx"] = lerpf(-0.45, -0.52, strike)
+				p["ty"] = lerpf(0.32, -0.25, strike)
+				p["tx"] = lerpf(0.36, 0.52, strike)
+				p["hy"] = lerpf(0.78, 0.76, strike)
+				p["lrx"] = lerpf(0.42, -0.75, strike) # 右脚箭步领进
+				p["srx"] = lerpf(0.52, 0.15, strike)
+				p["llx"] = lerpf(-0.40, 0.55, strike)
+				p["slx"] = lerpf(0.34, 0.62, strike)
 			else:
-				p["alx"] = lerpf(-1.55, -0.95, rec)
-				p["alz"] = lerpf(0.15, 0.30, rec)
-				p["flx"] = lerpf(-0.10, -0.62, rec)
-				p["arx"] = -0.45; p["arz"] = 0.45; p["frx"] = -1.12
-				p["ty"] = lerpf(0.28, 0.16, rec)
+				p["arx"] = lerpf(-1.55, -0.30, rec)
+				p["arz"] = lerpf(0.05, 0.48, rec)
+				p["frx"] = lerpf(-0.10, -1.25, rec)
+				p["alx"] = -1.08; p["alz"] = 0.28; p["flx"] = -0.52
+				p["ty"] = lerpf(-0.25, 0.16, rec)
 				p["tx"] = lerpf(0.52, 0.22, rec)
-				p["hy"] = lerpf(0.74, 0.84, rec)
-				p["llx"] = lerpf(0.95, 0.45, rec)
-				p["lrx"] = lerpf(-0.82, -0.42, rec)
+				p["hy"] = lerpf(0.76, 0.84, rec)
+				p["lrx"] = lerpf(-0.75, 0.42, rec)
+				p["llx"] = lerpf(0.55, -0.40, rec)
 		"dagger_flurry": # 双匕连环（熟练）：双手交替连刺连划如蜂群，节奏更快多段
 			var fl := sin(a * PI * 6.0)
 			p["arx"] = -1.05 + 0.42 * fl # 右伸刺/收腰交替
@@ -8982,7 +9106,10 @@ func _reset_player_fighter() -> void:
 	f.nav_vy = 0.0
 	f.nav_path = PackedVector3Array()
 	f.position = Vector3(-4.5, 0, 6.5)
-	f.rotation = Vector3(0.0, -0.6, 0.0) # x/z 归零 (旧版只设 y, 横躺根因)
+	f.rotation = Vector3(0.0, -0.6, 0.0) # 根 x/z 永归零 (P0)
+	if f.visual_root:
+		f.visual_root.rotation = Vector3.ZERO
+		f.visual_root.position = Vector3.ZERO
 	f.dead_t = 0.0
 	f.attack_t = -1.0
 	f.attack_cd = 0.55
@@ -9032,6 +9159,11 @@ func _reset_player_fighter() -> void:
 	f.brake_t = -1.0
 	f.phase = 0.0
 	f.pose_cur.clear() # 旧姿态平滑缓存: 首帧即站立姿态, 不从躺姿插值
+	f.pose_state_prev = "idle"
+	f.trans_t = 9.0
+	f.trans_from.clear()
+	f.idle_breath = 0.0
+	f.hit_side = 1.0
 	f.stance_z_smooth = [0.0, 0.0]
 	_cut_trail(f) # 清残留拖尾
 	f.trail_prev_tip = Vector3.ZERO
@@ -9065,6 +9197,10 @@ func _revive_player() -> void:
 func _click(screen_pos: Vector2) -> void:
 	if player.state == "dead":
 		_revive_player() # 死后点任意处重生（旧版直接 return 点了没反应）
+		return
+	# P0: 重生后 400ms 内吞掉重复触发 (触屏松手+鼠标模拟/连点同一次
+	# 触摸不得再当移动/战斗指令, 否则重生首帧被旧点击带跑)
+	if Time.get_ticks_msec() - _revive_guard_msec < 400:
 		return
 	_refresh_fighters()
 	for e in fighters:
@@ -9177,7 +9313,7 @@ func _auto_engage() -> void:
 	_assign_targets()
 	player.opponent = near_e
 	player.stance_from = player.kamae
-	player.kamae = 5 if player.weapon == 3 else 0 # 剑盾盾脸剑旁/击剑实战姿势/双匕右前左腰
+	player.kamae = 5 if player.weapon == 3 else 0 # 剑盾盾脸剑旁/击剑实战姿势/双匕左前右后
 	player.stance_blend = 0.0
 	player.stance_blend_dur = 0.32 # 架势快速展开就位
 	player.kamae_t = 0.9
@@ -9334,18 +9470,18 @@ func _start_act(f: Fighter, kind: String, counter := false) -> void:
 		"shield_charge":
 			f.act_dur = 0.85
 			f.act_hit_at = f.act_dur * 0.62
-		"dagger_stab": # 双匕交刺：收势左前右腰
+		"dagger_stab": # 双匕交刺：左前虚刺右后真刺, 收势左前右后
 			f.act_dur = 0.36 if f.skill == 1 else 0.46
 			f.act_hit_at = f.act_dur * 0.52
-			_set_stance(f, 1, 0.22, "交刺换手")
-		"dagger_slash": # 双匕双划：收势左前右腰
+			_set_stance(f, 0, 0.22, "交刺回左前右后")
+		"dagger_slash": # 双匕双划：右后横划左前跟进, 收势左前右后
 			f.act_dur = 0.40 if f.skill == 1 else 0.52
 			f.act_hit_at = f.act_dur * 0.54
-			_set_stance(f, 1, 0.22, "双划换手")
-		"dagger_lunge", "dagger_slide": # 腰手突袭/贴杆滑入：收势左前右腰
+			_set_stance(f, 0, 0.22, "双划回左前右后")
+		"dagger_lunge", "dagger_slide": # 后手突袭/贴杆滑入：左前封线右后突入, 收势左前右后
 			f.act_dur = 0.46 if kind == "dagger_slide" else 0.50
 			f.act_hit_at = f.act_dur * 0.56
-			_set_stance(f, 1, 0.24, "腰手突袭")
+			_set_stance(f, 0, 0.24, "后手突袭回左前")
 		"dagger_flurry":
 			f.act_dur = 0.68
 			f.act_hit_at = f.act_dur * 0.55
@@ -9357,7 +9493,7 @@ func _start_act(f: Fighter, kind: String, counter := false) -> void:
 		"dagger_shadow":
 			f.act_dur = 0.68
 			f.act_hit_at = f.act_dur * 0.58
-			_set_stance(f, 1, 0.24, "双杀收势")
+			_set_stance(f, 0, 0.24, "双杀收势左前右后")
 		"spear_thrust":
 			f.act_dur = 0.56
 			f.act_hit_at = f.act_dur * 0.52
@@ -10761,7 +10897,7 @@ func _process(delta: float) -> void:
 	# 命中顿帧是打击感效果不是速度档，按当前倍速比例短暂压低。
 	# 内部演示（非玩家档位）除倍速演示外用 2.5 加速录制；跑步/匕首/走位演示真实速度。
 	var base_scale: float = GAME_SPEEDS[game_speed_idx] if (repos_demo or not demo) \
-		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo or buildings_demo or grip_audit_demo) else 2.5)
+		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo) else 2.5)
 	if hitstop_until_msec > 0 and Time.get_ticks_msec() < hitstop_until_msec:
 		Engine.time_scale = base_scale * (0.20 if demo and not repos_demo else 0.08)
 	else:
@@ -10956,10 +11092,14 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if grip_audit_demo:
+		if p0_demo:
+			_p0_demo(delta)
+		elif grip_audit_demo:
 			_grip_audit_demo(delta)
 		elif buildings_demo:
 			_buildings_demo(delta)
+		elif rocket_all_demo:
+			_rocket_all_demo(delta)
 		elif idle_demo:
 			_idle_demo(delta)
 		elif nav_demo:
@@ -13599,6 +13739,159 @@ func _carry_demo(delta: float) -> void:
 		get_tree().quit()
 
 
+# ---------------------------------------------------------------- P0 死亡/重生 x20
+var p0_phase := -1
+var p0_t := 0.0
+var p0_cycle := 0
+var p0_fail := 0
+var p0_frames := 0
+var p0_move_from := Vector3.ZERO
+var p0_hp0 := 0.0
+
+func _p0_assert(cond: bool, name: String, detail := "") -> void:
+	print("[p0] cycle=", p0_cycle, " ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		p0_fail += 1
+
+func _p0_touch() -> void:
+	# 与 iPad 单指轻点同一入口: ScreenTouch 按下+松手 -> _click
+	for pressed in [true, false]:
+		var ev := InputEventScreenTouch.new()
+		ev.index = 0
+		ev.pressed = pressed
+		ev.position = get_viewport().get_visible_rect().size * 0.5
+		_unhandled_input(ev)
+
+func _p0_state_line(tag: String) -> String:
+	var va = visual_adapters.get(player)
+	var hf: Vector3 = va.head_fwd_local if va else Vector3.ZERO
+	var hu: Vector3 = va.head_up_local if va else Vector3.ZERO
+	var ring_rot: Vector3 = player.ring_inst.global_rotation if player.ring_inst else Vector3(9, 9, 9)
+	return "[p0-state] cycle=%d %s state=%s hp=%.0f root_rot=(%.3f,%.3f,%.3f) visual_rot_x=%.3f pos=%s ring_rot=(%.3f,%.3f,%.3f) head_fwd=%s head_up=%s weapon=%d" % [
+		p0_cycle, tag, player.state, player.hp, player.rotation.x,
+		player.rotation.y, player.rotation.z,
+		player.visual_root.rotation.x if player.visual_root else 9.0,
+		str(player.position.snapped(Vector3.ONE * 0.01)),
+		ring_rot.x, ring_rot.y, ring_rot.z,
+		str(hf.snapped(Vector3.ONE * 0.01)), str(hu.snapped(Vector3.ONE * 0.01)),
+		player.weapon]
+
+func _p0_demo(delta: float) -> void:
+	demo_t += delta
+	p0_t += delta
+	time_of_day = 0.42
+	tod_target = time_of_day
+	if hud_layer:
+		hud_layer.visible = false
+	if demo_t - demo_last_cap > 0.12 and p0_frames < 300:
+		demo_last_cap = demo_t
+		_capture_frame("frames_p0", p0_frames)
+		p0_frames += 1
+	cam_yaw = 0.6
+	cam_pitch_override = deg_to_rad(20.0)
+	cam_override_dist = 5.2
+	cam_dist_cur = 5.2
+	cam_focus_override = player.global_position + Vector3(0, 0.85, 0)
+	cam_target = cam_focus_override
+	match p0_phase:
+		-1:
+			prof_xp = [150, 150, 150, 150, 150, 150]
+			p0_cycle = 0
+			p0_phase = 0
+			p0_t = 99.0 # 首轮立即进战斗段 setup
+		0: # 战斗 (武器轮换覆盖六武器) -> 死亡
+			if p0_t > 1.6:
+				_set_weapon(player, p0_cycle % 6, false)
+				player.tier = 3
+				player.hp = player.hp_max
+				player.global_position = Vector3(-1.2, 0, 2.0)
+				player.rotation = Vector3(0, 0.8, 0)
+				player.state = "idle"
+				enemy.global_position = Vector3(1.0, 0, 1.4)
+				enemy.hp = enemy.hp_max
+				enemy.state = "idle"
+				p0_hp0 = player.hp + enemy.hp
+				_engage(enemy)
+				if p0_cycle < 6:
+					_shot("p0_weapon%d_combat.png" % (p0_cycle % 6))
+				p0_phase = 1
+				p0_t = 0.0
+		1:
+			if p0_t > 2.2:
+				print(_p0_state_line("combat"))
+				_p0_assert(absf(player.rotation.x) < 0.001 and absf(player.rotation.z) < 0.001,
+					"root_upright_combat")
+				_on_fighter_dead(player)
+				p0_phase = 2
+				p0_t = 0.0
+		2: # 死亡倒地: visual_root 转, 根/脚环不转
+			if p0_t > 1.1:
+				print(_p0_state_line("dead"))
+				if p0_cycle == 0:
+					_shot("p0_dead.png")
+				_p0_assert(player.state == "dead" and player.hp <= 0.0, "dead_state")
+				_p0_assert(absf(player.rotation.x) < 0.001 and absf(player.rotation.z) < 0.001,
+					"root_not_rotated_dead", "root_rot=%s" % str(player.rotation))
+				_p0_assert(player.visual_root.rotation.x < -1.2, "visual_lying",
+					"visual_rot_x=%.3f" % player.visual_root.rotation.x)
+				var rr: Vector3 = player.ring_inst.global_rotation
+				_p0_assert(absf(rr.x) < 0.01 and absf(rr.z) < 0.01, "ring_flat_dead",
+					"ring_rot=%s" % str(rr.snapped(Vector3.ONE * 0.001)))
+				_p0_touch() # 触屏重生
+				_p0_touch() # 一次触摸重复触发不得二次重置
+				print(_p0_state_line("revived_first_frame"))
+				if p0_cycle == 0:
+					_shot("p0_revived.png")
+				_p0_assert(player.state == "idle" and player.hp >= player.hp_max - 0.01,
+					"revived_idle_full_hp")
+				_p0_assert(player.visual_root.rotation.length() < 0.001
+					and absf(player.rotation.x) < 0.001, "standing_no_residual")
+				var va = visual_adapters.get(player)
+				if va:
+					_p0_assert(va.head_up_local.y > 0.85, "head_upright",
+						"head_up=%s head_fwd=%s" % [str(va.head_up_local.snapped(Vector3.ONE * 0.01)), str(va.head_fwd_local.snapped(Vector3.ONE * 0.01))])
+				# 碰撞/导航: 出生点不在实体内, 到门前路径存在
+				_p0_assert(not _nav_point_blocked(0, Vector2(player.global_position.x,
+					player.global_position.z), 0.0, 0.05), "spawn_not_blocked")
+				var path := _nav_find_path(player.global_position, 0, Vector3(-10.6, 0, -2.6), 0)
+				_p0_assert(path.size() >= 2, "nav_path_after_revive", "pts=%d" % path.size())
+				# 点击地面移动 (真实 _click_ground 路径)
+				p0_move_from = player.global_position
+				_click_ground(player.global_position + Vector3(2.6, 0, -1.2), NAV_GROUND)
+				p0_phase = 3
+				p0_t = 0.0
+		3: # 移动 -> 再战斗
+			if p0_t > 1.8:
+				print(_p0_state_line("moved"))
+				if p0_cycle == 0:
+					_shot("p0_moved.png")
+				var moved := Vector2(player.global_position.x - p0_move_from.x,
+					player.global_position.z - p0_move_from.z).length()
+				_p0_assert(moved > 0.8, "moved_after_revive", "moved=%.2f state=%s" % [moved, player.state])
+				_p0_assert(absf(player.rotation.x) < 0.001 and player.visual_root.rotation.length() < 0.001,
+					"upright_moving")
+				enemy.global_position = player.global_position + Vector3(1.9, 0, -0.5)
+				enemy.hp = enemy.hp_max
+				enemy.state = "idle"
+				p0_hp0 = player.hp + enemy.hp
+				_engage(enemy)
+				p0_phase = 4
+				p0_t = 0.0
+		4:
+			if p0_t > 2.4:
+				print(_p0_state_line("recombat"))
+				if p0_cycle == 0:
+					_shot("p0_recombat.png")
+				_p0_assert(player.state == "combat", "recombat_state")
+				p0_cycle += 1
+				if p0_cycle >= 20:
+					print("[p0] DONE cycles=20 failures=", p0_fail,
+						" frames=", p0_frames, " stats=", combat_stats)
+					get_tree().quit(1 if p0_fail > 0 else 0)
+				else:
+					p0_phase = 0
+					p0_t = 99.0
+
 # ---------------------------------------------------------------- 里程碑验收
 ## --milestone-demo (Issues #3/#5/#4/#6): 站立正/侧面 -> 跑步 -> 对峙攻击
 ## -> 死亡 -> 真实 _click 轻点重生首帧审计 -> 跑步 -> 再战斗, 连续 3 次;
@@ -14163,6 +14456,74 @@ func _capture_frame(dir_name: String, idx: int) -> void:
 ## 拔刀战斗 -> 脱战收刀跑回 -> 待机收尾; 之后夜晚/黄昏同机位对比、
 ## 摊位遮挡渐隐、地面边界近景。量化断言: 腕 x 同侧不穿甲/不横扫
 ## 中线、肘角、外展角、支撑脚漂移、髋高起伏、过渡时长、碰撞不穿模。
+var rocket_demo_phase := -1
+var rocket_demo_t := 0.0
+func _rocket_all_demo(delta: float) -> void:
+	# 9 人一排同框 (身份标签开): 主角男警/队友女警/匪首军人男/
+	# 匪徒平民男18/商贩平民女/守卫军人女/建筑工/医生/平民男04
+	rocket_demo_t += delta
+	if rocket_demo_phase >= 0: # 布景冻结: 防自动接战打乱队形 (仅演示)
+		var row0: Array = [player, ally, enemy, enemy2]
+		for n in town_npcs:
+			n["wait"] = 999.0
+			row0.append(n["f"])
+		for i in row0.size():
+			var f0: Fighter = row0[i]
+			f0.state = "idle"
+			f0.opponent = null
+			f0.attack_cd = 99.0
+			f0.hp = f0.hp_max
+			f0.global_position = Vector3(-5.8 + i * 1.45, 0, 2.0)
+			f0.rotation.y = 0.0
+			if f0.sword: f0.sword.visible = false
+			if f0.shield: f0.shield.visible = false
+			if f0.dagger2: f0.dagger2.visible = false
+	if rocket_demo_phase == -1:
+		time_of_day = 0.42
+		tod_target = 0.42
+		_refresh_sun()
+		if banner_label: banner_label.visible = false
+		if hud_layer: hud_layer.visible = false
+		var row: Array = [player, ally, enemy, enemy2]
+		for n in town_npcs: row.append(n["f"])
+		var labels := ["主角·男警", "队友·女警", "匪首·军人男", "匪徒·平民男",
+			"商贩·平民女", "守卫·军人女", "工人·建筑工", "医生", "平民男"]
+		for i in row.size():
+			var f: Fighter = row[i]
+			f.state = "idle"
+			f.opponent = null
+			f.draw_k = 0.0
+			f.draw_target = 0.0
+			_apply_weapon_carry(f, true)
+			f.global_position = Vector3(-5.8 + i * 1.45, 0, 2.0)
+			f.rotation.y = 0.0
+			if f.bar_bg: f.bar_bg.visible = false
+			if f.bar_fg: f.bar_fg.visible = false
+			if f.name_label:
+				f.name_label.visible = true
+				f.name_label.text = labels[i]
+			print("[rocket-all] ", labels[i], " model=",
+				visual_adapters[f].body_type if visual_adapters.has(f) else "?")
+		cam_yaw = 0.0
+		cam_pitch_override = deg_to_rad(16.0)
+		cam_override_dist = 12.5
+		cam_dist_cur = 12.5
+		cam_focus_override = Vector3(0, 0.95, 2.0)
+		cam_target = cam_focus_override
+		rocket_demo_phase = 0
+		rocket_demo_t = 0.0
+	elif rocket_demo_phase == 0 and rocket_demo_t > 1.6:
+		_shot("rocket_all9.png")
+		cam_pitch_override = deg_to_rad(38.0)
+		cam_override_dist = 10.0
+		cam_dist_cur = 10.0
+		rocket_demo_phase = 1
+		rocket_demo_t = 0.0
+	elif rocket_demo_phase == 1 and rocket_demo_t > 1.2:
+		_shot("rocket_all9_top.png")
+		print("[rocket-all] done")
+		get_tree().quit()
+
 var idle_demo_phase := -1
 var idle_demo_t := 0.0
 var idle_demo_frames := 0

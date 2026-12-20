@@ -9,6 +9,37 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-rocket2 — Rocketbox 9 模型批量身份对应
+
+Hao「批量看看 注意角色的对应性」: 9 个现成模型全部上场,
+身份/性别对号入座 (真不同模型, 非换贴图/换色):
+主角 Police_Male_02 (男警) / 队友 Police_Female_01 (女警) /
+匪徒高手 Military_Male_01 (军人男) / 匪徒新手 Male_Adult_18
+(平民男) / 商贩 Female_Adult_04 (平民女) / 守卫
+Military_Female_01 (军人女) / 工人 Construction_Male_01
+(建筑工) / 医生 Medical_Male_01 / 平民 Male_Adult_04。
+城镇生活 NPC 3->5 人 (新增医生/平民作息往返)。
+势力辨识: 蓝环+蓝旗贴=军团 (主角/队友), 红环+红旗贴=
+蛮族 (匪徒), 琥珀环=城镇中立; 武器/盾独立挂载不变,
+整套外观随模型切换, 动作共用同一权威姿态链 (48 招/判定/
+操作/建筑未动, 不按角色分别开发动作)。远 NPC (>18m)
+姿态/蒙皮每 3 帧更新降频。Rocketbox 贴图导入改有损
+(quality 0.85) 控包体: 9 模型贴图 ctex 合计约 3.8MB,
+pck 44.8->47.6MB。
+验证 (Xvfb 软件渲染): --rocket-all-demo 9 人同框
+screenshots/rocket_all9.png + rocket_all9_top.png (身份标签),
+日志逐人 model= 对应无误; --fencing-demo exit=0 正式自动
+战斗 102 帧 + 五武器回归 + 死亡点击重生, 48 招未改。
+已知: 现代制服非最终废土美术, 腕/踝贴合逊于旧定制骨长
+模型, iPad 真机未测不宣称流畅。
+托管包 export/hosting-rocket2 (pck 47,640,360 字节, 12 分片
+重组校验一致, 下载约 76.6MB) 替换 slug
+kuang-ye-yu-jin-godotxiao-yang, 公开链接不重新 share;
+二进制增量包 westland-increment-rocket2a.zip (21.7MB,
+女警/军人男女/医生) + rocket2b.zip (22.8MB, 建筑工/平民
+男女/男警贴图设置), 解压到项目根目录。
+下一步: 转玩法/NPC 社会/势力/剧情, 不再打磨人物。
+
 ## v2026.12.20-rocket1 — Rocketbox 现成模型主角 (Police_Male_02)
 
 Hao 附件 Westland_Rocketbox 角色资产包解压确认 9 个 GLB:
