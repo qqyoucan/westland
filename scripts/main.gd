@@ -3751,6 +3751,40 @@ func _dagger_merger() -> Merger:
 	_add_cyl(wm, 0.001, 0.013, 0.055, Vector3(0, 0.250, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.30)) # 刃尖
 	return wm
 
+## Issue #10 武器分件: 按顶点色类别拆刃/护手配重/柄/缨四组网格,
+## 分别 bare_steel / brass 色钢 / leather / fabric PBR (各自 UV),
+## 取消整张 alpha 海报贴片盖剑身剑柄。
+func _part_weapon(parent: Node, wm: Merger) -> void:
+	var groups := {"blade": Merger.new(), "guard": Merger.new(),
+		"grip": Merger.new(), "cloth": Merger.new()}
+	for t in range(0, wm.indices.size(), 3):
+		var c: Color = wm.colors[wm.indices[t]]
+		var gname := "blade"
+		if c.r > 0.55 and c.g > 0.38 and c.b < 0.45 and c.r > c.b + 0.25:
+			gname = "guard" # 黄铜护手/配重/镡
+		elif c.r > 0.45 and c.r > c.g + 0.25:
+			gname = "cloth" # 红缨/缠绳红段
+		elif c.r < 0.42 and c.g < 0.42 and c.b < 0.48:
+			gname = "grip" # 皮革柄/缠绳/木杆 (深色)
+		var gm: Merger = groups[gname]
+		var base := gm.verts.size()
+		for k in 3:
+			var vi: int = wm.indices[t + k]
+			gm.verts.append(wm.verts[vi])
+			gm.normals.append(wm.normals[vi])
+			gm.colors.append(wm.colors[vi])
+			gm.uvs.append(wm.uvs[vi])
+			gm.indices.append(base + k)
+	var mats := {
+		"blade": _pbr_mat("bare_steel", Vector2(1.5, 3.0), Color(1.85, 1.95, 2.05), 0.9),
+		"guard": _pbr_mat("bare_steel", Vector2(2.0, 2.0), Color(1.65, 1.25, 0.68), 0.85),
+		"grip": _pbr_mat("leather", Vector2(2.0, 3.0), Color(0.62, 0.48, 0.38), 0.0),
+		"cloth": _pbr_mat("fabric", Vector2(2.0, 2.0), Color(0.85, 0.30, 0.24), 0.0)}
+	for gname in groups:
+		var gm2: Merger = groups[gname]
+		if not gm2.verts.is_empty():
+			_part(parent, gm2, mats[gname])
+
 func _build_weapon_mesh(f: Fighter) -> void:
 	for ch in f.sword.get_children():
 		if ch is MeshInstance3D:
@@ -3777,8 +3811,9 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			_add_cyl(wm, 0.001, 0.018, 0.12, Vector3(0.135, 0.95, 0), COL.metal, 4, Vector3(0, PI / 4, -0.30), Vector3(1, 1, 0.25))
 			f.sword_tip.position = Vector3(0.16, 1.00, 0) # 总长约1.13 < 双手剑1.49
 		1: # 双手剑：超长柄、大十字护手、宽长刃
-			_add_sphere(wm, 0.034, Vector3(0, -0.155, 0), brass, 10)
-			_add_cyl(wm, 0.020, 0.022, 0.30, Vector3(0, -0.02, 0), grip_c, 8)
+			_add_cyl(wm, 0.040, 0.040, 0.030, Vector3(0, -0.185, 0), brass, 14) # 配重盘
+			_add_sphere(wm, 0.026, Vector3(0, -0.205, 0), brass, 10) # 柄尾帽
+			_add_cyl(wm, 0.020, 0.022, 0.32, Vector3(0, -0.02, 0), grip_c, 10) # 皮革柄 -0.18..0.14
 			for i in 5:
 				_add_cyl(wm, 0.024, 0.024, 0.012, Vector3(0, -0.13 + i * 0.055, 0), Color(0.32, 0.22, 0.13), 8)
 			_add_box(wm, Vector3(0.24, 0.030, 0.05), Vector3(0, 0.145, 0), brass)
@@ -3820,18 +3855,8 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			_add_box(wm, Vector3(0.012, 0.60, 0.014), Vector3(-0.004, 0.40, 0), Color(0.55, 0.58, 0.62))
 			_add_cyl(wm, 0.001, 0.028, 0.13, Vector3(0, 0.865, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.25))
 			f.sword_tip.position = Vector3(0, 0.93, 0)
-	_part(f.sword, wm, mat_vc_metal)
-	# 武器贴皮（Hao：武器没有贴皮）：图集武器图双面 alpha 片贴模型两面，
-	# 长度/中心与模型柄尾-刃尖对齐，宽度按原图比例收 0.72 防护手过宽
-	var skin_spec: Array = {0: ["wpn_skin_katana.webp", 1.125, 0.4375, 0.129],
-		1: ["wpn_skin_great.webp", 1.495, 0.5925, 0.29],
-		2: ["wpn_skin_onehand.webp", 1.015, 0.4225, 0.169],
-		3: ["wpn_skin_swordshield.webp", 1.015, 0.4225, 0.172],
-		4: ["wpn_skin_dagger.webp", 0.34, 0.105, 0.086],
-		5: ["wpn_skin_spear.webp", 2.42, 0.61, 0.174]}[f.weapon]
-	for sz in [0.010, -0.010]:
-		_tex_quad(f.sword, skin_spec[0], Vector2(skin_spec[3], skin_spec[1]),
-			Vector3(0, skin_spec[2], sz), Vector3(0, 0.0 if sz > 0 else PI, 0), true)
+	_part_weapon(f.sword, wm)
+	# Issue #10: 取消整图 alpha 贴片, 刃/护手/柄/配重分件建模+PBR
 	# 武器微光刃线（图4 红刃/图3 冷光）：沿刃口一条细发光线，不抢战斗可读
 	var glow_key := "cyan" if (f.is_player or f.display_name == "队友") else ("red" if f.skill == 1 else "amber")
 	var strip_spec: Array = {0: [0.055, 0.58, 0.72, -0.10], 1: [0.036, 0.67, 1.0, 0.0],
@@ -3855,10 +3880,7 @@ func _build_weapon_mesh(f: Fighter) -> void:
 		for ch in f.dagger2.get_children():
 			if ch is MeshInstance3D:
 				ch.queue_free()
-		_part(f.dagger2, _dagger_merger(), mat_vc_metal)
-		for sz2 in [0.010, -0.010]: # 左手匕首同样贴皮
-			_tex_quad(f.dagger2, "wpn_skin_dagger.webp", Vector2(0.086, 0.34),
-				Vector3(0, 0.105, sz2), Vector3(0, 0.0 if sz2 > 0 else PI, 0), true)
+		_part_weapon(f.dagger2, _dagger_merger())
 		var strip2 := mi(_unit_box(), mat_wpn_glow[glow_key], f.dagger2,
 			Vector3(0.020, 0.14, 0), Vector3.ZERO, Vector3(0.007, 0.17, 0.026))
 		strip2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -5217,12 +5239,12 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		f.pron_r.rotation.y = c["pry"]
 	# 双手武器左手 IK：左掌对准握柄轴（旧版摆角度凑，左掌离柄 0.10–0.20m 悬空，
 	# 是「持剑很怪」最显眼的一处）。CCD 数值求解肩 x/z + 肘 x，目标为柄尾段
-	# （太刀 along=-0.17、双手剑 -0.20，右手在柄首、左手在柄尾，握距约一掌半）。
+	# （太刀 along=-0.105、双手剑 -0.12，右手在柄首、左手低握柄尾段，双手不重合）。
 	var two_hand: bool = f.weapon <= 1 or f.weapon == 5 # 单手剑击剑后手平衡、剑盾左手持盾、匕首左手空着
 	if two_hand and fighting and f.draw_k > 0.85 and f.recover_t <= 0.0 \
 			and not (f.attack_t >= 0.0 and f.act_kind in ["kick", "wild"]) \
 			and not (f.react_t >= 0.0 and f.react_kind in ["hit", "stumble", "dodge"]):
-		var along := -0.17 if f.weapon == 0 else (-0.20 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.38))
+		var along := -0.105 if f.weapon == 0 else (-0.12 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.38)) # Issue #10: 左掌落在可用柄区内 (旧 -0.17/-0.20 落出柄尾外悬空)
 		if f.weapon == 5 and f.attack_t >= 0.0:
 			# 长矛突刺：后手送杆，杆身在前手掌中滑动，前手相对握点后移
 			var aa := clampf(f.attack_t / maxf(f.act_dur, 0.01), 0.0, 1.0)
@@ -10677,91 +10699,68 @@ func _fix_demo(delta: float) -> void:
 		print("[fix] start quality=", QUALITY_NAMES[quality])
 	if demo_t > 2.0 and not shot_done.has("fix-wide.png"):
 		_shot("fix-wide.png")
-		# 武器贴皮近景：玩家单独站定逐武器（敌人移开）
-		enemy.state = "idle"
-		enemy.opponent = null
-		enemy.global_position = Vector3(14, 0, -10)
-		player.state = "combat"
-		player.opponent = enemy
-		player.global_position = Vector3(0, 0, 0.6)
-		player.rotation.y = 0.35
-		cam_pitch_override = deg_to_rad(24.0)
-		cam_override_dist = 3.1
-		cam_dist_cur = 3.1
-		cam_focus_override = Vector3(0, 1.05, 0.6)
-		cam_target = cam_focus_override
-	# 六武器逐个近景（每 0.85s 一把）
-	if demo_t > 2.6 and demo_t < 9.2:
-		var wi := clampi(int((demo_t - 2.6) / 1.1), 0, 5)
-		player.global_position = Vector3(0, 0, 0.6)
-		player.rotation.y = 0.35
-		player.state = "combat"
-		player.opponent = enemy
-		player.attack_cd = 9.0 # 持械架势定格看贴皮，不出招
-		if wi != fix_wpn:
-			fix_wpn = wi
-			_set_weapon(player, wi, false)
-			player.tier = 2
-		var wname := "fix-weapon-%d.png" % wi
-		if demo_t > 2.6 + wi * 1.1 + 0.75 and not shot_done.has(wname):
-			_shot(wname)
-	# 关节活动：双臂大幅抬举/肘弯曲/转身，看肩甲臂甲胸甲不穿模
-	if demo_t >= 9.2 and demo_t < 12.0:
-		if fix_wpn != 0:
-			fix_wpn = 0
-			_set_weapon(player, 0, false)
-		player.global_position = Vector3(0, 0, 0.6)
-		player.state = "idle"
-		player.rotation.y = 0.5 * sin((demo_t - 9.2) * 1.6)
-		var swing := sin((demo_t - 9.2) * 3.2)
-		player.arm_r.rotation = Vector3(-2.4 * (0.5 + 0.5 * swing), 0, -0.5)
-		player.arm_l.rotation = Vector3(-2.4 * (0.5 - 0.5 * swing), 0, 0.5)
-		player.fore_r.rotation = Vector3(-1.6 * (0.5 + 0.5 * cos((demo_t - 9.2) * 3.2)), 0, 0)
-		player.fore_l.rotation = Vector3(-1.6 * (0.5 - 0.5 * cos((demo_t - 9.2) * 3.2)), 0, 0)
-		cam_override_dist = 3.4
-		if demo_t > 9.7 and not shot_done.has("fix-joint.png"):
-			_shot("fix-joint.png")
-	# 脚底标识环俯视（贴地水平环）+ 点击标记环
-	if demo_t >= 12.0 and demo_t < 13.4:
-		player.global_position = Vector3(0, 0, 0.6)
-		player.rotation.y = 0.4
-		marker.position = Vector3(1.1, 0.06, 1.4)
-		marker_t = 0.0
-		cam_pitch_override = deg_to_rad(58.0)
-		cam_override_dist = 4.6
-		cam_focus_override = Vector3(0.3, 0.25, 0.9)
-		if demo_t > 12.8 and not shot_done.has("fix-ring.png"):
-			_shot("fix-ring.png")
-	# 死亡→点击重生（走真实 _click 路径）
-	if demo_t >= 13.4 and not shot_done.has("fix-dead.png") and player.state != "dead":
-		cam_pitch_override = deg_to_rad(38.0)
-		cam_override_dist = 6.0
-		cam_focus_override = Vector3(-4.5, 0.8, 6.5)
-		player.global_position = Vector3(-4.5, 0, 6.5)
-		_on_fighter_dead(player)
-		print("[fix] dead state=", player.state, " hp=", player.hp)
-	if demo_t > 14.6 and not shot_done.has("fix-dead.png"):
-		_shot("fix-dead.png")
-		_click(Vector2(480, 270)) # 真实点击路径重生
-		print("[fix] after click state=", player.state, " hp=", player.hp, " pos=", player.global_position)
-	if demo_t > 15.6 and not shot_done.has("fix-revive.png"):
-		_shot("fix-revive.png")
-		enemy.global_position = player.global_position + Vector3(2.6, 0, -1.2)
-		player.hp = player.hp_max
-		enemy.hp = enemy.hp_max
-		cam_focus_override = Vector3.INF
-		cam_override_dist = 7.5
-		_engage(enemy)
-		if banner_label:
-			banner_label.visible = false
-	if demo_t > 2.2 and demo_t - demo_last_cap > 0.16 and fix_frames < 95:
+		# Issue #10: 取消整图 alpha 贴片, 刃/护手/柄/配重分件建模+PBR
+		_engage()
+		_repos_mark(1)
+		print("[repos-demo] start engage speed=1")
+	if player.hp < 40.0:
+		player.hp = 90.0
+	if enemy.hp < 40.0:
+		enemy.hp = 100.0
+	if repos_demo_phase == 0 and demo_t >= 1.2:
+		repos_demo_phase = 1
+		var pt := player.global_position + Vector3(-0.4, 0, 3.4) # 侧向绕位
+		print("[repos-demo] click side point dist_to_enemy=", snappedf(pt.distance_to(enemy.global_position), 0.1))
+		_click_ground(pt)
+	elif repos_demo_phase == 1 and demo_t >= 3.6:
+		repos_demo_phase = 2
+		var pt2 := enemy.global_position + Vector3(-5.2, 0, -1.2) # 拉距（仍20m内）
+		print("[repos-demo] click pullback point dist_to_enemy=", snappedf(pt2.distance_to(enemy.global_position), 0.1))
+		_click_ground(pt2)
+	elif repos_demo_phase == 2 and demo_t >= 6.2:
+		repos_demo_phase = 3
+		_repos_ratio(1)
+		_set_game_speed(0, true) # 0.25倍
+		_repos_mark(0)
+		var pt3 := enemy.global_position + Vector3(-1.8, 0, 1.6) # 慢速贴近走位
+		_click_ground(pt3)
+		print("[repos-demo] speed 0.5 click close point")
+	elif repos_demo_phase == 3 and demo_t >= 8.6:
+		repos_demo_phase = 4
+		_repos_ratio(0)
+		_set_game_speed(2, true) # 1倍
+		_repos_mark(2)
+		var pt4 := enemy.global_position + Vector3(0.5, 0, -3.6) # 高速绕到另一侧
+		_click_ground(pt4)
+		print("[repos-demo] speed 3 click flank point")
+	elif repos_demo_phase == 4 and demo_t >= 11.6:
+		repos_demo_phase = 5
+		_repos_ratio(2)
+		_set_game_speed(1, true)
+		var far := Vector3(18.0, 0, -8.0) # 距敌人20m外=撤离
+		print("[repos-demo] click retreat point dist_to_enemy=", snappedf(far.distance_to(enemy.global_position), 0.1))
+		_click_ground(far)
+	if demo_t > 0.4 and demo_t - demo_last_cap > 0.12 and repos_demo_frames < 150:
 		demo_last_cap = demo_t
-		_capture_frame("frames_fix", fix_frames)
-		fix_frames += 1
-	if demo_t >= 21.0:
-		print("[fix] done frames=", fix_frames, " player_state=", player.state, " hp=", player.hp)
+		_capture_frame("frames_repos", repos_demo_frames)
+		repos_demo_frames += 1
+	if demo_t >= 17.5:
+		print("[repos-demo] done frames=", repos_demo_frames, " stats=", combat_stats)
+		print("[repos-audit] events=", repos_audit_events, " retreat_events=", retreat_audit_events,
+			" samples=", repos_audit_samples,
+			" face_avg=", snappedf(repos_audit_face_sum / maxf(repos_audit_samples, 1), 0.001),
+			" face_min=", snappedf(repos_audit_face_min, 0.001),
+			" walk_speed_max=", snappedf(repos_audit_speed_max, 0.01),
+			" player_state=", player.state, " enemy_state=", enemy.state,
+			" player_enemy_dist=", snappedf(player.global_position.distance_to(enemy.global_position), 0.1))
+		print("[speed-audit] ratios_game_per_real=", repos_speed_ratios,
+			" tiers=", GAME_SPEED_NAMES, " current=", GAME_SPEED_NAMES[game_speed_idx],
+			" tod=", snappedf(time_of_day, 0.0001))
+		print("[audio] played=", sfx_played)
 		get_tree().quit()
 
+## 真实战斗录制（--real-demo）：正常接战、正常 AI/冷却/选招，不停攻不摆拍，
+## 只录帧+统计。证明真实战斗里架势流动/招式多样/对手互动。
 func _visual_demo(delta: float) -> void:
 	demo_t += delta
 	if not visual_started and demo_t > 0.4:
@@ -10933,6 +10932,7 @@ func _repos_demo(delta: float) -> void:
 var real_demo_frames := 0
 var real_demo_started := false
 var real_demo_switched := false
+
 func _real_demo(delta: float) -> void:
 	demo_t += delta
 	time_of_day = 0.765 if (integrated_demo and demo_t < 1.4) else 0.42 # 全景黄昏看霓虹, 战斗白天看清招式
@@ -12873,6 +12873,67 @@ func _idle_demo(delta: float) -> void:
 			if idle_demo_t > 1.0:
 				_shot("body_strong_face.png")
 				cam_yaw = 0.0
+				cam_pitch_override = deg_to_rad(14.0)
+				cam_override_dist = 6.6
+				cam_dist_cur = 6.6
+				cam_focus_override = Vector3(0, 0.95, 2.05)
+				cam_target = cam_focus_override
+				# Issue #10 双手大剑近景: 玩家拔大剑双手握柄
+				_set_weapon(player, 1, false)
+				player.state = "combat"
+				player.opponent = enemy
+				player.draw_k = 1.0
+				player.draw_target = 1.0
+				player.attack_cd = 99.0
+				player.kamae_t = 99.0
+				enemy.state = "idle"
+				enemy.opponent = null
+				_apply_weapon_carry(player, false)
+				cam_yaw = 0.0
+				cam_pitch_override = deg_to_rad(10.0)
+				cam_override_dist = 2.6
+				cam_dist_cur = 2.6
+				cam_focus_override = Vector3(-3.4, 1.15, 2.0)
+				cam_target = cam_focus_override
+				idle_demo_phase = 32
+				idle_demo_t = 0.0
+		32:
+			player.global_position = Vector3(-3.4, 0, 2.0)
+			player.rotation.y = 0.12
+			if idle_demo_t > 1.2:
+				_shot("grip_great_front.png")
+				cam_yaw = -PI / 2.0
+				idle_demo_phase = 33
+				idle_demo_t = 0.0
+		33:
+			player.global_position = Vector3(-3.4, 0, 2.0)
+			player.rotation.y = 0.12
+			if idle_demo_t > 1.0:
+				_shot("grip_great_side.png")
+				cam_yaw = PI
+				idle_demo_phase = 34
+				idle_demo_t = 0.0
+		34:
+			player.global_position = Vector3(-3.4, 0, 2.0)
+			player.rotation.y = 0.12
+			if idle_demo_t > 1.0:
+				_shot("grip_great_back.png")
+				cam_yaw = 0.0
+				cam_pitch_override = deg_to_rad(65.0)
+				idle_demo_phase = 35
+				idle_demo_t = 0.0
+		35:
+			player.global_position = Vector3(-3.4, 0, 2.0)
+			player.rotation.y = 0.12
+			if idle_demo_t > 1.0:
+				_shot("grip_great_top.png")
+				# 还原: 收刀待机进正式演示
+				_set_weapon(player, 0, false)
+				player.state = "idle"
+				player.opponent = null
+				player.draw_k = 0.0
+				player.draw_target = 0.0
+				_apply_weapon_carry(player, true)
 				cam_pitch_override = deg_to_rad(14.0)
 				cam_override_dist = 6.6
 				cam_dist_cur = 6.6

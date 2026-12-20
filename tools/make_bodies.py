@@ -19,12 +19,25 @@ OUT = os.path.join(os.path.dirname(__file__), "..", "assets", "models")
 JOINTS = ["root","pelvis","spine","chest","head","upper_arm-1","lower_arm-1","hand-1",
           "upper_arm1","lower_arm1","hand1","thigh-1","shin-1","foot-1",
           "thigh1","shin1","foot1"]
+# Issue #10 手指骨: 四指 3 节 + 拇指 2 节, 双手共 28 骨 (握姿由适配层驱动)
+FINGERS = ["index","middle","ring","pinky"]
+for _side in ("-1","1"):
+    for _f in FINGERS:
+        for _i in (1,2,3): JOINTS.append(f"{_f}{_i}{_side}")
+    for _i in (1,2): JOINTS.append(f"thumb{_i}{_side}")
 JI = {n:i for i,n in enumerate(JOINTS)}
 PARENT = {"root":None,"pelvis":"root","spine":"pelvis","chest":"spine","head":"chest",
  "upper_arm-1":"chest","lower_arm-1":"upper_arm-1","hand-1":"lower_arm-1",
  "upper_arm1":"chest","lower_arm1":"upper_arm1","hand1":"lower_arm1",
  "thigh-1":"pelvis","shin-1":"thigh-1","foot-1":"shin-1",
  "thigh1":"pelvis","shin1":"thigh1","foot1":"shin1"}
+for _side in ("-1","1"):
+    for _f in FINGERS:
+        PARENT[f"{_f}1{_side}"] = "hand"+_side
+        PARENT[f"{_f}2{_side}"] = f"{_f}1{_side}"
+        PARENT[f"{_f}3{_side}"] = f"{_f}2{_side}"
+    PARENT[f"thumb1{_side}"] = "hand"+_side
+    PARENT[f"thumb2{_side}"] = f"thumb1{_side}"
 
 BODIES = {
  # shoulder_x, pelvis_x, torso profile scale, limb radii, head params, skin, hair
@@ -45,6 +58,22 @@ BODIES = {
    hair=(0.24,0.15,0.09), hair_style="mohawk", beard=1.0, trap=0.075),
 }
 
+def _finger_joints(p):
+    # 指根在掌远端 (腕 y .89, 掌长约 .09), 指节沿 -Y, 拇指在掌内侧前
+    out={}
+    lens={"index":(0.040,0.026,0.020),"middle":(0.044,0.030,0.022),
+          "ring":(0.041,0.028,0.021),"pinky":(0.032,0.020,0.016)}
+    for s,side in ((-1,"-1"),(1,"1")):
+        hx=s*(p["sh_x"]+0.075)
+        for fi,f in enumerate(FINGERS):
+            # 指序沿 z (掌宽方向): 食指靠前 +z, 小指靠后
+            fz=0.027-fi*0.018; y=0.802
+            for i,l in enumerate(lens[f],1):
+                out[f"{f}{i}{side}"]=(hx,y,fz); y-=l
+        out[f"thumb1{side}"]=(hx-s*0.030,0.845,0.030)
+        out[f"thumb2{side}"]=(hx-s*0.042,0.805,0.042)
+    return out
+
 def joints(p):
     # world rest positions; segment lengths identical across bodies
     return {
@@ -57,7 +86,8 @@ def joints(p):
      "thigh-1":(-p["hip_x"],0.92,0), "shin-1":(-p["hip_x"]-0.01,0.50,0),
      "foot-1":(-p["hip_x"]-0.01,0.08,0),
      "thigh1":(p["hip_x"],0.92,0), "shin1":(p["hip_x"]+0.01,0.50,0),
-     "foot1":(p["hip_x"]+0.01,0.08,0)}
+     "foot1":(p["hip_x"]+0.01,0.08,0),
+     **_finger_joints(p)}
 
 class Mesh:
     def __init__(self): self.v=[];self.uv=[];self.col=[];self.j=[];self.w=[];self.idx=[]
@@ -182,14 +212,42 @@ def build(body):
         tube(sk,[((el[0],1.18,0),p["fore_r"]*1.12,p["fore_r"]*1.1,blend("upper_arm"+side,"lower_arm"+side,0.8),skin,0.8),
                  (((el[0]+wr[0])/2,1.03,0),p["fore_r"],p["fore_r"]*0.92,[("lower_arm"+side,1)],skin,0.6),
                  ((wr[0],0.90,0),p["fore_r"]*0.72,p["fore_r"]*0.68,blend("lower_arm"+side,"hand"+side,0.4),skin,0.4)],seg=16)
-        # hand: palm + fingers (relaxed, slight curl) + thumb
+        # Issue #10 写实手 (独立 Hand 部件): 扁掌+掌丘/虎口+指节骨蒙皮
+        hd=part("Hand "+side)
         hx=wr[0]
-        ellipsoid(sk,(hx,0.845,0.004),(0.038,0.055,0.020),[("hand"+side,1)],skin,seg=14,rings=10)
-        for fi in range(4):
-            fx=hx+(fi-1.5)*0.0165; fl=0.062-abs(fi-1.5)*0.007
-            tube(sk,[((fx,0.80,0.006),0.0075,0.0075,[("hand"+side,1)],skin,0.3),
-                     ((fx,0.80-fl*0.55,0.012),0.0068,0.0068,[("hand"+side,1)],skin,0.2),
-                     ((fx,0.80-fl,0.022),0.0058,0.0058,[("hand"+side,1)],skin,0.1)],seg=8)
+        # 掌体: 扁平有厚度 (x 厚 .034, z 宽 .082), 背侧微隆
+        ellipsoid(hd,(hx,0.848,0.0),(0.019,0.052,0.041),[("hand"+side,1)],skin,seg=16,rings=12)
+        # 大鱼际 (拇指根掌丘, 内侧前) + 小鱼际
+        ellipsoid(hd,(hx-s*0.010,0.852,0.026),(0.020,0.038,0.022),[("hand"+side,0.7),(f"thumb1{side}",0.3)],skin,seg=12,rings=10)
+        ellipsoid(hd,(hx-s*0.008,0.845,-0.028),(0.017,0.034,0.018),[("hand"+side,1)],skin,seg=12,rings=10)
+        # 指根丘 (掌指关节) 一排
+        lens={"index":(0.040,0.026,0.020),"middle":(0.044,0.030,0.022),
+              "ring":(0.041,0.028,0.021),"pinky":(0.032,0.020,0.016)}
+        radii={"index":0.0082,"middle":0.0086,"ring":0.0082,"pinky":0.0072}
+        for fi,fname in enumerate(FINGERS):
+            fz=0.027-fi*0.018; y=0.802; r=radii[fname]
+            ellipsoid(hd,(hx,y+0.004,fz),(r*1.25,r*1.3,r*1.25),
+                      [("hand"+side,0.5),(f"{fname}1{side}",0.5)],skin,seg=10,rings=8)
+            for i,l in enumerate(lens[fname],1):
+                jn=f"{fname}{i}{side}"
+                nxt=f"{fname}{i+1}{side}" if i<3 else jn
+                tube(hd,[((hx,y,fz),r*(1.0-0.12*(i-1)),r*(1.0-0.12*(i-1)),
+                          [(jn,0.75),(nxt,0.25)] if i<3 else [(jn,1)],skin,0.5-i*0.1),
+                         ((hx,y-l,fz),r*(0.88-0.12*(i-1)),r*(0.88-0.12*(i-1)),
+                          [(nxt,1)],skin,0.45-i*0.1)],seg=10)
+                if i<3: # 指间关节丘
+                    ellipsoid(hd,(hx,y-l,fz),(r*1.08,r*1.05,r*1.08),
+                              [(jn,0.5),(nxt,0.5)],tuple(c*0.96 for c in skin),seg=10,rings=8)
+                y-=l
+            # 指甲 (指尖背侧, 外侧 +s x)
+            ellipsoid(hd,(hx+s*r*0.75,y+0.010,fz),(0.0035,0.009,r*0.8),
+                      [(f"{fname}3{side}",1)],tuple(min(1,c*1.35+0.08) for c in skin),seg=8,rings=6)
+        # 拇指两节对掌: 根节斜向前内, 末节收合
+        tube(hd,[((hx-s*0.026,0.855,0.028),0.0105,0.0105,[("hand"+side,0.4),(f"thumb1{side}",0.6)],skin,0.5),
+                 ((hx-s*0.042,0.805,0.042),0.0092,0.0092,[(f"thumb1{side}",0.5),(f"thumb2{side}",0.5)],skin,0.4),
+                 ((hx-s*0.046,0.768,0.038),0.0078,0.0078,[(f"thumb2{side}",1)],skin,0.3)],seg=10)
+        ellipsoid(hd,(hx-s*0.042,0.805,0.042),(0.010,0.010,0.010),
+                  [(f"thumb1{side}",0.5),(f"thumb2{side}",0.5)],tuple(c*0.96 for c in skin),seg=10,rings=8)
         tube(sk,[((hx-s*0.034,0.86,0.014),0.009,0.009,[("hand"+side,1)],skin,0.3),
                  ((hx-s*0.046,0.815,0.026),0.0075,0.0075,[("hand"+side,1)],skin,0.2)],seg=8)
     # ---- face / head (independent topology params) ----

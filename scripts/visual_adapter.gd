@@ -69,7 +69,9 @@ var body_type := "male"
 var equip_set := 0
 var part_nodes := {} # 部位名 -> MeshInstance3D (装备更换显隐/材质)
 var hair_nodes: Array = []
-var role_head_nodes: Array = [] # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
+var role_head_nodes: Array = []
+var finger_idx := {} # Issue #10: "index1-1" 等 -> bone idx
+var grip_cur := Vector2(0.25, 0.25) # 左右手当前握紧度 (平滑) # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
 # 审计: 实际被权威时钟驱动过的招式 / 手脚贴合误差
 var acts_seen := {}
 var last_act := ""
@@ -227,7 +229,7 @@ static func vc_mat(kind: String) -> StandardMaterial3D:
 	return m
 
 func _equip_material(mesh_name: String) -> Material:
-	if mesh_name == "Face" or mesh_name == "Skin body":
+	if mesh_name == "Face" or mesh_name == "Skin body" or mesh_name.begins_with("Hand "):
 		return skin_mat(body_type)
 	if mesh_name == "Eyes":
 		return vc_mat("eyes")
@@ -284,6 +286,12 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	# 骨骼映射与 rest 姿态
 	for k in BONE:
 		idx[k] = sk.find_bone(BONE[k])
+	for side in ["-1", "1"]:
+		for fname in ["index", "middle", "ring", "pinky"]:
+			for i in [1, 2, 3]:
+				finger_idx[fname + str(i) + side] = sk.find_bone(fname + str(i) + side)
+		for i in [1, 2]:
+			finger_idx["thumb" + str(i) + side] = sk.find_bone("thumb" + str(i) + side)
 	for i in sk.get_bone_count():
 		rest_local[i] = sk.get_bone_rest(i).basis
 	for i in sk.get_bone_count():
@@ -572,6 +580,7 @@ func update_from_fighter(f: Node3D) -> void:
 	_set_basis("lhand", _auth_basis(f, f.pron_l) * rest_global[idx["lhand"]], desired)
 	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
 	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
+	_apply_fingers(f)
 	# 审计记录 (不影响玩法)
 	if f.attack_t >= 0.0 and f.act_kind != "":
 		acts_seen[f.act_kind] = int(acts_seen.get(f.act_kind, 0)) + 1
@@ -588,6 +597,43 @@ func update_from_fighter(f: Node3D) -> void:
 		hand_err_n += 1
 	var foot_world: Vector3 = sk.global_transform * sk.get_bone_global_pose(idx["lfoot"]).origin
 	foot_err_max = maxf(foot_err_max, foot_world.distance_to(f.foot_l.global_position))
+
+## Issue #10 手指握姿: 放松半屈 / 单手握剑 / 双手握柄 / 盾握持。
+## 握紧度由 draw_k 与武器类型决定并平滑 (拔刀收刀过渡), 指节骨
+## 局部旋转卷向掌心; 柄穿握拳内部, 指尖扣回不露掌皮外。
+func _apply_fingers(f: Node3D) -> void:
+	var drawn: float = clampf(float(f.get("draw_k")), 0.0, 1.0)
+	var w: int = int(f.get("weapon"))
+	var target_r := lerpf(0.22, 1.0, drawn) # 右手持械握紧, 脱战放松
+	var target_l := 0.22
+	if drawn > 0.03:
+		if w == 4 or w == 3:
+			target_l = lerpf(0.22, 1.0, drawn) # 左匕 / 持盾
+		elif w == 0 or w == 1 or w == 5:
+			target_l = lerpf(0.22, 0.96, drawn) # 双手握柄/杆
+		else:
+			target_l = lerpf(0.22, 0.38, drawn) # 单手剑后手自然半屈
+	grip_cur = grip_cur.lerp(Vector2(target_l, target_r), 0.35)
+	for si in 2:
+		var side := "-1" if si == 0 else "1"
+		var sgn := -1.0 if si == 0 else 1.0
+		var g: float = grip_cur[si]
+		var curls := [lerpf(0.20, 1.02, g), lerpf(0.26, 1.18, g), lerpf(0.16, 0.72, g)]
+		for fname in ["index", "middle", "ring", "pinky"]:
+			var stagger := 0.06 if fname == "pinky" else (0.03 if fname == "ring" else 0.0)
+			for i in [1, 2, 3]:
+				var bi: int = finger_idx.get(fname + str(i) + side, -1)
+				if bi >= 0:
+					sk.set_bone_pose_rotation(bi,
+						Quaternion(Vector3.BACK, -sgn * (curls[i - 1] + stagger)))
+		# 拇指对掌收合: 握紧时压向食指/中指背, 放松时自然垂
+		var t1: int = finger_idx.get("thumb1" + side, -1)
+		var t2: int = finger_idx.get("thumb2" + side, -1)
+		if t1 >= 0:
+			sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.08, 0.42, g))
+				* Quaternion(Vector3.RIGHT, lerpf(0.05, -0.38, g)))
+		if t2 >= 0:
+			sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.06, 0.36, g)))
 
 ## 逐体型 IK 贴合审计: [腕误差, 脚踝误差, 鞋底世界y] (米)
 func ik_errors(f: Node3D) -> Vector3:
