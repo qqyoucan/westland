@@ -401,22 +401,15 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	faction = faction_name if faction_name != "" else ("legion" if role == "player" else ("barbarian" if role == "enemy" else "town"))
 	body_type = body if body != "" else \
 		("male" if role == "player" else ("strong" if role == "enemy" else "female"))
-	# Hao 2026-12-20 改方向: 玩家默认 v4 现成人物 (Embers_Prototype_v4
-	# rig.mjs 程序人物, tools/port_v4_rig.py 移植, 43 骨/5752 三角/
-	# 顶点色无贴图); --v3-body 回退 ClothingFix 人体, --legacy-body
-	# 回退旧 Body_male, --legacy-visual 回退旧程序化身体 (main.gd)。
-	# enemy/npc 暂保持旧体型, 基础验收后再扩。
-	if role == "player" and body_type == "male" \
-			and not ("--legacy-body" in OS.get_cmdline_user_args()):
-		# #8/#10 固定外观: 主角 Male_Adult_18 兜帽男; --v4/--v3 回退
-		body_type = "v3male" if "--v3-body" in OS.get_cmdline_user_args() \
-			else ("v4male" if "--v4-body" in OS.get_cmdline_user_args() \
-			else "grab_rogue")
-	elif not ROCKET_MODELS.has(body_type) \
-			and not ("--legacy-body" in OS.get_cmdline_user_args()):
-		# 固定外观默认: 队友 Female_Adult_04 / 匪徒 Male_Adult_04
-		body_type = "rocket_civilian_f" if role == "npc" and body == "female" \
-			else ("rocket_civilian" if role == "enemy" else body_type)
+	# Hao 2026-12-20 21:15 定版: 取消兜帽系列, 全员回滚最早几何
+	# 人体 Body_male/female/strong 为默认。旧 grab/rocket/v3/v4
+	# 键一律映射几何体型 (性别/身份对应), 不再加载现成模型。
+	if body_type in ["grab_rogue", "grab_cyber", "v3male", "v4male"]:
+		body_type = "female" if role == "npc" else "male"
+	elif body_type in ["rocket_civilian_f", "rocket_military_f", "rocket_police_f"]:
+		body_type = "female"
+	elif ROCKET_MODELS.has(body_type):
+		body_type = "strong" if role == "enemy" else "male"
 	is_grab = GRAB_MODELS.has(body_type)
 	is_rocket = ROCKET_MODELS.has(body_type) or is_grab
 	bone_map = GRAB_BONE if is_grab else (ROCKET_BONE if is_rocket else BONE)

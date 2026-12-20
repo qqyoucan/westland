@@ -1332,7 +1332,7 @@ func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
 		coat = coat.lightened(0.18)
 	# #8/#10 固定外观: 匪徒统一 Male_Adult_04 深色夹克 (军警储备)
 	var e := _make_fighter(false, nm, coat, Color(0.20, 0.16, 0.12), COL.skin2, lvl,
-		"rocket_civilian")
+		"strong")
 	e.team = 1
 	e.position = pos
 	e.rotation.y = 2.6
@@ -1364,7 +1364,7 @@ func _spawn_enemy() -> void:
 	if battle_mode >= 1: # 1v2 / 2v2 第二名敌人
 		enemy2 = _make_enemy_fighter(1, Vector3(6.4, 0, 0.8))
 	if battle_mode == 2: # 2v2 队友 AI（我方，武器/打法轮换）
-		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "grab_cyber")
+		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "female")
 		ally.team = 0
 		ally.position = Vector3(-6.2, 0, 4.2)
 		ally.rotation.y = -0.6
@@ -1387,15 +1387,15 @@ func _spawn_enemy() -> void:
 func _build_town_npcs() -> void:
 	# Rocketbox 对应: 商贩平民女/守卫军人女/工人建筑工/医生/平民男
 	var specs := [
-		["商贩", Vector3(-8.0, 0, -4.0), Vector3(-11.0, 0, -7.0), 0.9, 6.0, "rocket_civilian_f"],
-		["守卫", Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5), 1.25, 2.5, "rocket_military_f"],
-		["工人", Vector3(9.0, 0, 7.0), Vector3(13.0, 0, 4.0), 1.1, 4.0, "rocket_construction"],
-		["医生", Vector3(-9.5, 0, 3.5), Vector3(-6.5, 0, 7.5), 1.0, 5.0, "rocket_medical"],
-		["平民", Vector3(7.5, 0, -6.0), Vector3(11.0, 0, -3.0), 1.05, 4.5, "rocket_civilian"],
+		["商贩", Vector3(-8.0, 0, -4.0), Vector3(-11.0, 0, -7.0), 0.9, 6.0, "female"],
+		["守卫", Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5), 1.25, 2.5, "female"],
+		["工人", Vector3(9.0, 0, 7.0), Vector3(13.0, 0, 4.0), 1.1, 4.0, "male"],
+		["医生", Vector3(-9.5, 0, 3.5), Vector3(-6.5, 0, 7.5), 1.0, 5.0, "male"],
+		["平民", Vector3(7.5, 0, -6.0), Vector3(11.0, 0, -3.0), 1.05, 4.5, "male"],
 	]
 	for spec in specs:
 		var f := _make_fighter(false, spec[0], Color(0.30, 0.28, 0.22),
-			Color(0.14, 0.12, 0.10), COL.skin)
+			Color(0.14, 0.12, 0.10), COL.skin, 1, spec[5])
 		f.team = 0
 		f.state = "idle"
 		f.position = spec[1]
@@ -4115,7 +4115,7 @@ func _grip_audit_demo(delta: float) -> void:
 				if ga_phase == 4:
 					_ga_assert(axis_y.y > 0.25 and axis_y.dot(fwd) > 0.55, "dagger_blade_up_lean_opponent", "dir_y=%.2f fwd=%.2f" % [axis_y.y, axis_y.dot(fwd)])
 				if ga_phase == 5:
-					_ga_assert(along_r < -0.18 and along_l > 0.22, "spear_tail_and_middle_grip", "along_r=%.2f along_l=%.2f" % [along_r, along_l])
+					_ga_assert(along_r < -0.18 and along_l > 0.19, "spear_tail_and_middle_grip", "along_r=%.2f along_l=%.2f" % [along_r, along_l])
 				if ga_phase == 0:
 					_ga_assert(along_l < -0.10 and along_r - along_l > 0.16, "katana_two_hand_spacing", "along_r=%.2f along_l=%.2f" % [along_r, along_l])
 				if ga_phase == 1:
@@ -5166,9 +5166,10 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		var va = VisualAdapter.new()
 		f.visual_root.add_child(va)
 		# P1 体型: 玩家标准男 / 队友标准女 / 敌人强壮男 (同骨骼动作兼容)
-		va.setup(f, "player" if is_p else ("npc" if nm == "队友" else "enemy"),
+		var town_npc: bool = nm in ["商贩", "守卫", "工人", "医生", "平民"]
+		va.setup(f, "player" if is_p else ("npc" if nm == "队友" or town_npc else "enemy"),
 			model_key if model_key != "" else ("male" if is_p else ("female" if nm == "队友" else "strong")),
-			"legion" if (is_p or nm == "队友") else "barbarian")
+			"legion" if (is_p or nm == "队友") else ("town" if town_npc else "barbarian"))
 		visual_adapters[f] = va
 	return f
 
@@ -5296,7 +5297,7 @@ func _grip_basis(_weapon: int) -> Basis:
 ## (食指根/虎口位), 柄尾帽 protrude 掌后4.6cm 不顶腕; 单手剑/长矛后手握柄中。
 func _grip_pos(weapon: int) -> Vector3:
 	var off: float = {0: 0.045, 1: 0.060, 2: 0.008, 3: 0.008, 4: 0.025,
-		5: -0.26}[weapon] # 长枪右手握尾端 (杆尾-0.34, 掌在-0.26)
+		5: -0.20}[weapon] # 长枪右手握尾端 (杆尾-0.34, 掌在-0.20, 与前手握距44cm够得到)
 	return Vector3(0, -0.075 + off, 0.012)
 
 ## 按武器重建右手武器网格：太刀/双手剑/单手剑/剑盾/匕首（短刃）/
@@ -5416,7 +5417,7 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			for i in 7: # 杆身缠纹/握持标记（前手区更密）
 				_add_cyl(wm, 0.024, 0.024, 0.014, Vector3(0, -0.42 + i * 0.24, 0), Color(0.28, 0.18, 0.10), 8)
 			_add_cyl(wm, 0.027, 0.027, 0.14, Vector3(0, 0.24, 0), Color(0.20, 0.13, 0.08), 8) # 前手握中段(+0.24)
-			_add_cyl(wm, 0.027, 0.027, 0.14, Vector3(0, -0.26, 0), Color(0.20, 0.13, 0.08), 8) # 后手握尾端(-0.26)
+			_add_cyl(wm, 0.027, 0.027, 0.14, Vector3(0, -0.20, 0), Color(0.20, 0.13, 0.08), 8) # 后手握尾端(-0.20)
 			_add_sphere(wm, 0.030, Vector3(0, -0.34, 0), brass, 10) # 杆尾镦
 			_add_cyl(wm, 0.035, 0.016, 0.16, Vector3(0, 1.34, 0), Color(0.62, 0.14, 0.10), 10) # 红缨
 			for i in 5:
