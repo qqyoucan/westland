@@ -1,0 +1,251 @@
+{
+ "source": "scripts/main.gd _start_act (extracted, values unchanged)",
+ "acts": {
+  "bind_thrust": {
+   "name": "卷杆突刺",
+   "dur_expert": 0.62,
+   "hit_ratio": 0.56
+  },
+  "crush": {
+   "name": "跳斩·破军",
+   "dur_expert": 0.95,
+   "hit_ratio": 0.58
+  },
+  "dagger_cross": {
+   "name": "十字绞杀",
+   "dur_expert": 0.62,
+   "hit_ratio": 0.56
+  },
+  "dagger_flurry": {
+   "name": "双匕连环",
+   "dur_expert": 0.68,
+   "hit_ratio": 0.55
+  },
+  "dagger_hamstring": {
+   "name": "割腱",
+   "dur_expert": 0.42,
+   "hit_ratio": 0.52
+  },
+  "dagger_lunge": {
+   "name": "腰手突袭",
+   "dur_expert": 0.46,
+   "hit_ratio": 0.56
+  },
+  "dagger_shadow": {
+   "name": "影袭双杀",
+   "dur_expert": 0.68,
+   "hit_ratio": 0.58
+  },
+  "dagger_slash": {
+   "name": "双匕双划",
+   "dur_expert": 0.4,
+   "dur_novice": 0.52,
+   "hit_ratio": 0.54
+  },
+  "dagger_slide": {
+   "name": "贴杆滑入",
+   "dur_expert": 0.46,
+   "hit_ratio": 0.56
+  },
+  "dagger_spin": {
+   "name": "旋身双划",
+   "dur_expert": 0.6,
+   "hit_ratio": 0.55
+  },
+  "dagger_stab": {
+   "name": "双匕交刺",
+   "dur_expert": 0.36,
+   "dur_novice": 0.46,
+   "hit_ratio": 0.52
+  },
+  "disengage": {
+   "name": "绕腕刺",
+   "dur_expert": 0.44,
+   "hit_ratio": 0.5
+  },
+  "do": {
+   "name": "胴",
+   "dur_expert": 0.66,
+   "dur_novice": 0.82,
+   "hit_ratio": 0.54
+  },
+  "feint": {
+   "name": "虚招",
+   "dur_expert": 0.38,
+   "hit_at": 99.0
+  },
+  "fence_flunge": {
+   "name": "飞身刺",
+   "dur_expert": 0.58,
+   "hit_ratio": 0.58
+  },
+  "fence_remise": {
+   "name": "连续刺",
+   "dur_expert": 0.42,
+   "hit_ratio": 0.5
+  },
+  "great_earthsplit": {
+   "name": "裂地横扫",
+   "dur_expert": 0.92,
+   "hit_ratio": 0.56
+  },
+  "great_mordhau": {
+   "name": "剑柄锤击",
+   "dur_expert": 0.52,
+   "hit_ratio": 0.52
+  },
+  "halfsword": {
+   "name": "半剑刺",
+   "dur_expert": 0.5,
+   "hit_ratio": 0.52
+  },
+  "iaido": {
+   "name": "居合",
+   "dur_expert": 0.72,
+   "hit_ratio": 0.52
+  },
+  "katana_kesa": {
+   "name": "袈裟斩",
+   "dur_expert": 0.74,
+   "hit_ratio": 0.56
+  },
+  "katana_suriage": {
+   "name": "摺上打手",
+   "dur_expert": 0.4,
+   "hit_ratio": 0.5
+  },
+  "kick": {
+   "name": "飞身踢",
+   "dur_expert": 0.8,
+   "hit_at": 0.46
+  },
+  "kiriotoshi": {
+   "name": "切落",
+   "dur_expert": 0.56,
+   "hit_ratio": 0.54
+  },
+  "kote": {
+   "name": "小手",
+   "dur_expert": 0.44,
+   "dur_novice": 0.58,
+   "hit_ratio": 0.5
+  },
+  "men": {
+   "name": "面",
+   "dur_expert": 0.62,
+   "dur_novice": 0.78,
+   "hit_ratio": 0.52
+  },
+  "overhead": {
+   "name": "屋顶劈",
+   "dur_expert": 0.64,
+   "hit_ratio": 0.54
+  },
+  "ox": {
+   "name": "牛式突刺",
+   "dur_expert": 0.52,
+   "hit_ratio": 0.5
+  },
+  "pommel": {
+   "name": "剑柄击",
+   "dur_expert": 0.5,
+   "hit_ratio": 0.52
+  },
+  "shield_bash": {
+   "name": "盾击",
+   "dur_expert": 0.5,
+   "hit_ratio": 0.48
+  },
+  "shield_charge": {
+   "name": "盾墙冲锋",
+   "dur_expert": 0.85,
+   "hit_ratio": 0.62
+  },
+  "shield_hook": {
+   "name": "勾盾开门",
+   "dur_expert": 0.48,
+   "hit_ratio": 0.5
+  },
+  "shield_wall_counter": {
+   "name": "盾墙反推",
+   "dur_expert": 0.78,
+   "hit_ratio": 0.54
+  },
+  "shield_whirl": {
+   "name": "回旋砍",
+   "dur_expert": 0.85,
+   "hit_ratio": 0.52
+  },
+  "slash": {
+   "name": "横斩",
+   "dur_expert": 0.58,
+   "hit_ratio": 0.52
+  },
+  "spear_dragon": {
+   "name": "毒龙出洞",
+   "dur_expert": 0.72,
+   "hit_ratio": 0.58
+  },
+  "spear_feint": {
+   "name": "虚实刺",
+   "dur_expert": 0.5,
+   "hit_ratio": 0.62
+  },
+  "spear_flower": {
+   "name": "抖枪花",
+   "dur_expert": 0.78,
+   "hit_ratio": 0.6
+  },
+  "spear_lanna": {
+   "name": "拦拿扎",
+   "dur_expert": 0.62,
+   "hit_ratio": 0.58
+  },
+  "spear_return": {
+   "name": "回马枪",
+   "dur_expert": 1.05,
+   "hit_at": 0.7
+  },
+  "spear_ring": {
+   "name": "绕环连扎",
+   "dur_expert": 0.72,
+   "hit_ratio": 0.58
+  },
+  "spear_sweep": {
+   "name": "扫杆",
+   "dur_expert": 0.66,
+   "hit_ratio": 0.54
+  },
+  "spear_thrust": {
+   "name": "中平刺",
+   "dur_expert": 0.56,
+   "hit_ratio": 0.52
+  },
+  "spear_trip": {
+   "name": "绊杆扫腿",
+   "dur_expert": 0.6,
+   "hit_ratio": 0.54
+  },
+  "thrust": {
+   "name": "直刺",
+   "dur_expert": 0.52,
+   "hit_ratio": 0.5
+  },
+  "tsubame": {
+   "name": "燕返",
+   "dur_expert": 0.78,
+   "hit_ratio": 0.62
+  },
+  "whirl": {
+   "name": "旋风斩",
+   "dur_expert": 0.85,
+   "hit_ratio": 0.55
+  },
+  "wild": {
+   "name": "乱挥",
+   "dur_expert": 0.72,
+   "hit_at": 0.4
+  }
+ },
+ "note": "greatsword heavy acts dur*1.08 hit_ratio 0.60; counter dur/hit *0.68 style1 else *0.82 (legacy rules, unchanged)"
+}

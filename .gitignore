@@ -1,0 +1,20 @@
+# Godot 4
+.godot/
+*.tmp
+
+# 导出与托管产物（不进仓库）
+export/
+*.pck
+*.wasm
+
+# 本地备份与截图/GIF/试听（体积大，不进仓库）
+backup/
+screenshots/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 同步记录（勿提交）
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
