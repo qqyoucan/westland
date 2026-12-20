@@ -9,6 +9,36 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-rocket1 — Rocketbox 现成模型主角 (Police_Male_02)
+
+Hao 附件 Westland_Rocketbox 角色资产包解压确认 9 个 GLB:
+Police_Male_02 / Police_Female_01 / Military_Male_01 /
+Military_Female_01 / Male_Adult_04 / Male_Adult_18 /
+Female_Adult_04 / Medical_Male_01 / Construction_Male_01
+(Microsoft Rocketbox MIT, LICENSE/CREDITS 在 assets/models/rocketbox/)。
+停止自行重建人体/服装: 主角默认加载实际路径
+res://assets/models/rocketbox/Police_Male_02.glb (9787 三角,
+源材质/贴图/UV/蒙皮原样, 不套旧 atlas 覆盖), 仅 visual_adapter
+做 Bip01 骨名映射 (游戏左 -X=解剖 R, 游戏右 +X=解剖 L 与旧
+hand-1/hand1 空间一致)、中间骨 (Clavicle/Neck/Spine1) 父级基
+推导、手终端校准 (指骨局部 +X=手指方向) 与指骨 rest 叠加卷曲、
+髋降 2cm 补腿长差。main.gd/48 招/判定/操作/Buildings1 未动;
+--v4-body/--v3-body/--legacy-body 回退旧主角。未用 8 模型
+export 排除减包体, 验收后再逐个扩 NPC/势力。
+验证 (Xvfb 软件渲染): --idle-demo 正式视角待机/走跑/拔刀自动
+战斗/收刀, ik 腕 13.1mm/踝 19.6mm/鞋底 -12..+2mm;
+--grip-audit-demo failures=2 为既存 (单手剑右掌距 3.2cm/
+剑盾 4.0cm, 其余六武器/双匕转刀/击剑后手 pass)。
+截图 screenshots/rocket_police_contact.png (正/侧/背/俯, 主角
+为最左战术警察) + rocket_police_combat.png (击剑对峙)。
+已知: 腕/踝贴合逊于旧定制骨长模型 (骨段长差), 现代战术装
+非最终废土美术, iPad 真机未测不宣称流畅。
+托管包 export/hosting-rocket1 (pck 44.8MB, 12 分片重组校验
+一致) 替换 slug kuang-ye-yu-jin-godotxiao-yang, 公开链接不
+重新 share; 二进制增量包 westland-increment-rocket1.zip
+(<=25MB, 解压到项目根目录, 含 Police_Male_02 及导入贴图/许可)。
+下一步: Hao 验收主角后转玩法/NPC 社会/势力/剧情, 不再打磨人物。
+
 ## v2026.12.20-clothingrebuild1 — Character V3 Clothing Rebuild (独立服装)
 
 Polish1 美术验收不通过后按 Hao 细则重做: 停用人体表面挤出服装,

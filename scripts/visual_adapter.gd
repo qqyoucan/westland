@@ -39,6 +39,23 @@ const CHILD := {
 	"lup": "lleg", "lleg": "lfoot", "lfoot": "",
 	"rup": "rleg", "rleg": "rfoot", "rfoot": "",
 }
+# Rocketbox 现成模型 (Microsoft Rocketbox MIT, Hao 附件 9 模型):
+# Bip01 骨名映射。注意空间侧别: 游戏左臂在 -X, Rocketbox 解剖学
+# R 臂在 -X / L 臂在 +X, 故游戏左->Bip01 R, 游戏右->Bip01 L,
+# 与旧模型 hand-1(-X)/hand1(+X) 空间一致, 武器挂点不变。
+const ROCKET_BONE := {
+	"hips": "Bip01 Pelvis", "spine": "Bip01 Spine", "chest": "Bip01 Spine2",
+	"head": "Bip01 Head",
+	"larm": "Bip01 R UpperArm", "lfore": "Bip01 R Forearm", "lhand": "Bip01 R Hand",
+	"rarm": "Bip01 L UpperArm", "rfore": "Bip01 L Forearm", "rhand": "Bip01 L Hand",
+	"lup": "Bip01 R Thigh", "lleg": "Bip01 R Calf", "lfoot": "Bip01 R Foot",
+	"rup": "Bip01 L Thigh", "rleg": "Bip01 L Calf", "rfoot": "Bip01 L Foot",
+}
+# Rocketbox 手终端校准: 手骨局部 +X=手指方向, -Y=掌心法线,
+# 拇指侧 game右(解剖L)=-Z / game左(解剖R)=+Z。映射到权威 pron 帧:
+# 手指->-Y(武器轴向), 拇指侧->旧手拇指侧, 得 C 两手相同 (见推导)。
+const ROCKET_HAND_CALIB := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3(1, 0, 0))
+
 # Issue #8 PBR: 真实 CC0 素材 (ambientCG/Poly Haven 1K, 见 assets/pbr/SOURCES.md)。
 # 按部位分材质, 不再共用 chest AI 图整贴; 势力色仅 tint 涂漆甲/布料。
 const PBR_DIR := "res://assets/pbr/"
@@ -66,6 +83,8 @@ var role := "player"
 # P1/P2 人物系统: 三体型 (male/female/strong) 同一骨骼连续蒙皮,
 # 顶点 morph 按 rest 位置塑形 (装备件同 morph 防穿模), 模块化装备套装
 var body_type := "male"
+var bone_map: Dictionary = BONE
+var is_rocket := false
 var equip_set := 0
 var part_nodes := {} # 部位名 -> MeshInstance3D (装备更换显隐/材质)
 var hair_nodes: Array = []
@@ -291,7 +310,8 @@ static func cloth_rebuild_mat(kind: String) -> StandardMaterial3D:
 		m.normal_scale = 0.45
 		_apply_orm(m, PBR_DIR + "leather_orm.png")
 		m.roughness = 1.0
-		m.uv1_scale = Vector3(2.0, 2.0, 1)
+		# clothingfix1: boots diffuse is the asset's own 0..1 UV;
+		# uv1_scale 2x tiled it and put a texture seam mid-boot.
 	elif kind == "hair":
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 		m.alpha_scissor_threshold = 0.26
@@ -302,6 +322,8 @@ static func cloth_rebuild_mat(kind: String) -> StandardMaterial3D:
 	return m
 
 func _equip_material(mesh_name: String) -> Material:
+	if mesh_name.begins_with("V4 "):
+		return vc_mat("hair") # v4 现成人物: 顶点色即材质 (rig.mjs)
 	if mesh_name == "Garment suit":
 		return cloth_rebuild_mat("suit")
 	if mesh_name == "Boots":
@@ -339,13 +361,24 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 	role = role_name
 	body_type = body if body != "" else \
 		("male" if role == "player" else ("strong" if role == "enemy" else "female"))
-	# Character V3 样板 (MakeHuman CC0, tools/make_character_v3.py): 仅玩家
-	# 默认 v3male 轻装露脸发; enemy/npc 保持旧体型; --legacy-body 回退
-	# 旧 Body_male, --legacy-visual 仍回退旧程序化身体 (main.gd)。
+	# Hao 2026-12-20 改方向: 玩家默认 v4 现成人物 (Embers_Prototype_v4
+	# rig.mjs 程序人物, tools/port_v4_rig.py 移植, 43 骨/5752 三角/
+	# 顶点色无贴图); --v3-body 回退 ClothingFix 人体, --legacy-body
+	# 回退旧 Body_male, --legacy-visual 回退旧程序化身体 (main.gd)。
+	# enemy/npc 暂保持旧体型, 基础验收后再扩。
 	if role == "player" and body_type == "male" \
 			and not ("--legacy-body" in OS.get_cmdline_user_args()):
-		body_type = "v3male"
-	var inst: Node3D = load("res://assets/models/Body_" + body_type + ".glb").instantiate()
+		# Hao 2026-12-20: 主角默认 Rocketbox 现成模型 Police_Male_02
+		# (附件 9 模型之一, 不重制人体/服装); --v4-body/--v3-body 回退
+		body_type = "v3male" if "--v3-body" in OS.get_cmdline_user_args() \
+			else ("v4male" if "--v4-body" in OS.get_cmdline_user_args() \
+			else "rocket_police")
+	is_rocket = body_type == "rocket_police"
+	bone_map = ROCKET_BONE if is_rocket else BONE
+	var model_path := "res://assets/models/rocketbox/Police_Male_02.glb" \
+		if is_rocket else "res://assets/models/Body_" + body_type + ".glb"
+	print("[visual] role=", role, " body=", body_type, " model=", model_path)
+	var inst: Node3D = load(model_path).instantiate()
 	add_child(inst)
 	sk = inst.find_child("Skeleton3D", true, false)
 	var ap: AnimationPlayer = inst.find_child("AnimationPlayer", true, false)
@@ -360,8 +393,10 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 				or m2.name.begins_with("Hip pouch") or m2.name.begins_with("Utility")):
 			m2.visible = false # 小件减 draw call (游戏距离不可见), 剪影件保留
 			continue
-		var em := _equip_material(m2.name)
-		if em:
+		var em := null if is_rocket else _equip_material(m2.name)
+		if is_rocket:
+			pass # 现成模型保留源材质/贴图, 不套旧 atlas/PBR 覆盖
+		elif em:
 			m2.material_override = em
 		elif m2.mesh and m2.mesh.get_surface_count() > 0:
 			var cache_key := role + "|src|" + m2.name
@@ -380,32 +415,45 @@ func setup(f: Node3D, role_name: String, body := "") -> void:
 			if _mat_cache[cache_key]:
 				m2.material_override = _mat_cache[cache_key]
 	# 骨骼映射与 rest 姿态
-	for k in BONE:
-		idx[k] = sk.find_bone(BONE[k])
-	for side in ["-1", "1"]:
-		for fname in ["index", "middle", "ring", "pinky"]:
-			for i in [1, 2, 3]:
-				finger_idx[fname + str(i) + side] = sk.find_bone(fname + str(i) + side)
-		for i in [1, 2]:
-			finger_idx["thumb" + str(i) + side] = sk.find_bone("thumb" + str(i) + side)
+	for k in bone_map:
+		idx[k] = sk.find_bone(bone_map[k])
+	if is_rocket:
+		# 游戏左(-X)=解剖 R, 游戏右(+X)=解剖 L; Finger0=拇指
+		# 1=食指 2=中指 3=无名指 4=小指, 后缀 1/2=中/末节
+		var rmap := {"index": "1", "middle": "2", "ring": "3", "pinky": "4"}
+		for gside in ["-1", "1"]:
+			var aside := "R" if gside == "-1" else "L"
+			for fname in rmap:
+				finger_idx[fname + "1" + gside] = sk.find_bone("Bip01 " + aside + " Finger" + rmap[fname])
+				finger_idx[fname + "2" + gside] = sk.find_bone("Bip01 " + aside + " Finger" + rmap[fname] + "1")
+				finger_idx[fname + "3" + gside] = sk.find_bone("Bip01 " + aside + " Finger" + rmap[fname] + "2")
+			finger_idx["thumb1" + gside] = sk.find_bone("Bip01 " + aside + " Finger0")
+			finger_idx["thumb2" + gside] = sk.find_bone("Bip01 " + aside + " Finger01")
+	else:
+		for side in ["-1", "1"]:
+			for fname in ["index", "middle", "ring", "pinky"]:
+				for i in [1, 2, 3]:
+					finger_idx[fname + str(i) + side] = sk.find_bone(fname + str(i) + side)
+			for i in [1, 2]:
+				finger_idx["thumb" + str(i) + side] = sk.find_bone("thumb" + str(i) + side)
 	for i in sk.get_bone_count():
 		rest_local[i] = sk.get_bone_rest(i).basis
 	for i in sk.get_bone_count():
 		_rest_global(i)
-	for k in BONE:
+	for k in bone_map:
 		var child: String = CHILD[k]
 		if child != "" and idx[child] >= 0:
 			seg_local[k] = sk.get_bone_rest(idx[child]).origin.normalized()
 		else:
 			seg_local[k] = Vector3(0, 1, 0)
-	order = BONE.keys()
+	order = bone_map.keys()
 	order.sort_custom(func(a: String, b: String) -> bool:
 		return _depth(idx[a]) < _depth(idx[b]))
 	hips_rest_pos = sk.get_bone_rest(idx["hips"]).origin
 	inst.scale = Vector3.ONE # 体型差异在独立模型内, 不缩放 (IK 坐标空间根修)
 	_add_role_accessories()
 	# 默认套装突出体型辨识: 女轻装露脸发 / 强壮重甲 / 标准男标准甲
-	set_equipment(1 if body_type in ["female", "v3male"] else (2 if body_type == "strong" else 0))
+	set_equipment(1 if body_type in ["female", "v3male", "v4male", "rocket_police"] else (2 if body_type == "strong" else 0))
 	_hide_legacy_body(f)
 
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
@@ -419,10 +467,10 @@ func _add_role_accessories() -> void:
 	accent.emission_energy_multiplier = 1.6
 	var cloth := acc_mat(role, "cloth", Color(0.58, 0.53, 0.45), 0.0) # tint 已烘进 atlas 布区, 再压暗去噪
 	var head_att := BoneAttachment3D.new()
-	head_att.bone_name = BONE["head"]
+	head_att.bone_name = bone_map["head"]
 	sk.add_child(head_att)
 	var chest_att := BoneAttachment3D.new()
-	chest_att.bone_name = BONE["chest"]
+	chest_att.bone_name = bone_map["chest"]
 	sk.add_child(chest_att)
 	var mk := func(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3,
 			rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
@@ -437,8 +485,8 @@ func _add_role_accessories() -> void:
 	var box := BoxMesh.new(); box.size = Vector3.ONE
 	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
 	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
-	if role == "player" and body_type == "v3male":
-		pass # V3 样板露脸发, 不加天线/额条/不对称肩盒 (势力靠布料 tint)
+	if role == "player" and body_type in ["v3male", "v4male", "rocket_police"]:
+		pass # 样板露脸发, 不加天线/额条/不对称肩盒
 	elif role == "player":
 		mk.call(head_att, cyl, dark, Vector3(-0.11, 0.30, -0.03), Vector3(0, 0, 0.16), Vector3(0.016, 0.30, 0.016))
 		mk.call(head_att, box, accent, Vector3(0, 0.17, 0.115), Vector3.ZERO, Vector3(0.15, 0.022, 0.02))
@@ -463,6 +511,8 @@ func _add_role_accessories() -> void:
 ## 部件为各体型独立建模贴合 (非 morph), UV/atlas PBR 不变。
 func set_equipment(set_id: int) -> void:
 	equip_set = clampi(set_id, 0, 2)
+	if is_rocket:
+		return # 现成模型整套装备, 不做旧部件显隐/材质覆盖
 	var show := func(prefixes: Array, vis: bool) -> void:
 		for part_name in part_nodes:
 			for pre in prefixes:
@@ -480,10 +530,7 @@ func set_equipment(set_id: int) -> void:
 		(part_nodes["Hair"] as MeshInstance3D).visible = \
 			body_type == "v3male" or equip_set == 1 \
 			or (equip_set == 0 and body_type == "female")
-	if part_nodes.has("Skin masked"):
-		# body masking: 装备状态下遮挡面组隐藏, --show-masked-body 恢复
-		(part_nodes["Skin masked"] as MeshInstance3D).visible = \
-			"--show-masked-body" in OS.get_cmdline_user_args()
+	_update_body_mask()
 	match equip_set:
 		0:
 			show.call(helm + chest + shoulder + limbs, true)
@@ -512,6 +559,24 @@ func set_equipment(set_id: int) -> void:
 			if em:
 				node.material_override = em
 			node.scale = Vector3.ONE
+
+## clothingfix1 装备驱动 body masking: 遮罩面组只在对应衣物实际
+## 装备(可见)时隐藏; 脱下衣物立即恢复完整人体, 不误删露肤/袖口。
+## --show-masked-body 仅作分层诊断强制显示, 不是装备状态本身。
+var garment_equipped := true
+func set_garment_equipped(on: bool) -> void:
+	garment_equipped = on
+	for part_name in ["Garment suit", "Boots"]:
+		if part_nodes.has(part_name):
+			(part_nodes[part_name] as MeshInstance3D).visible = on
+	_update_body_mask()
+func _update_body_mask() -> void:
+	if not part_nodes.has("Skin masked"):
+		return
+	var suit_on: bool = garment_equipped and part_nodes.has("Garment suit") \
+		and (part_nodes["Garment suit"] as MeshInstance3D).visible
+	(part_nodes["Skin masked"] as MeshInstance3D).visible = \
+		not suit_on or "--show-masked-body" in OS.get_cmdline_user_args()
 
 func _depth(i: int) -> int:
 	var d := 0
@@ -574,10 +639,24 @@ func _fwd(f: Node3D, n: Node3D) -> Vector3:
 	return (_basis_root(f).inverse() * n.global_transform.basis.z).normalized()
 
 
+## 父骨全局基: 父骨未被直接驱动时 (Rocketbox 的 Clavicle/Neck/Spine1
+## 等中间骨), 沿 rest 相对变换从最近已驱动祖先推导, 而非误用 rest 全局。
+func _parent_global(i: int, desired: Dictionary) -> Basis:
+	var p := sk.get_bone_parent(i)
+	if p < 0:
+		return Basis.IDENTITY
+	if desired.has(p):
+		return desired[p]
+	var a := p
+	while a >= 0 and not desired.has(a):
+		a = sk.get_bone_parent(a)
+	if a < 0:
+		return _rest_global(p)
+	return desired[a] * (_rest_global(a).inverse() * _rest_global(p))
+
 func _set_dir(key: String, dir_skel: Vector3, desired: Dictionary) -> void:
 	var i: int = idx[key]
-	var p := sk.get_bone_parent(i)
-	var parent_global: Basis = desired.get(p, _rest_global(p) if p >= 0 else Basis.IDENTITY)
+	var parent_global: Basis = _parent_global(i, desired)
 	var rest_dir: Vector3 = (rest_global[i] * seg_local[key]).normalized()
 	var dg: Basis = Basis(Quaternion(rest_dir, dir_skel.normalized())) * rest_global[i]
 	desired[i] = dg
@@ -586,8 +665,7 @@ func _set_dir(key: String, dir_skel: Vector3, desired: Dictionary) -> void:
 ## 终端骨骼完整基变换: desired_global 直接给定 (角色/骨骼空间)
 func _set_basis(key: String, dg: Basis, desired: Dictionary) -> void:
 	var i: int = idx[key]
-	var p := sk.get_bone_parent(i)
-	var parent_global: Basis = desired.get(p, _rest_global(p) if p >= 0 else Basis.IDENTITY)
+	var parent_global: Basis = _parent_global(i, desired)
 	desired[i] = dg
 	sk.set_bone_pose_rotation(i, (parent_global.inverse() * dg).get_rotation_quaternion())
 
@@ -659,8 +737,7 @@ func update_from_fighter(f: Node3D) -> void:
 		var i: int = idx[k]
 		if i < 0:
 			continue
-		var p := sk.get_bone_parent(i)
-		var parent_global: Basis = desired.get(p, _rest_global(p) if p >= 0 else Basis.IDENTITY)
+		var parent_global: Basis = _parent_global(i, desired)
 		var dir_skel: Vector3 = dirs[k]
 		var rest_dir: Vector3 = (rest_global[i] * seg_local[k]).normalized()
 		var q := Quaternion(rest_dir, dir_skel)
@@ -677,7 +754,9 @@ func update_from_fighter(f: Node3D) -> void:
 	var off: Vector3 = f.hips.position - Vector3(0, 0.96, 0)
 	# 独立模型肩高 1.46 vs 权威臂原点 1.52: 髋抬 2cm 对齐肩线, 腿 IK 贴脚补偿
 	# 不再髋抬: 抬升使髋-踝距超腿长和 (.84) 致脚 IK 钳制差 3cm
-	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + _rel_basis(f).inverse() * off)
+	# Rocketbox 腿长 .794 < 权威 .84: 髋降 2cm 使鞋底接地/踝 IK 贴合
+	var hips_drop := Vector3(0, -0.02, 0) if is_rocket else Vector3.ZERO
+	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + hips_drop + _rel_basis(f).inverse() * off)
 	# 终端骨骼完整基 (Issue #3): 头/手/脚不再用单方向最短弧对齐。
 	# 头: 权威 head 基 (含躯干前倾+头回正/搏斗低头) * rest_global(head)
 	_set_basis("head", _auth_basis(f, f.head) * rest_global[idx["head"]], desired)
@@ -692,8 +771,10 @@ func update_from_fighter(f: Node3D) -> void:
 		_ik("larm", "lfore", _to_skel_pos(f.pron_l.global_position), desired)
 		_ik("rup", "rleg", _to_skel_pos(f.foot_r.global_position), desired)
 		_ik("lup", "lleg", _to_skel_pos(f.foot_l.global_position), desired)
-	_set_basis("rhand", _auth_basis(f, f.pron_r) * rest_global[idx["rhand"]], desired)
-	_set_basis("lhand", _auth_basis(f, f.pron_l) * rest_global[idx["lhand"]], desired)
+	var hand_calib_r: Basis = ROCKET_HAND_CALIB if is_rocket else rest_global[idx["rhand"]]
+	var hand_calib_l: Basis = ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]]
+	_set_basis("rhand", _auth_basis(f, f.pron_r) * hand_calib_r, desired)
+	_set_basis("lhand", _auth_basis(f, f.pron_l) * hand_calib_l, desired)
 	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
 	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
 	_apply_fingers(f)
@@ -762,17 +843,33 @@ func _apply_fingers(f: Node3D) -> void:
 			for i in [1, 2, 3]:
 				var bi: int = finger_idx.get(fname + str(i) + side, -1)
 				if bi >= 0:
+					# pose 替换 rest 局部旋转: 必须叠回 rest (旧模型手指
+					# rest=单位阵不受影响; Rocketbox 指骨 rest 非单位)
+					# Rocketbox 指段沿局部 +X, 卷曲轴=局部 Y; 旧模型
+					# 指段沿 -Y, 卷曲轴=局部 Z(BACK)
+					var axis := Vector3.UP if is_rocket else Vector3.BACK
 					sk.set_bone_pose_rotation(bi,
-						Quaternion(Vector3.BACK,
+						rest_local[bi].get_rotation_quaternion() *
+						Quaternion(axis,
 							-sgn * (curls[i - 1] * fscale + stagger)))
 		# 拇指对掌收合: 握紧时压向食指/中指背, 放松时自然垂
 		var t1: int = finger_idx.get("thumb1" + side, -1)
 		var t2: int = finger_idx.get("thumb2" + side, -1)
 		if t1 >= 0:
-			sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.20, 0.52, g))
-				* Quaternion(Vector3.RIGHT, lerpf(-0.12, -0.46, g)))
+			if is_rocket:
+				sk.set_bone_pose_rotation(t1,
+					rest_local[t1].get_rotation_quaternion() *
+					Quaternion(Vector3.UP, -sgn * lerpf(0.10, 0.42, g)))
+			else:
+				sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.20, 0.52, g))
+					* Quaternion(Vector3.RIGHT, lerpf(-0.12, -0.46, g)))
 		if t2 >= 0:
-			sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.14, 0.44, g)))
+			if is_rocket:
+				sk.set_bone_pose_rotation(t2,
+					rest_local[t2].get_rotation_quaternion() *
+					Quaternion(Vector3.UP, -sgn * lerpf(0.08, 0.36, g)))
+			else:
+				sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.14, 0.44, g)))
 
 ## 逐体型 IK 贴合审计: [腕误差, 脚踝误差, 鞋底世界y] (米)
 func ik_errors(f: Node3D) -> Vector3:
