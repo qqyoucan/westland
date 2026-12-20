@@ -613,19 +613,42 @@ func _apply_fingers(f: Node3D) -> void:
 			target_l = lerpf(0.22, 0.96, drawn) # 双手握柄/杆
 		else:
 			target_l = lerpf(0.22, 0.38, drawn) # 单手剑后手自然半屈
-	grip_cur = grip_cur.lerp(Vector2(target_l, target_r), 0.35)
+	# 匕首转刀: 转刀手手指松开拨动 (fu 0.10-0.55 松到 0.32) 再重握,
+	# 与 main.gd 腕部带动同一曲线; 另一手保持握紧
+	if w == 4 and float(f.get("flourish_t")) >= 0.0 and drawn > 0.9:
+		var fu := clampf(1.0 - float(f.get("flourish_t")) / 0.68, 0.0, 1.0)
+		var release := sin(clampf((fu - 0.08) / 0.72, 0.0, 1.0) * PI)
+		if int(f.get("kamae")) == 3:
+			target_l = lerpf(target_l, 0.30, release)
+		else:
+			target_r = lerpf(target_r, 0.30, release)
+	grip_cur = grip_cur.lerp(Vector2(target_l, target_r), 0.45)
+	# 逐武器指节弯曲: 匕首细柄卷紧, 长矛粗杆略松, 单手剑食指伸直贴护手
+	# (击剑捏握), 剑盾左手握盾把横杆卷紧, 双手剑/太刀中卷
+	var curl_scale: float = {0: 1.0, 1: 0.97, 2: 0.94, 3: 0.94, 4: 1.10,
+		5: 0.86}[w]
 	for si in 2:
 		var side := "-1" if si == 0 else "1"
 		var sgn := -1.0 if si == 0 else 1.0
 		var g: float = grip_cur[si]
-		var curls := [lerpf(0.20, 1.02, g), lerpf(0.26, 1.18, g), lerpf(0.16, 0.72, g)]
+		var cs := curl_scale
+		if w == 3 and si == 0:
+			cs = 1.04 # 持盾手
+		var curls := [lerpf(0.20, 1.02 * cs, g), lerpf(0.26, 1.18 * cs, g),
+			lerpf(0.16, 0.72 * cs, g)]
 		for fname in ["index", "middle", "ring", "pinky"]:
 			var stagger := 0.06 if fname == "pinky" else (0.03 if fname == "ring" else 0.0)
+			var fscale := 1.0
+			if w == 2 and si == 1 and fname == "index":
+				fscale = 0.52 # 食指沿护手伸直 (捏握导向)
+			elif w == 2 and si == 1 and fname == "middle":
+				fscale = 0.82
 			for i in [1, 2, 3]:
 				var bi: int = finger_idx.get(fname + str(i) + side, -1)
 				if bi >= 0:
 					sk.set_bone_pose_rotation(bi,
-						Quaternion(Vector3.BACK, -sgn * (curls[i - 1] + stagger)))
+						Quaternion(Vector3.BACK,
+							-sgn * (curls[i - 1] * fscale + stagger)))
 		# 拇指对掌收合: 握紧时压向食指/中指背, 放松时自然垂
 		var t1: int = finger_idx.get("thumb1" + side, -1)
 		var t2: int = finger_idx.get("thumb2" + side, -1)

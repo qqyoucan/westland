@@ -330,6 +330,7 @@ var building_aabbs: Array = [] # GLB 建筑碰撞 AABB (xz 推挤, 不穿墙)
 var neon_lights: Array = [] # 局部动态霓虹光 (流畅/均衡档)
 var integrated_demo := false # 原版玩法+新美术整合验收录制
 var idle_demo := false # Issue #9 idle 重做 + 夜晚/遮挡/地面验收录制
+var buildings_demo := false # Issue #8 建筑整改验收: 三栋+灰模+遮挡/碰撞/导航/真战斗
 var nav_demo := false # Issue #1 分层导航验收: raycast 点击 地面->楼梯->露台->屋顶->地面 + 战斗回归
 var _glb_mat_cache := {} # 源材质 -> 去重副本 (遮挡材质不再逐面复制)
 # 节流计时
@@ -580,7 +581,7 @@ class Merger:
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 
-	func add(mesh: Mesh, xf: Transform3D, color: Color) -> void:
+	func add(mesh: Mesh, xf: Transform3D, color: Color, uv_world := 0.0) -> void:
 		var arrays := mesh.surface_get_arrays(0)
 		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
@@ -589,10 +590,24 @@ class Merger:
 		var base := verts.size()
 		var nm := xf.basis.inverse().transposed()
 		for i in v.size():
-			verts.append(xf * v[i])
-			normals.append((nm * n[i]).normalized())
+			var wp: Vector3 = xf * v[i]
+			var wn: Vector3 = (nm * n[i]).normalized()
+			verts.append(wp)
+			normals.append(wn)
 			colors.append(color)
-			uvs.append(uv[i] if uv.size() == v.size() else Vector2.ZERO)
+			if uv_world > 0.0:
+				# 世界尺度 UV (建筑 PBR): 按面法线主轴投影本地坐标 / tile 米数,
+				# 密度与件尺寸无关, 不拉伸 (Issue #8)
+				var puv: Vector2
+				if absf(wn.x) >= absf(wn.y) and absf(wn.x) >= absf(wn.z):
+					puv = Vector2(wp.z, wp.y)
+				elif absf(wn.y) >= absf(wn.z):
+					puv = Vector2(wp.x, wp.z)
+				else:
+					puv = Vector2(wp.x, wp.y)
+				uvs.append(puv / uv_world)
+			else:
+				uvs.append(uv[i] if uv.size() == v.size() else Vector2.ZERO)
 		if idx.size() > 0:
 			for j in idx:
 				indices.append(base + j)
@@ -1232,6 +1247,8 @@ func _ready() -> void:
 	integrated_demo = "--integrated-demo" in args
 	nav_demo = "--nav-demo" in args
 	idle_demo = "--idle-demo" in args
+	buildings_demo = "--buildings-demo" in args
+	grip_audit_demo = "--grip-audit-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args)
@@ -1246,7 +1263,7 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or buildings_demo or grip_audit_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1291,6 +1308,8 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_pbr")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_nav")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_idle")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_buildings")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_grip")
 		print("[demo] start quality=", QUALITY_NAMES[quality])
 
 func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
@@ -1747,10 +1766,8 @@ func _build_town() -> void:
 
 	_skyline() # 远景废土高楼剪影+零星霓虹窗（图2）
 	# 外围建筑群（中央交战区半径约 9m 内无建筑；南侧压低不挡相机）
-	_house(Vector3(-11.5, 0, -5.0), 0.35, 5.6, 4.6, 4.6, COL.plaster, COL.roof)
-	_house(Vector3(11.0, 0, -7.0), -0.28, 5.0, 5.2, 4.4, COL.plaster2, COL.roof2)
+	_build_block() # Issue #8 样板街区: 义体诊所(西)/酒馆(东)/居民楼(东南)
 	_house(Vector3(-13.5, 0, 4.5), 1.25, 4.6, 3.6, 3.8, COL.plaster2, COL.roof)
-	_house(Vector3(13.5, 0, 2.5), -1.15, 6.0, 4.4, 4.8, COL.plaster, COL.roof)
 	_glb_buildings_main() # 新版 GLB 建筑整合 (替代北侧两栋程序化房屋, 布局不变)
 	_house(Vector3(-16.5, 0, -9.0), 0.9, 5.4, 5.0, 4.4, COL.plaster2, COL.roof2)
 	_house(Vector3(16.5, 0, -10.0), -0.8, 5.8, 4.2, 4.6, COL.plaster, COL.roof)
@@ -2614,18 +2631,19 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	_add_blob(_batch("blob"), Vector3(0, 0.05, 0.2), 2.0, 1.3, 0.30, xf)
 	_batch("pool").add(_unit_plane(), xf * _xf(Vector3(0, 0.06, 1.1), Vector3.ZERO, Vector3(2.2, 1, 1.4)),
 		Color(neon_c.r, neon_c.g, neon_c.b, 0.16)) # 招牌光洒地面
-	# 摊位正面贴图面片（道具图集裁切）：食/修/武三型轮换
-	var stall_tex: String = {"黑市": "stall_food.jpg", "义体维修": "stall_repair.jpg",
-		"武器": "stall_weapon.jpg", "酒馆": "stall_food.jpg",
-		"当铺": "stall_weapon.jpg", "补给": "stall_repair.jpg"}.get(sign_text, "stall_food.jpg")
+	# Issue #8 审计清除: 摊位整张场景图面片取消, 柜台正面改木板/货架几何
+	for i in 6:
+		_add_box(m, Vector3(0.40, 0.86, 0.05), Vector3(-1.08 + i * 0.43, 0.48, 0.87),
+			Color(0.26, 0.20, 0.14).lightened(0.05 * (i % 3)))
+	_add_box(m, Vector3(2.62, 0.09, 0.07), Vector3(0, 0.94, 0.88), COL.wood_dark)
+	_add_box(m, Vector3(2.62, 0.09, 0.07), Vector3(0, 0.10, 0.88), COL.wood_dark)
+	for i in 4:
+		_add_cyl(m, 0.075, 0.075, 0.24, Vector3(-0.85 + i * 0.55, 1.16, 0.62),
+			Color(0.34, 0.30, 0.24).lightened(0.06 * i), 10)
 	var stall_root := node3d(self, pos)
 	stall_root.rotation.y = yaw
 	var stall_mat := mat_vc.duplicate() as StandardMaterial3D
 	stall_root.add_child(m.build(stall_mat, true))
-	var stall_quad := _tex_quad(stall_root, stall_tex, Vector2(3.05, 1.75), Vector3(0, 1.12, 0.88),
-		Vector3.ZERO, false, 0.30)
-	var stall_quad_mat := (stall_quad.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
-	stall_quad.material_override = stall_quad_mat
 	var sign := Label3D.new()
 	sign.text = sign_text
 	sign.font_size = 128
@@ -2644,18 +2662,36 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	_neon_light(pos + Basis(Vector3.UP, yaw) * Vector3(0, 2.2, 1.3), neon_c, 0.40)
 	occluders.append({"pos": pos + Vector3(0, 1.25, 0), "radius": 2.1,
 		"half": Vector3(1.65, 1.30, 1.05), "yaw": yaw,
-		"mats": [stall_mat, stall_quad_mat], "labels": [sign],
+		"mats": [stall_mat], "labels": [sign],
 		"target_a": 1.0, "cur_a": 1.0})
 
 ## 战术地形（Hao 示意）：只贴中央开放交战区（半径约 9m）边缘——
 ## 低掩体墙（卡位/绕行）、巷口残墙、台阶平台（高低差）、废墟柱/车骸
 ## （障碍绕行）。中央不放高障碍，战斗可读性优先。注：当前无碰撞/
 ## 高度系统，地形为布局与视觉占位，碰撞与高低差判定后续再接。
+## 外围废墟墙段几何 (替代抠图面片): 分段不等高墙体+洞口+扶壁
+func _ruin_wall_geo(pos: Vector3, yaw: float, length: float, h: float) -> void:
+	var xf := _xf(pos, Vector3(0, yaw, 0))
+	var segs := 7
+	for i in segs:
+		if i == 3:
+			continue # 洞口缺口
+		var sh := h * (0.72 + 0.28 * float((i * 37) % 4) / 3.0)
+		_add_box(_batch("vc_tex"), Vector3(length / segs + 0.04, sh, 0.42),
+			Vector3(-length * 0.5 + length * (float(i) + 0.5) / segs, sh * 0.5, 0),
+			COL.plaster2.darkened(0.05 * (i % 3)), Vector3.ZERO, xf)
+		_add_box(_batch("vc"), Vector3(length / segs, 0.12, 0.52),
+			Vector3(-length * 0.5 + length * (float(i) + 0.5) / segs, sh + 0.05, 0),
+			COL.stone_dark, Vector3(0, 0.05 * (i - 3), 0), xf)
+	for sx in [-0.42, 0.42]:
+		_add_box(_batch("vc"), Vector3(0.42, h * 0.82, 0.78),
+			Vector3(sx * length, h * 0.41, -0.18), COL.stone, Vector3.ZERO, xf)
+	_nav_solid(pos.x, pos.z, length * 0.5, 0.35, yaw, 0.0, h)
+
 func _tactical_terrain() -> void:
 	var m := _batch("vc_tex")
 	var cover_c := Color(0.22, 0.23, 0.25)
 	# 四段低掩体墙（高 0.95m，腰高掩体）环绕交战区边缘、留缺口绕行
-	var ruin_cycle := ["ruin_brick.webp", "ruin_concrete.webp", "ruin_metal.webp", "ruin_brick.webp"]
 	var cover_i := 0
 	for spec in [[-8.2, -4.6, 0.7], [8.4, -4.2, -0.65], [-8.6, 5.8, -0.55], [8.8, 6.2, 0.6]]:
 		_nav_solid(spec[0], spec[1], 1.7, 0.28, spec[2], 0.0, 1.09) # Issue #1 掩体碰撞
@@ -2664,9 +2700,14 @@ func _tactical_terrain() -> void:
 		_add_box(_batch("vc"), Vector3(3.5, 0.14, 0.58), Vector3(0, 1.02, 0), cover_c.darkened(0.25), Vector3.ZERO, xf)
 		_add_box(_batch("neon"), Vector3(3.4, 0.045, 0.045), Vector3(0, 0.88, 0.26),
 			COL.neon_cyan.darkened(0.55), Vector3.ZERO, xf) # 掩体边缘警示灯带
-		_tex_quad_world(ruin_cycle[cover_i % 4], Vector2(3.6, 1.05),
-			Vector3(spec[0], 0.52, spec[1]) + Basis(Vector3.UP, spec[2]) * Vector3(0, 0, 0.26),
-			spec[2], true) # 掩体正面废墟墙贴图（三型轮换，抠图不规则墙头）
+		# Issue #8: 掩体废墟整图面片取消, 改破损墙头/扶壁几何
+		for i in 5:
+			_add_box(_batch("vc"), Vector3(0.55, 0.16 + 0.10 * ((i * 7) % 3), 0.40),
+				Vector3(-1.35 + i * 0.68, 1.12, 0), cover_c.darkened(0.12 * (i % 2)),
+				Vector3(0, 0.06 * (i - 2), 0), xf)
+		for sx4 in [-1.45, 1.45]:
+			_add_box(_batch("vc"), Vector3(0.34, 0.95, 0.72),
+				Vector3(sx4, 0.48, -0.12), cover_c.darkened(0.18), Vector3.ZERO, xf)
 		cover_i += 1
 		_add_blob(_batch("blob"), Vector3(0, 0.05, 0), 2.1, 0.8, 0.30, xf)
 	# 巷口残墙：两面错位高墙形成窄巷入口（卡位点），在北侧建筑之间
@@ -2680,16 +2721,21 @@ func _tactical_terrain() -> void:
 		_add_box(wm, Vector3(1.4, 0.7, 0.55), Vector3(-0.5, spec[3] + 0.3, 0), COL.plaster2.darkened(0.2),
 			Vector3(0, 0, 0.06)) # 残破墙头
 		var wall_mat := mat_vc_tex.duplicate() as StandardMaterial3D
+		# Issue #8: 残墙废墟整图面片取消, 改分层错台/窗洞框几何
+		for i in 3:
+			_add_box(wm, Vector3(2.65, 0.14, 0.58),
+				Vector3(0, spec[3] * (0.30 + i * 0.28), 0.02),
+				COL.plaster2.darkened(0.16 + 0.06 * i))
+		_add_box(wm, Vector3(0.72, 0.95, 0.10), Vector3(0.55, spec[3] * 0.58, 0.27),
+			Color(0.05, 0.06, 0.07)) # 窗洞暗腔
+		_add_box(wm, Vector3(0.84, 0.09, 0.16), Vector3(0.55, spec[3] * 0.58 + 0.52, 0.28),
+			COL.stone_dark)
+		_add_box(wm, Vector3(0.84, 0.09, 0.20), Vector3(0.55, spec[3] * 0.58 - 0.52, 0.30),
+			COL.stone_dark)
 		wall_root.add_child(wm.build(wall_mat, true))
-		var wall_quad := _tex_quad(wall_root,
-			["ruin_concrete.webp", "ruin_brick.webp", "ruin_metal.webp"][int(absf(spec[0])) % 3],
-			Vector2(3.4, spec[3] * 0.62), Vector3(0, spec[3] * 0.31, 0.28),
-			Vector3.ZERO, true) # 巷口残墙废墟贴图（三型轮换）
-		var wall_quad_mat := (wall_quad.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
-		wall_quad.material_override = wall_quad_mat
 		occluders.append({"pos": Vector3(spec[0], spec[3] * 0.5, spec[1]),
 			"radius": 2.0, "half": Vector3(1.45, spec[3] * 0.55, 0.42),
-			"yaw": spec[2], "mats": [wall_mat, wall_quad_mat],
+			"yaw": spec[2], "mats": [wall_mat],
 			"target_a": 1.0, "cur_a": 1.0})
 	# 台阶平台（高低差）：东北/西北边缘两级台+平台，边缘霓虹防跌线
 	for spec in [[10.6, -8.8, -0.5], [-10.8, -8.4, 0.5]]:
@@ -2756,9 +2802,9 @@ func _tactical_terrain() -> void:
 	for spec in [[-9.4, 13.4, 0.2], [9.8, 13.0, -0.3], [-13.8, 8.8, 0.7], [13.6, -6.8, -0.9], [-5.8, 12.8, 0.0], [6.4, -13.6, 0.5]]:
 		_tex_quad_world("nature_grass.webp", Vector2(1.5, 0.91), Vector3(spec[0], 0.4, spec[1]), spec[2], true)
 	# 外围废墟墙段（遗迹围合，不挤中央）
-	_tex_quad_world("ruin_brick.webp", Vector2(7.0, 1.9), Vector3(-14.5, 0.95, -12.8), 0.35, true)
-	_tex_quad_world("ruin_concrete.webp", Vector2(7.0, 1.9), Vector3(14.8, 0.95, -12.6), -0.3, true)
-	_tex_quad_world("ruin_metal.webp", Vector2(6.4, 1.7), Vector3(-15.2, 0.85, 12.4), 0.9, true)
+	_ruin_wall_geo(Vector3(-14.5, 0, -12.8), 0.35, 7.0, 1.9)
+	_ruin_wall_geo(Vector3(14.8, 0, -12.6), -0.3, 7.0, 1.9)
+	_ruin_wall_geo(Vector3(-15.2, 0, 12.4), 0.9, 6.4, 1.7)
 	# Hao 7张新贴图：载具/街道设施/容器/武器展示（全在外围，中央开放区清晰）
 	_tex_quad_world("veh_moto.webp", Vector2(2.3, 1.15), Vector3(-6.8, 0.58, -11.4), 0.35, true)
 	_tex_quad_world("veh_pickup.webp", Vector2(4.7, 1.60), Vector3(12.8, 0.80, -11.8), -0.18, true)
@@ -2766,7 +2812,17 @@ func _tactical_terrain() -> void:
 	for spec in [[-6.4, -7.2, 0.4], [6.8, -7.6, -0.4], [-8.2, 6.4, 1.1], [8.6, 5.2, -1.2]]:
 		_tex_quad_world("st_lamp.webp", Vector2(1.55, 2.85), Vector3(spec[0], 1.43, spec[1]), spec[2], true, 0.30)
 	_tex_quad_world("st_vending.webp", Vector2(1.35, 1.85), Vector3(-9.6, 0.93, -6.2), 0.55, true, 0.25)
-	_tex_quad_world("st_booth.webp", Vector2(3.3, 3.05), Vector3(7.2, 1.53, -12.6), -0.12, true, 0.18)
+	# Issue #8: 岗亭整图面片改几何小亭 (体/顶/窗/门)
+	var booth_xf := _xf(Vector3(7.2, 0, -12.6), Vector3(0, -0.12, 0))
+	_add_box(_batch("vc_tex"), Vector3(1.7, 2.45, 1.5), Vector3(0, 1.23, 0),
+		Color(0.30, 0.34, 0.33), Vector3.ZERO, booth_xf)
+	_add_box(_batch("vc"), Vector3(2.05, 0.14, 1.85), Vector3(0, 2.56, 0),
+		Color(0.16, 0.17, 0.18), Vector3.ZERO, booth_xf)
+	_add_box(_batch("neon"), Vector3(1.15, 0.72, 0.06), Vector3(-0.12, 1.72, 0.77),
+		COL.neon_cyan.darkened(0.55), Vector3.ZERO, booth_xf)
+	_add_box(_batch("vc"), Vector3(0.62, 1.95, 0.07), Vector3(0.48, 0.98, 0.77),
+		Color(0.12, 0.13, 0.14), Vector3.ZERO, booth_xf)
+	_nav_solid(7.2, -12.6, 0.95, 0.85, -0.12, 0.0, 2.65)
 	_tex_quad_world("st_fence.webp", Vector2(3.6, 2.25), Vector3(-13.8, 1.13, 8.8), 0.75, true)
 	_tex_quad_world("st_fence.webp", Vector2(3.6, 2.25), Vector3(14.2, 1.13, 9.6), -0.65, true)
 	_tex_quad_world("st_scaffold.webp", Vector2(3.3, 3.3), Vector3(13.6, 1.65, -6.8), -0.95, true)
@@ -2806,6 +2862,1266 @@ func _tactical_terrain() -> void:
 		_add_box(_batch("vc"), Vector3(1.5, 0.09, 0.09), Vector3(spec[0], 4.9, spec[1]), COL.wood_dark)
 		_add_sphere(_batch("neon"), 0.05, Vector3(spec[0], 5.28, spec[1]), COL.neon_red.darkened(0.25), 8)
 
+
+# ---------------------------------------------------------------- Issue #8 模块化建筑 (buildings1)
+## 三栋样板: 义体诊所 / 酒馆 / 居民楼。真实几何: 墙体分段留洞 (门窗真凹陷
+## + 墙厚), 屋檐/雨棚/阳台/楼梯/管道/水箱/空调全 3D 件; 材质只用独立
+## PBR (混凝土/锈金属/木板/玻璃/布) 按世界尺度 UV (tile 3.2m), 禁整张
+## 参考图/人物图/装备图集上建筑。按材质类别合批: 每栋每类 1 draw call,
+## 材质逐栋复制供遮挡渐隐。灰模模式 (--buildings-demo) 换统一灰材质同机位
+## 对照, 证明立体感来自几何。碰撞/遮挡/导航走既有 nav_solids/occluders。
+var building_registry: Array = [] # {name,root,insts,mats,labels,tris,pos,yaw}
+var buildings_grey := false
+var _grey_mat: StandardMaterial3D = null
+const B_PBR_CATS := ["concrete_layers", "concrete", "painted_metal", "rusty_metal",
+	"shutter_rust", "bare_steel", "wood", "fabric"]
+const B_METAL := {"rusty_metal": 0.9, "shutter_rust": 0.9, "bare_steel": 0.85,
+	"painted_metal": 0.9}
+
+func _b_mats(palette: Dictionary) -> Dictionary:
+	var mats := {}
+	for cat in B_PBR_CATS:
+		var tint: Color = palette.get(cat, Color.WHITE)
+		var m := _pbr_mat(cat, Vector2.ONE, tint,
+			float(B_METAL.get(cat, 0.0))).duplicate() as StandardMaterial3D
+		m.vertex_color_use_as_albedo = true # 逐件明暗/污渍色乘 PBR
+		mats[cat] = m
+	var vc := mat_vc_tex.duplicate() as StandardMaterial3D
+	mats["vc"] = vc
+	mats["glass_dark"] = mat(Color(0.055, 0.085, 0.10), 0.16, 0.35)
+	mats["glass_warm"] = mat(Color(0.85, 0.48, 0.18), 0.35, 0.0, 0.85)
+	mats["glass_cyan"] = mat(Color(0.10, 0.42, 0.48), 0.22, 0.1, 0.70)
+	mats["neon_cyan"] = mat(COL.neon_cyan, 0.3, 0.0, 2.0)
+	mats["neon_orange"] = mat(Color(1.0, 0.45, 0.12), 0.3, 0.0, 2.0)
+	mats["neon_red"] = mat(COL.neon_red, 0.3, 0.0, 1.8)
+	mats["lamp_warm"] = mat(Color(1.0, 0.72, 0.38), 0.4, 0.0, 1.6)
+	return mats
+
+func _b_begin(bname: String, pos: Vector3, yaw: float, palette: Dictionary) -> Dictionary:
+	var root := node3d(self, pos)
+	root.rotation.y = yaw
+	root.name = "Bldg_" + bname
+	return {"name": bname, "root": root, "pos": pos, "yaw": yaw,
+		"mats": _b_mats(palette), "mergers": {}, "labels": []}
+
+func _b_merger(b: Dictionary, cat: String) -> Merger:
+	var ms: Dictionary = b["mergers"]
+	if not ms.has(cat):
+		ms[cat] = Merger.new()
+	return ms[cat]
+
+func _b_uv(cat: String) -> float:
+	return 3.2 if cat in B_PBR_CATS else 0.0
+
+func _bx(b: Dictionary, cat: String, size: Vector3, pos: Vector3,
+		color := Color.WHITE, rot := Vector3.ZERO) -> void:
+	_b_merger(b, cat).add(_unit_box(), _xf(pos, rot, size), color, _b_uv(cat))
+
+func _bcyl(b: Dictionary, cat: String, r: float, h: float, pos: Vector3,
+		color := Color.WHITE, rot := Vector3.ZERO, seg := 12, r_top := -1.0) -> void:
+	var rt := r if r_top < 0.0 else r_top
+	_b_merger(b, cat).add(_unit_cyl(rt, r, seg),
+		_xf(pos, rot, Vector3(1, h, 1)), color, _b_uv(cat))
+
+func _bsph(b: Dictionary, cat: String, r: float, pos: Vector3,
+		color := Color.WHITE, scl := Vector3.ONE, seg := 10) -> void:
+	_b_merger(b, cat).add(_unit_sphere(seg), _xf(pos, Vector3.ZERO, scl * r),
+		color, _b_uv(cat))
+
+func _bpipe(b: Dictionary, a: Vector3, c: Vector3, r: float,
+		cat := "bare_steel", color := Color(0.55, 0.56, 0.55)) -> void:
+	var d := c - a
+	if d.length() < 0.01:
+		return
+	var xf := Transform3D(_basis_from_y(d), (a + c) * 0.5)
+	_b_merger(b, cat).add(_unit_cyl(r, r, 10),
+		xf * Transform3D(Basis.from_scale(Vector3(1, d.length(), 1)), Vector3.ZERO),
+		color, _b_uv(cat))
+
+func _b_finish(b: Dictionary, half: Vector3, center_y: float) -> void:
+	var root: Node3D = b["root"]
+	var insts: Array = []
+	var tris := 0
+	for cat in (b["mergers"] as Dictionary):
+		var mg: Merger = b["mergers"][cat]
+		tris += mg.indices.size() / 3
+		var inst := mg.build(b["mats"][cat], true)
+		if inst:
+			inst.name = str(b["name"]) + "_" + str(cat)
+			root.add_child(inst)
+			insts.append(inst)
+	var mats: Array = []
+	for cat in (b["mats"] as Dictionary):
+		mats.append(b["mats"][cat])
+	occluders.append({"pos": (b["pos"] as Vector3) + Vector3(0, center_y, 0),
+		"radius": maxf(half.x, half.z) * 1.25, "half": half,
+		"yaw": float(b["yaw"]), "mats": mats, "labels": b["labels"],
+		"target_a": 1.0, "cur_a": 1.0})
+	_add_blob(_batch("blob"), Vector3(0, 0.055, 0), half.x * 1.05, half.z * 1.05,
+		0.30, _xf(b["pos"], Vector3(0, float(b["yaw"]), 0)))
+	b["insts"] = insts
+	b["tris"] = tris
+	building_registry.append(b)
+	print("[building] ", b["name"], " draw_calls=", insts.size(), " tris=", tris)
+
+## 本地坐标碰撞体 -> 世界 nav_solid (与 _house 同约定)
+func _b_solid(b: Dictionary, local_c: Vector3, half: Vector2,
+		y0: float, y1: float) -> void:
+	var wp: Vector3 = (b["pos"] as Vector3) + Basis(Vector3.UP, float(b["yaw"])) * local_c
+	_nav_solid(wp.x, wp.z, half.x, half.y, float(b["yaw"]), y0, y1)
+
+## 前墙分段留洞: openings=[[x0,x1,y0,y1],...] 绝对本地坐标, 墙厚 0.26
+func _b_front(b: Dictionary, x0: float, x1: float, y0: float, y1: float,
+		z: float, openings: Array, cat: String, color := Color.WHITE) -> void:
+	var ops := openings.duplicate()
+	ops.sort_custom(func(a, c): return float(a[0]) < float(c[0]))
+	var cur := x0
+	for op in ops:
+		var ox0 := float(op[0])
+		var ox1 := float(op[1])
+		var oy0 := float(op[2])
+		var oy1 := float(op[3])
+		if ox0 > cur + 0.01:
+			_bx(b, cat, Vector3(ox0 - cur, y1 - y0, 0.26),
+				Vector3((cur + ox0) * 0.5, (y0 + y1) * 0.5, z), color)
+		if oy0 > y0 + 0.01:
+			_bx(b, cat, Vector3(ox1 - ox0, oy0 - y0, 0.26),
+				Vector3((ox0 + ox1) * 0.5, (y0 + oy0) * 0.5, z), color)
+		if oy1 < y1 - 0.01:
+			_bx(b, cat, Vector3(ox1 - ox0, y1 - oy1, 0.26),
+				Vector3((ox0 + ox1) * 0.5, (oy1 + y1) * 0.5, z), color)
+		cur = maxf(cur, ox1)
+	if cur < x1 - 0.01:
+		_bx(b, cat, Vector3(x1 - cur, y1 - y0, 0.26),
+			Vector3((cur + x1) * 0.5, (y0 + y1) * 0.5, z), color)
+
+## 侧/后墙整段 (厚 0.26)
+func _b_wall_x(b: Dictionary, x: float, z0: float, z1: float, y0: float,
+		y1: float, cat: String, color := Color.WHITE) -> void:
+	_bx(b, cat, Vector3(0.26, y1 - y0, z1 - z0),
+		Vector3(x, (y0 + y1) * 0.5, (z0 + z1) * 0.5), color)
+
+func _b_wall_z(b: Dictionary, z: float, x0: float, x1: float, y0: float,
+		y1: float, cat: String, color := Color.WHITE) -> void:
+	_bx(b, cat, Vector3(x1 - x0, y1 - y0, 0.26),
+		Vector3((x0 + x1) * 0.5, (y0 + y1) * 0.5, z), color)
+
+## 窗: 真凹陷 (玻璃退到墙面后 0.20, 框深 0.30, 窗台/楣突出)
+## kind: dark/warm/cyan/board/bar/curtain
+func _b_window(b: Dictionary, cx: float, cy: float, zf: float, w: float,
+		h: float, kind: String) -> void:
+	var frame_c := Color(0.32, 0.33, 0.32)
+	for sx in [-1.0, 1.0]:
+		_bx(b, "bare_steel", Vector3(0.09, h + 0.10, 0.30),
+			Vector3(cx + sx * (w * 0.5 + 0.02), cy, zf - 0.10), frame_c)
+	_bx(b, "bare_steel", Vector3(w + 0.14, 0.09, 0.30),
+		Vector3(cx, cy + h * 0.5 + 0.02, zf - 0.10), frame_c)
+	_bx(b, "concrete", Vector3(w + 0.30, 0.09, 0.42),
+		Vector3(cx, cy - h * 0.5 - 0.05, zf - 0.02), Color(0.72, 0.72, 0.70))
+	_bx(b, "concrete", Vector3(w + 0.24, 0.12, 0.34),
+		Vector3(cx, cy + h * 0.5 + 0.12, zf - 0.04), Color(0.62, 0.62, 0.60))
+	var glass_cat := "glass_dark"
+	if kind == "warm" or kind == "curtain":
+		glass_cat = "glass_warm"
+	elif kind == "cyan":
+		glass_cat = "glass_cyan"
+	_bx(b, glass_cat, Vector3(w, h, 0.04), Vector3(cx, cy, zf - 0.20))
+	_bx(b, "vc", Vector3(w + 0.1, h + 0.1, 0.04), Vector3(cx, cy, zf - 0.30),
+		Color(0.03, 0.03, 0.035)) # 室内暗腔
+	_bx(b, "bare_steel", Vector3(0.055, h, 0.05), Vector3(cx, cy, zf - 0.17), frame_c)
+	_bx(b, "bare_steel", Vector3(w, 0.055, 0.05), Vector3(cx, cy, zf - 0.17), frame_c)
+	if kind == "curtain":
+		_bx(b, "fabric", Vector3(w * 0.42, h * 0.92, 0.03),
+			Vector3(cx - w * 0.26, cy, zf - 0.15), Color(0.55, 0.30, 0.24))
+		_bx(b, "fabric", Vector3(w * 0.30, h * 0.92, 0.03),
+			Vector3(cx + w * 0.32, cy, zf - 0.15), Color(0.48, 0.26, 0.21))
+	elif kind == "board":
+		for i in 3:
+			_bx(b, "wood", Vector3(w + 0.16, 0.20, 0.045),
+				Vector3(cx, cy - h * 0.30 + i * h * 0.30, zf + 0.02),
+				Color(0.85, 0.78, 0.68), Vector3(0, 0, 0.05 * (i - 1)))
+	elif kind == "bar":
+		for i in 5:
+			var bx := cx - w * 0.38 + i * w * 0.19
+			_bcyl(b, "bare_steel", 0.018, h, Vector3(bx, cy, zf + 0.03),
+				Color(0.30, 0.30, 0.30), Vector3.ZERO, 6)
+
+## 侧墙窗: 框突出墙面, 玻璃凹进框内 0.14
+func _b_window_side(b: Dictionary, x: float, cz: float, cy: float, w: float,
+		h: float, kind: String, dir: float) -> void:
+	var frame_c := Color(0.32, 0.33, 0.32)
+	for sz in [-1.0, 1.0]:
+		_bx(b, "bare_steel", Vector3(0.22, h + 0.10, 0.09),
+			Vector3(x + dir * 0.06, cy, cz + sz * (w * 0.5 + 0.02)), frame_c)
+	_bx(b, "bare_steel", Vector3(0.22, 0.09, w + 0.14),
+		Vector3(x + dir * 0.06, cy + h * 0.5 + 0.02, cz), frame_c)
+	_bx(b, "concrete", Vector3(0.34, 0.09, w + 0.28),
+		Vector3(x + dir * 0.08, cy - h * 0.5 - 0.05, cz), Color(0.70, 0.70, 0.68))
+	var glass_cat := "glass_warm" if kind == "warm" else (
+		"glass_cyan" if kind == "cyan" else "glass_dark")
+	_bx(b, glass_cat, Vector3(0.04, h, w), Vector3(x - dir * 0.02, cy, cz))
+	_bx(b, "bare_steel", Vector3(0.05, h, 0.055),
+		Vector3(x + dir * 0.02, cy, cz), frame_c)
+	if kind == "bar":
+		for i in 4:
+			_bcyl(b, "bare_steel", 0.018, h,
+				Vector3(x + dir * 0.14, cy, cz - w * 0.36 + i * w * 0.24),
+				Color(0.30, 0.30, 0.30), Vector3.ZERO, 6)
+
+## 门: 凹进门洞 0.22, 双扇/单扇 + 玻璃视窗 + 把手 + 门槛台阶
+func _b_door(b: Dictionary, cx: float, zf: float, w: float, h: float,
+		cat: String, color: Color, double := true, glass := "cyan") -> void:
+	for sx in [-1.0, 1.0]:
+		_bx(b, "bare_steel", Vector3(0.11, h + 0.08, 0.34),
+			Vector3(cx + sx * (w * 0.5 + 0.03), h * 0.5, zf - 0.10),
+			Color(0.30, 0.31, 0.30))
+	_bx(b, "bare_steel", Vector3(w + 0.18, 0.11, 0.34),
+		Vector3(cx, h + 0.04, zf - 0.10), Color(0.30, 0.31, 0.30))
+	_bx(b, "vc", Vector3(w + 0.1, h, 0.04), Vector3(cx, h * 0.5, zf - 0.34),
+		Color(0.03, 0.03, 0.035))
+	var leaves := 2 if double else 1
+	for i in leaves:
+		var lx := cx if leaves == 1 else cx + (float(i) - 0.5) * w * 0.5
+		var lw := w if leaves == 1 else w * 0.5 - 0.02
+		_bx(b, cat, Vector3(lw, h, 0.07), Vector3(lx, h * 0.5, zf - 0.22), color)
+		_bx(b, "glass_" + glass, Vector3(lw * 0.34, h * 0.30, 0.03),
+			Vector3(lx, h * 0.68, zf - 0.17))
+		_bx(b, "bare_steel", Vector3(lw * 0.80, 0.05, 0.03),
+			Vector3(lx, h * 0.30, zf - 0.17), Color(0.45, 0.46, 0.45))
+		var hx := lx + (lw * 0.36 if i == 0 and leaves == 2 else -lw * 0.36)
+		if leaves == 1:
+			hx = lx + lw * 0.36
+		_bcyl(b, "bare_steel", 0.022, 0.42, Vector3(hx, h * 0.46, zf - 0.12),
+			Color(0.65, 0.66, 0.65), Vector3.ZERO, 8)
+	_bx(b, "concrete", Vector3(w + 0.55, 0.14, 0.72),
+		Vector3(cx, 0.07, zf + 0.22), Color(0.66, 0.66, 0.64))
+	_bx(b, "concrete", Vector3(w + 0.30, 0.14, 0.44),
+		Vector3(cx, 0.20, zf + 0.08), Color(0.72, 0.72, 0.70))
+
+## 卷帘门: 横条几何 + 侧轨 + 卷筒
+func _b_shutter(b: Dictionary, cx: float, zf: float, w: float, h: float) -> void:
+	var slats := int(h / 0.16)
+	for i in slats:
+		_bx(b, "shutter_rust", Vector3(w, 0.145, 0.05),
+			Vector3(cx, 0.10 + i * 0.16, zf - 0.06),
+			Color(0.92, 0.90, 0.88) if i % 2 == 0 else Color(0.78, 0.76, 0.74))
+	for sx in [-1.0, 1.0]:
+		_bx(b, "bare_steel", Vector3(0.10, h + 0.15, 0.16),
+			Vector3(cx + sx * (w * 0.5 + 0.05), h * 0.5, zf - 0.03),
+			Color(0.32, 0.32, 0.31))
+	_bcyl(b, "rusty_metal", 0.17, w + 0.15, Vector3(cx, h + 0.18, zf - 0.02),
+		Color(0.85, 0.82, 0.80), Vector3(0, 0, PI / 2), 12)
+
+## 布雨棚: 斜面 + 前垂边 + 撑杆
+func _b_awning(b: Dictionary, cx: float, cy: float, zf: float, w: float,
+		depth: float, color: Color) -> void:
+	_bx(b, "fabric", Vector3(w, 0.045, depth),
+		Vector3(cx, cy, zf + depth * 0.42), color, Vector3(0.38, 0, 0))
+	_bx(b, "fabric", Vector3(w, 0.24, 0.04),
+		Vector3(cx, cy - depth * 0.19 - 0.08, zf + depth * 0.84), color.darkened(0.12))
+	for sx in [-1.0, 1.0]:
+		_bpipe(b, Vector3(cx + sx * (w * 0.5 - 0.08), cy - 0.85, zf + 0.03),
+			Vector3(cx + sx * (w * 0.5 - 0.08), cy - depth * 0.19, zf + depth * 0.82),
+			0.022)
+
+## 金属雨棚/门廊顶: 平板 + 边梁 + 吊杆
+func _b_canopy(b: Dictionary, cx: float, cy: float, zf: float, w: float,
+		depth: float, cat := "rusty_metal") -> void:
+	_bx(b, cat, Vector3(w, 0.07, depth), Vector3(cx, cy, zf + depth * 0.5),
+		Color(0.88, 0.86, 0.84), Vector3(0.07, 0, 0))
+	_bx(b, "bare_steel", Vector3(w, 0.16, 0.06),
+		Vector3(cx, cy - 0.06, zf + depth - 0.02), Color(0.34, 0.35, 0.34))
+	for sx in [-1.0, 1.0]:
+		_bpipe(b, Vector3(cx + sx * (w * 0.5 - 0.15), cy + 0.75, zf + 0.02),
+			Vector3(cx + sx * (w * 0.5 - 0.15), cy + 0.02, zf + depth - 0.10), 0.02)
+
+func _b_railing(b: Dictionary, x0: float, x1: float, y: float, z: float) -> void:
+	var n := maxi(2, int((x1 - x0) / 0.55))
+	for i in n + 1:
+		_bcyl(b, "bare_steel", 0.02, 0.92,
+			Vector3(x0 + (x1 - x0) * float(i) / n, y + 0.46, z),
+			Color(0.36, 0.37, 0.36), Vector3.ZERO, 6)
+	_bpipe(b, Vector3(x0, y + 0.92, z), Vector3(x1, y + 0.92, z), 0.028)
+	_bpipe(b, Vector3(x0, y + 0.50, z), Vector3(x1, y + 0.50, z), 0.016)
+
+func _b_railing_z(b: Dictionary, z0: float, z1: float, y: float, x: float) -> void:
+	var n := maxi(2, int(absf(z1 - z0) / 0.55))
+	for i in n + 1:
+		_bcyl(b, "bare_steel", 0.02, 0.92,
+			Vector3(x, y + 0.46, z0 + (z1 - z0) * float(i) / n),
+			Color(0.36, 0.37, 0.36), Vector3.ZERO, 6)
+	_bpipe(b, Vector3(x, y + 0.92, z0), Vector3(x, y + 0.92, z1), 0.028)
+	_bpipe(b, Vector3(x, y + 0.50, z0), Vector3(x, y + 0.50, z1), 0.016)
+
+## 阳台: 板 + 斜撑 + 栏杆 + 侧栏
+func _b_balcony(b: Dictionary, cx: float, y: float, zf: float, w: float,
+		depth: float) -> void:
+	_bx(b, "concrete", Vector3(w, 0.14, depth),
+		Vector3(cx, y - 0.07, zf + depth * 0.5), Color(0.78, 0.77, 0.74))
+	_bx(b, "rusty_metal", Vector3(w, 0.10, 0.05),
+		Vector3(cx, y - 0.16, zf + depth - 0.02), Color(0.85, 0.82, 0.80))
+	for sx in [-1.0, 1.0]:
+		_bpipe(b, Vector3(cx + sx * (w * 0.5 - 0.18), y - 0.85, zf + 0.03),
+			Vector3(cx + sx * (w * 0.5 - 0.18), y - 0.14, zf + depth - 0.08), 0.03)
+		_b_railing_z(b, zf + 0.05, zf + depth - 0.04, y, cx + sx * (w * 0.5 - 0.03))
+	_b_railing(b, cx - w * 0.5 + 0.03, cx + w * 0.5 - 0.03, y, zf + depth - 0.04)
+
+## 空调外机 (正面风扇): 箱 + 风扇盘 + 格栅 + 冷媒管
+func _b_ac(b: Dictionary, pos: Vector3, yaw_local := 0.0) -> void:
+	var basis := Basis(Vector3.UP, yaw_local)
+	var lp := func(v: Vector3) -> Vector3: return pos + basis * v
+	_bx(b, "painted_metal", Vector3(0.82, 0.60, 0.30), lp.call(Vector3.ZERO),
+		Color(0.95, 0.95, 0.93), Vector3(0, yaw_local, 0))
+	_bcyl(b, "vc", 0.21, 0.05, lp.call(Vector3(-0.14, 0, 0.16)),
+		Color(0.10, 0.10, 0.10), Vector3(PI / 2, yaw_local, 0), 16)
+	for i in 3:
+		_bx(b, "bare_steel", Vector3(0.44, 0.025, 0.02),
+			lp.call(Vector3(-0.14, -0.12 + i * 0.12, 0.19)),
+			Color(0.40, 0.40, 0.40), Vector3(0, yaw_local, 0))
+	for i in 4:
+		_bx(b, "bare_steel", Vector3(0.20, 0.03, 0.02),
+			lp.call(Vector3(0.26, -0.16 + i * 0.11, 0.16)),
+			Color(0.35, 0.35, 0.35), Vector3(0, yaw_local, 0))
+	_bpipe(b, lp.call(Vector3(0.34, -0.28, 0.05)),
+		lp.call(Vector3(0.34, -0.75, -0.10)), 0.025, "bare_steel",
+		Color(0.45, 0.42, 0.38))
+	for sx in [-1.0, 1.0]:
+		_bpipe(b, lp.call(Vector3(sx * 0.30, -0.30, -0.12)),
+			lp.call(Vector3(sx * 0.30, -0.42, 0.14)), 0.02)
+
+## 屋顶水箱: 支腿 + 筒身 + 锥盖 + 箍 + 下水管
+func _b_tank(b: Dictionary, pos: Vector3, r: float, h: float) -> void:
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_bpipe(b, pos + Vector3(sx * r * 0.85, 0, sz * r * 0.85),
+				pos + Vector3(sx * r * 0.70, 0.55, sz * r * 0.70), 0.035,
+				"rusty_metal", Color(0.80, 0.76, 0.72))
+	_bcyl(b, "rusty_metal", r, h, pos + Vector3(0, 0.55 + h * 0.5, 0),
+		Color(0.92, 0.88, 0.84), Vector3.ZERO, 18)
+	_bcyl(b, "rusty_metal", r * 1.02, 0.34, pos + Vector3(0, 0.55 + h + 0.17, 0),
+		Color(0.82, 0.78, 0.74), Vector3.ZERO, 18, 0.10)
+	for i in 3:
+		_bcyl(b, "bare_steel", r + 0.015, 0.05,
+			pos + Vector3(0, 0.75 + i * h * 0.36, 0), Color(0.38, 0.36, 0.34),
+			Vector3.ZERO, 18)
+	_bpipe(b, pos + Vector3(r * 0.8, 0.55 + h * 0.7, 0),
+		pos + Vector3(r * 1.15, 0.55 + h * 0.7, 0), 0.04)
+	_bpipe(b, pos + Vector3(r * 1.15, 0.55 + h * 0.7, 0),
+		pos + Vector3(r * 1.15, 0.05, 0), 0.04)
+
+func _b_antenna(b: Dictionary, pos: Vector3, h: float) -> void:
+	_bcyl(b, "bare_steel", 0.025, h, pos + Vector3(0, h * 0.5, 0),
+		Color(0.40, 0.40, 0.40), Vector3.ZERO, 6)
+	for i in 3:
+		var y := h * (0.62 + i * 0.15)
+		var w := 0.85 - i * 0.18
+		_bpipe(b, pos + Vector3(-w * 0.5, y, 0), pos + Vector3(w * 0.5, y, 0), 0.012)
+	_bsph(b, "neon_red", 0.045, pos + Vector3(0, h + 0.04, 0), Color.WHITE,
+		Vector3.ONE, 8)
+
+func _b_solar(b: Dictionary, pos: Vector3, yaw_local: float) -> void:
+	var basis := Basis(Vector3.UP, yaw_local)
+	var lp := func(v: Vector3) -> Vector3: return pos + basis * v
+	_bx(b, "glass_dark", Vector3(1.55, 0.05, 1.0), lp.call(Vector3(0, 0.42, 0)),
+		Color(0.55, 0.75, 0.95), Vector3(0.42, yaw_local, 0))
+	_bx(b, "bare_steel", Vector3(1.62, 0.04, 0.06),
+		lp.call(Vector3(0, 0.24, 0.44)), Color(0.42, 0.43, 0.42),
+		Vector3(0, yaw_local, 0))
+	for sx in [-1.0, 1.0]:
+		_bpipe(b, lp.call(Vector3(sx * 0.68, 0, 0.40)),
+			lp.call(Vector3(sx * 0.68, 0.26, 0.40)), 0.025)
+		_bpipe(b, lp.call(Vector3(sx * 0.68, 0, -0.40)),
+			lp.call(Vector3(sx * 0.68, 0.62, -0.40)), 0.025)
+
+func _b_planter(b: Dictionary, pos: Vector3, w: float) -> void:
+	_bx(b, "wood", Vector3(w, 0.34, 0.42), pos + Vector3(0, 0.17, 0),
+		Color(0.80, 0.74, 0.66))
+	_bx(b, "vc", Vector3(w - 0.08, 0.06, 0.34), pos + Vector3(0, 0.35, 0),
+		Color(0.10, 0.08, 0.06))
+	var n := maxi(2, int(w / 0.4))
+	for i in n:
+		var px := pos.x - w * 0.5 + w * (float(i) + 0.5) / n
+		_bsph(b, "vc", 0.17, Vector3(px, pos.y + 0.52, pos.z),
+			Color(0.16, 0.24, 0.13), Vector3(1, 0.75, 1), 8)
+		_bcyl(b, "vc", 0.02, 0.30, Vector3(px, pos.y + 0.42, pos.z),
+			Color(0.20, 0.16, 0.10), Vector3.ZERO, 6)
+
+func _b_crate(b: Dictionary, pos: Vector3, s: float, yaw_local: float) -> void:
+	_bx(b, "wood", Vector3(s, s, s), pos + Vector3(0, s * 0.5, 0),
+		Color(0.92, 0.86, 0.76), Vector3(0, yaw_local, 0))
+	_bx(b, "wood", Vector3(s + 0.03, 0.07, s + 0.03),
+		pos + Vector3(0, s - 0.04, 0), Color(0.70, 0.62, 0.52),
+		Vector3(0, yaw_local, 0))
+
+func _b_barrel(b: Dictionary, pos: Vector3, color: Color) -> void:
+	_bcyl(b, "rusty_metal", 0.30, 0.88, pos + Vector3(0, 0.44, 0), color,
+		Vector3.ZERO, 14)
+	for yy in [0.18, 0.70]:
+		_bcyl(b, "bare_steel", 0.315, 0.05, pos + Vector3(0, yy, 0),
+			Color(0.34, 0.33, 0.32), Vector3.ZERO, 14)
+
+## 外楼梯: 沿 dir (本地水平方向) 上升, 踏步+斜梁+栏杆
+func _b_stairs(b: Dictionary, origin: Vector3, dir: Vector3, steps: int,
+		width: float, rise: float, run: float) -> void:
+	var side := Vector3(-dir.z, 0, dir.x)
+	for i in steps:
+		var c := origin + dir * (run * (float(i) + 0.5)) \
+			+ Vector3(0, rise * (float(i) + 0.5), 0)
+		_bx(b, "bare_steel", Vector3(width, 0.06, run + 0.04) if absf(dir.z) > 0.5
+			else Vector3(run + 0.04, 0.06, width), c, Color(0.42, 0.43, 0.42))
+	var top := origin + dir * (run * steps) + Vector3(0, rise * steps, 0)
+	for s in [-1.0, 1.0]:
+		_bpipe(b, origin + side * s * width * 0.5 + Vector3(0, 0.02, 0),
+			top + side * s * width * 0.5 + Vector3(0, -0.12, 0), 0.035,
+			"rusty_metal", Color(0.82, 0.78, 0.74))
+		_bpipe(b, origin + side * s * width * 0.5 + Vector3(0, 0.92, 0),
+			top + side * s * width * 0.5 + Vector3(0, 0.92, 0), 0.026)
+		for i in range(0, steps + 1, 3):
+			var c2: Vector3 = origin + dir * (run * i) + side * s * width * 0.5 \
+				+ Vector3(0, rise * i + 0.46, 0)
+			_bcyl(b, "bare_steel", 0.018, 0.92, c2, Color(0.36, 0.37, 0.36),
+				Vector3.ZERO, 6)
+
+## 招牌: 背板几何 + 霓虹边条 + Label3D (仅招牌区发光)
+func _b_sign(b: Dictionary, text: String, pos: Vector3, w: float, h: float,
+		color: Color, neon_cat: String, yaw_local := 0.0) -> void:
+	_bx(b, "vc", Vector3(w, h, 0.09), pos, Color(0.07, 0.08, 0.09),
+		Vector3(0, yaw_local, 0))
+	var basis := Basis(Vector3.UP, yaw_local)
+	for sy in [-1.0, 1.0]:
+		_bx(b, neon_cat, Vector3(w, 0.045, 0.045),
+			pos + basis * Vector3(0, sy * (h * 0.5 - 0.03), 0.06), Color.WHITE,
+			Vector3(0, yaw_local, 0))
+	var sign := Label3D.new()
+	sign.text = text
+	sign.font_size = 128
+	sign.pixel_size = h * 0.62 / 128.0
+	sign.modulate = color
+	sign.outline_size = 10
+	sign.outline_modulate = color.darkened(0.78)
+	if font:
+		sign.font = font
+	sign.position = pos + basis * Vector3(0, 0, 0.09)
+	sign.rotation.y = yaw_local
+	(b["root"] as Node3D).add_child(sign)
+	(b["labels"] as Array).append(sign)
+
+func _b_parapet(b: Dictionary, x0: float, x1: float, z0: float, z1: float,
+		y: float, h: float, cat: String, color: Color) -> void:
+	_bx(b, cat, Vector3(x1 - x0, h, 0.16), Vector3((x0 + x1) * 0.5, y + h * 0.5, z1), color)
+	_bx(b, cat, Vector3(x1 - x0, h, 0.16), Vector3((x0 + x1) * 0.5, y + h * 0.5, z0), color)
+	_bx(b, cat, Vector3(0.16, h, z1 - z0), Vector3(x0, y + h * 0.5, (z0 + z1) * 0.5), color)
+	_bx(b, cat, Vector3(0.16, h, z1 - z0), Vector3(x1, y + h * 0.5, (z0 + z1) * 0.5), color)
+	_bx(b, "concrete", Vector3(x1 - x0 + 0.12, 0.07, 0.26),
+		Vector3((x0 + x1) * 0.5, y + h + 0.03, z1), Color(0.70, 0.70, 0.68))
+	_bx(b, "concrete", Vector3(x1 - x0 + 0.12, 0.07, 0.26),
+		Vector3((x0 + x1) * 0.5, y + h + 0.03, z0), Color(0.70, 0.70, 0.68))
+
+## 墙基潮湿带 + 腰线 + 竖向排水管 (立面层次)
+func _b_trim(b: Dictionary, x0: float, x1: float, zf: float, ys: Array) -> void:
+	_bx(b, "vc", Vector3(x1 - x0, 0.55, 0.05),
+		Vector3((x0 + x1) * 0.5, 0.28, zf + 0.015), Color(0.13, 0.15, 0.12))
+	for y in ys:
+		_bx(b, "concrete", Vector3(x1 - x0 + 0.10, 0.13, 0.34),
+			Vector3((x0 + x1) * 0.5, float(y), zf - 0.04), Color(0.68, 0.68, 0.66))
+
+## ---- 义体诊所: 二层退台 + 东侧屋顶露台 + 青色十字/招牌 + 大玻璃门面
+func _build_clinic() -> void:
+	var b := _b_begin("clinic", Vector3(-12.3, 0, -6.2), 0.35, {
+		"concrete_layers": Color(0.80, 0.87, 0.85), "concrete": Color(0.84, 0.90, 0.88),
+		"painted_metal": Color(0.58, 0.74, 0.72), "wood": Color(0.9, 0.88, 0.84)})
+	var wall := Color(0.96, 0.97, 0.95)
+	var wall2 := Color(0.88, 0.92, 0.90)
+	# 地面层 x[-3.1,3.1] z[-2.4,2.4] h3.05; 前墙留洞 (门/橱窗/小窗)
+	_b_front(b, -3.1, 3.1, 0.0, 3.05, 2.27,
+		[[-1.65, -0.15, 0.0, 2.35], [0.45, 2.65, 0.72, 2.52],
+		[-2.90, -2.00, 1.12, 2.32]], "concrete_layers", wall)
+	_b_wall_z(b, -2.27, -3.1, 3.1, 0.0, 3.05, "concrete_layers", wall2)
+	_b_wall_x(b, -2.97, -2.4, 2.4, 0.0, 3.05, "concrete", wall2)
+	_b_wall_x(b, 2.97, -2.4, 2.4, 0.0, 3.05, "concrete", wall2)
+	_bx(b, "vc", Vector3(5.7, 3.0, 4.1), Vector3(0, 1.5, -0.1),
+		Color(0.05, 0.07, 0.07)) # 室内暗芯
+	_bx(b, "concrete", Vector3(6.55, 0.22, 5.15), Vector3(0, 3.16, 0),
+		Color(0.80, 0.82, 0.80)) # 层间檐板 (出挑)
+	_b_trim(b, -3.1, 3.1, 2.40, [3.02])
+	# 上层退台: x[-3.1,1.55] z[-2.4,1.55] y[3.27,5.80]
+	_b_front(b, -3.1, 1.55, 3.27, 5.80, 1.42,
+		[[-2.70, -1.70, 3.95, 5.15], [-1.10, -0.10, 3.95, 5.15],
+		[0.45, 1.30, 3.95, 5.15]], "painted_metal", Color(0.92, 0.96, 0.94))
+	_b_wall_z(b, -2.27, -3.1, 1.55, 3.27, 5.80, "concrete_layers", wall2)
+	_b_wall_x(b, -2.97, -2.4, 1.55, 3.27, 5.80, "concrete", wall2)
+	_b_wall_x(b, 1.42, -2.4, 1.55, 3.27, 5.80, "concrete", wall2)
+	_bx(b, "vc", Vector3(4.2, 2.45, 3.5), Vector3(-0.78, 4.52, -0.42),
+		Color(0.05, 0.07, 0.07))
+	_bx(b, "rusty_metal", Vector3(5.15, 0.20, 4.45), Vector3(-0.78, 5.90, -0.42),
+		Color(0.86, 0.84, 0.82)) # 屋顶板出挑
+	_b_parapet(b, -3.15, 1.60, -2.45, 1.60, 6.0, 0.42, "concrete_layers", wall2)
+	# 门窗 (zf=墙外皮)
+	_b_door(b, -0.90, 2.40, 1.50, 2.35, "painted_metal",
+		Color(0.85, 0.95, 0.92), true, "cyan")
+	_b_window(b, 1.55, 1.62, 2.40, 2.20, 1.80, "cyan")
+	_bx(b, "bare_steel", Vector3(0.055, 1.80, 0.05), Vector3(0.98, 1.62, 2.23),
+		Color(0.32, 0.33, 0.32))
+	_bx(b, "bare_steel", Vector3(0.055, 1.80, 0.05), Vector3(2.12, 1.62, 2.23),
+		Color(0.32, 0.33, 0.32))
+	_b_window(b, -2.45, 1.72, 2.40, 0.90, 1.20, "bar")
+	_b_window(b, -2.20, 4.55, 1.55, 1.00, 1.20, "cyan")
+	_b_window(b, -0.60, 4.55, 1.55, 1.00, 1.20, "dark")
+	_b_window(b, 0.88, 4.55, 1.55, 0.85, 1.20, "curtain")
+	_b_window_side(b, 3.10, -0.9, 1.85, 1.05, 1.05, "cyan", 1.0)
+	_b_window_side(b, -3.10, 0.6, 1.90, 0.95, 1.0, "bar", -1.0)
+	_b_window_side(b, -3.10, -0.5, 4.55, 0.95, 1.1, "dark", -1.0)
+	# 门廊金属雨棚 + 招牌挂檐口 + 十字霓虹 + 竖管
+	_b_canopy(b, 0.35, 2.68, 2.40, 5.3, 0.85)
+	_b_sign(b, "义体诊所", Vector3(0.35, 2.60, 3.30), 3.4, 0.50,
+		COL.neon_cyan, "neon_cyan")
+	_bx(b, "neon_cyan", Vector3(0.16, 0.72, 0.07), Vector3(-2.78, 5.42, 1.62))
+	_bx(b, "neon_cyan", Vector3(0.52, 0.16, 0.07), Vector3(-2.78, 5.42, 1.62))
+	_bcyl(b, "neon_cyan", 0.035, 2.5, Vector3(3.18, 1.55, 2.48), Color.WHITE,
+		Vector3.ZERO, 8)
+	# 东侧地面层屋顶露台 (y3.27): 栏杆/种植/空调/货箱 + 上层侧门
+	_b_railing(b, 1.70, 3.02, 3.27, 2.32)
+	_b_railing_z(b, -0.6, 2.32, 3.27, 3.02)
+	_b_planter(b, Vector3(2.35, 3.27, 1.95), 1.15)
+	_b_ac(b, Vector3(2.45, 3.62, -0.15), 0.5)
+	_b_crate(b, Vector3(2.55, 3.27, -1.55), 0.55, 0.3)
+	_b_barrel(b, Vector3(1.95, 3.27, -1.85), Color(0.75, 0.85, 0.82))
+	_bx(b, "painted_metal", Vector3(0.07, 1.95, 0.88), Vector3(1.58, 4.25, 0.75),
+		Color(0.85, 0.95, 0.92))
+	_bx(b, "glass_cyan", Vector3(0.03, 0.55, 0.30), Vector3(1.63, 4.62, 0.75))
+	# 屋顶杂物: 水箱/风管/空调/太阳能/天线/楼梯间
+	_b_tank(b, Vector3(-2.25, 6.0, -1.55), 0.52, 0.95)
+	_bx(b, "rusty_metal", Vector3(1.25, 0.85, 0.95), Vector3(-0.35, 6.43, -1.65),
+		Color(0.88, 0.85, 0.82))
+	_bx(b, "painted_metal", Vector3(0.72, 1.55, 0.06), Vector3(-0.35, 6.78, -1.16),
+		Color(0.85, 0.92, 0.90))
+	_bpipe(b, Vector3(0.55, 6.25, -1.65), Vector3(1.25, 6.25, -1.65), 0.14,
+		"bare_steel", Color(0.50, 0.51, 0.50))
+	_bpipe(b, Vector3(1.25, 6.25, -1.65), Vector3(1.25, 6.85, -1.65), 0.14,
+		"bare_steel", Color(0.50, 0.51, 0.50))
+	_bcyl(b, "rusty_metal", 0.20, 0.10, Vector3(1.25, 6.92, -1.65),
+		Color(0.85, 0.82, 0.80), Vector3.ZERO, 12, 0.05)
+	_b_ac(b, Vector3(0.75, 6.32, 0.75), 0.0)
+	_b_solar(b, Vector3(-1.85, 6.0, 0.65), 0.25)
+	_b_antenna(b, Vector3(1.35, 6.0, -2.15), 1.85)
+	_b_planter(b, Vector3(-0.55, 6.0, 1.15), 1.3)
+	# 管道: 前墙竖管+弯头+阀门, 侧墙横管
+	_bpipe(b, Vector3(-3.02, 0.15, 2.52), Vector3(-3.02, 5.75, 2.52), 0.055)
+	_bpipe(b, Vector3(-3.02, 5.75, 2.52), Vector3(-3.02, 5.75, 1.95), 0.055)
+	for yy in [1.1, 2.9, 4.7]:
+		_bcyl(b, "rusty_metal", 0.075, 0.07, Vector3(-3.02, yy, 2.52),
+			Color(0.82, 0.78, 0.74), Vector3.ZERO, 10)
+	_bpipe(b, Vector3(3.16, 2.45, -1.9), Vector3(3.16, 2.45, 1.7), 0.045)
+	_bpipe(b, Vector3(3.16, 2.45, 1.7), Vector3(3.16, 0.4, 1.7), 0.045)
+	# 门前: 警示条几何/货箱/油桶/长椅
+	for i in 6:
+		_bx(b, "vc", Vector3(0.24, 0.03, 0.30),
+			Vector3(-1.55 + i * 0.26, 0.285, 2.72),
+			Color(0.72, 0.55, 0.10) if i % 2 == 0 else Color(0.08, 0.08, 0.08),
+			Vector3(0, 0.6, 0))
+	_b_crate(b, Vector3(2.75, 0, 2.95), 0.62, 0.25)
+	_b_crate(b, Vector3(2.68, 0.62, 2.88), 0.46, -0.2)
+	_b_barrel(b, Vector3(-2.80, 0, 2.90), Color(0.70, 0.82, 0.80))
+	_bx(b, "wood", Vector3(1.5, 0.07, 0.42), Vector3(-2.35, 0.46, 2.85),
+		Color(0.88, 0.82, 0.74))
+	for sx in [-1.0, 1.0]:
+		_bx(b, "bare_steel", Vector3(0.06, 0.46, 0.38),
+			Vector3(-2.35 + sx * 0.62, 0.23, 2.85), Color(0.34, 0.35, 0.34))
+	_b_solid(b, Vector3(0, 0, 0), Vector2(3.22, 2.52), 0.0, 6.45)
+	_b_solid(b, Vector3(2.75, 0, 2.95), Vector2(0.42, 0.42), 0.0, 1.1)
+	_b_solid(b, Vector3(-2.80, 0, 2.90), Vector2(0.36, 0.36), 0.0, 0.9)
+	_b_finish(b, Vector3(3.35, 3.25, 2.75), 3.0)
+	var lp: Vector3 = b["pos"] + Basis(Vector3.UP, 0.35) * Vector3(0.35, 2.5, 4.3)
+	_neon_light(lp, Color(0.25, 0.85, 1.0), 0.50)
+
+## ---- 酒馆: 木构二层出挑门廊 + 坡屋顶 + 布雨棚 + 暖窗 + 外楼梯
+func _build_tavern() -> void:
+	var b := _b_begin("tavern", Vector3(11.4, 0, -6.7), -0.28, {
+		"concrete_layers": Color(1.02, 0.94, 0.84), "concrete": Color(1.0, 0.94, 0.86),
+		"wood": Color(1.05, 0.92, 0.78), "fabric": Color(0.95, 0.80, 0.72)})
+	var stone := Color(0.94, 0.90, 0.84)
+	var timber := Color(0.30, 0.22, 0.15)
+	# 地面层 x[-3,3] z[-2.3,2.3] h2.95 石墙留洞
+	_b_front(b, -3.0, 3.0, 0.0, 2.95, 2.17,
+		[[-0.45, 0.75, 0.0, 2.30], [-2.65, -1.15, 0.95, 2.35],
+		[1.35, 2.75, 0.95, 2.35]], "concrete_layers", stone)
+	_b_wall_z(b, -2.17, -3.0, 3.0, 0.0, 2.95, "concrete_layers", stone.darkened(0.08))
+	_b_wall_x(b, -2.87, -2.3, 2.3, 0.0, 2.95, "concrete", stone.darkened(0.05))
+	_b_wall_x(b, 2.87, -2.3, 2.3, 0.0, 2.95, "concrete", stone.darkened(0.05))
+	_bx(b, "vc", Vector3(5.5, 2.9, 4.0), Vector3(0, 1.45, -0.1),
+		Color(0.06, 0.045, 0.03))
+	_b_trim(b, -3.0, 3.0, 2.30, [2.92])
+	# 上层木构出挑: x[-3.05,3.05] z[-2.3,2.75] y[3.08,5.85]
+	_bx(b, "wood", Vector3(6.35, 0.20, 5.35), Vector3(0, 3.02, 0.22),
+		Color(0.85, 0.76, 0.64)) # 出挑楼板
+	_b_front(b, -3.05, 3.05, 3.12, 5.85, 2.62,
+		[[-2.55, -1.55, 3.95, 5.20], [-0.50, 0.50, 3.12, 5.25],
+		[1.55, 2.55, 3.95, 5.20]], "wood", Color(0.98, 0.90, 0.80))
+	_b_wall_z(b, -2.17, -3.05, 3.05, 3.12, 5.85, "wood", Color(0.88, 0.80, 0.70))
+	_b_wall_x(b, -2.92, -2.3, 2.75, 3.12, 5.85, "wood", Color(0.92, 0.84, 0.74))
+	_b_wall_x(b, 2.92, -2.3, 2.75, 3.12, 5.85, "wood", Color(0.92, 0.84, 0.74))
+	_bx(b, "vc", Vector3(5.6, 2.6, 4.5), Vector3(0, 4.48, 0.2),
+		Color(0.06, 0.045, 0.03))
+	# 木构架: 立柱/横梁/斜撑 (前立面)
+	for px in [-3.0, -1.05, 1.05, 3.0]:
+		_bx(b, "vc", Vector3(0.16, 2.73, 0.10), Vector3(px, 4.48, 2.80), timber)
+	for py in [3.22, 5.72]:
+		_bx(b, "vc", Vector3(6.25, 0.18, 0.10), Vector3(0, py, 2.80), timber)
+	for px in [-2.05, 2.05]:
+		_bx(b, "vc", Vector3(0.12, 1.35, 0.09), Vector3(px, 4.55, 2.80), timber,
+			Vector3(0, 0, 0.65 if px < 0 else -0.65))
+	# 坡屋顶: 双坡锈板 + 屋脊 + 山墙三角 + 烟囱
+	var roof_c := Color(0.90, 0.84, 0.80)
+	_bx(b, "shutter_rust", Vector3(6.9, 0.09, 3.35), Vector3(0, 6.55, 1.28),
+		roof_c, Vector3(0.50, 0, 0))
+	_bx(b, "shutter_rust", Vector3(6.9, 0.09, 3.35), Vector3(0, 6.55, -1.28),
+		roof_c.darkened(0.10), Vector3(-0.50, 0, 0))
+	_bcyl(b, "rusty_metal", 0.11, 6.95, Vector3(0, 7.38, 0),
+		Color(0.85, 0.80, 0.76), Vector3(0, 0, PI / 2), 10)
+	for sx in [-1.0, 1.0]:
+		_b_merger(b, "wood").add(_unit_prism(),
+			_xf(Vector3(sx * 2.98, 6.62, 0.22), Vector3(0, PI / 2, 0),
+				Vector3(5.05, 1.55, 0.24)), Color(0.90, 0.82, 0.72), 3.2)
+		_bx(b, "vc", Vector3(0.14, 1.5, 0.14), Vector3(sx * 3.02, 6.55, 0.22), timber)
+	_bx(b, "concrete", Vector3(0.55, 1.35, 0.55), Vector3(-2.15, 7.15, -0.85),
+		Color(0.78, 0.74, 0.70))
+	_bx(b, "concrete", Vector3(0.72, 0.14, 0.72), Vector3(-2.15, 7.88, -0.85),
+		Color(0.66, 0.63, 0.60))
+	_b_antenna(b, Vector3(2.65, 6.55, -1.55), 1.55)
+	# 门窗
+	_b_door(b, 0.15, 2.30, 1.20, 2.30, "wood", Color(0.90, 0.80, 0.68), false, "warm")
+	_b_window(b, -1.90, 1.65, 2.30, 1.50, 1.40, "curtain")
+	_b_window(b, 2.05, 1.65, 2.30, 1.40, 1.40, "warm")
+	_b_window(b, -2.05, 4.58, 2.75, 1.00, 1.25, "warm")
+	_b_window(b, 2.05, 4.58, 2.75, 1.00, 1.25, "board")
+	# 上层中门通阳台 (门扇凹进)
+	_bx(b, "wood", Vector3(0.92, 2.05, 0.07), Vector3(0, 4.18, 2.52),
+		Color(0.88, 0.78, 0.66))
+	_bx(b, "glass_warm", Vector3(0.42, 0.68, 0.03), Vector3(0, 4.72, 2.57))
+	_bx(b, "vc", Vector3(0.05, 0.72, 0.04), Vector3(0, 4.72, 2.59), timber)
+	_bx(b, "vc", Vector3(0.46, 0.05, 0.04), Vector3(0, 4.72, 2.59), timber)
+	_bcyl(b, "bare_steel", 0.02, 0.36, Vector3(0.34, 4.10, 2.62),
+		Color(0.60, 0.58, 0.54), Vector3.ZERO, 8)
+	_b_window_side(b, 3.0, -1.15, 1.80, 0.95, 1.05, "warm", 1.0)
+	_b_window_side(b, -3.0, 0.4, 1.85, 0.95, 1.05, "bar", -1.0)
+	_b_window_side(b, -3.05, 0.9, 4.58, 0.95, 1.15, "warm", -1.0)
+	# 门廊: 木柱+横梁 (撑上层出挑) + 布雨棚 + 阳台
+	for px in [-2.85, -0.95, 1.25, 2.85]:
+		_bcyl(b, "vc", 0.075, 2.95, Vector3(px, 1.48, 2.72), timber, Vector3.ZERO, 10)
+		_bx(b, "concrete", Vector3(0.34, 0.22, 0.34), Vector3(px, 0.11, 2.72),
+			Color(0.70, 0.68, 0.64))
+	_bx(b, "vc", Vector3(6.1, 0.17, 0.17), Vector3(0, 2.88, 2.72), timber)
+	_b_awning(b, -1.90, 2.62, 2.30, 1.95, 0.95, Color(0.62, 0.34, 0.26))
+	_b_awning(b, 2.05, 2.62, 2.30, 1.85, 0.95, Color(0.55, 0.30, 0.23))
+	_b_balcony(b, 0.0, 3.12, 2.75, 2.1, 0.95)
+	_b_planter(b, Vector3(-0.62, 3.12, 3.42), 0.85)
+	_bx(b, "fabric", Vector3(0.55, 0.75, 0.035), Vector3(0.68, 3.62, 3.66),
+		Color(0.60, 0.36, 0.28), Vector3(0.06, 0, 0.04)) # 阳台垂布
+	# 招牌: 门上横牌 + 吊挂圆牌 (橙红霓虹环) + 灯笼
+	_b_sign(b, "酒馆", Vector3(0.15, 2.62, 2.86), 1.55, 0.46,
+		Color(1.0, 0.62, 0.22), "neon_orange")
+	_bpipe(b, Vector3(3.05, 3.55, 2.55), Vector3(3.05, 3.55, 3.45), 0.03,
+		"bare_steel", Color(0.34, 0.32, 0.30))
+	_bpipe(b, Vector3(3.05, 3.55, 3.30), Vector3(3.05, 3.22, 3.30), 0.016)
+	_bcyl(b, "vc", 0.42, 0.07, Vector3(3.05, 2.78, 3.30), Color(0.10, 0.08, 0.06),
+		Vector3(0, 0, PI / 2), 20)
+	_b_merger(b, "neon_orange").add(_unit_cyl(0.40, 0.40, 20),
+		_xf(Vector3(3.05, 2.78, 3.30), Vector3(0, 0, PI / 2), Vector3(1, 0.045, 1)),
+		Color(0.25, 0.10, 0.04), 0.0)
+	_bsph(b, "lamp_warm", 0.13, Vector3(3.05, 2.78, 3.30), Color.WHITE,
+		Vector3(0.45, 1, 1), 12)
+	for px in [-2.85, 2.85]:
+		_bcyl(b, "bare_steel", 0.014, 0.34, Vector3(px, 2.62, 2.72),
+			Color(0.34, 0.33, 0.32), Vector3.ZERO, 6)
+		_bsph(b, "lamp_warm", 0.115, Vector3(px, 2.36, 2.72), Color.WHITE,
+			Vector3(1, 1.18, 1), 12)
+		_bcyl(b, "rusty_metal", 0.13, 0.06, Vector3(px, 2.52, 2.72),
+			Color(0.82, 0.78, 0.74), Vector3.ZERO, 12, 0.04)
+	# 东侧外楼梯上二层侧门 + 侧门
+	_b_stairs(b, Vector3(3.55, 0.02, 2.55), Vector3(0, 0, -1), 12, 0.85, 0.26, 0.34)
+	_bx(b, "bare_steel", Vector3(1.0, 0.10, 1.05), Vector3(3.50, 3.10, -1.95),
+		Color(0.42, 0.43, 0.42))
+	_b_railing_z(b, -2.45, -1.50, 3.15, 3.95)
+	_bx(b, "wood", Vector3(0.07, 1.98, 0.90), Vector3(3.02, 4.14, -1.95),
+		Color(0.88, 0.78, 0.66))
+	_bx(b, "glass_warm", Vector3(0.03, 0.60, 0.34), Vector3(3.07, 4.62, -1.95))
+	# 管道/空调/门前桌椅酒桶
+	_bpipe(b, Vector3(-3.12, 0.15, 1.9), Vector3(-3.12, 5.80, 1.9), 0.05)
+	_bpipe(b, Vector3(-3.12, 5.80, 1.9), Vector3(-3.12, 6.35, 1.15), 0.05)
+	_b_ac(b, Vector3(-3.22, 2.15, -1.35), -PI / 2)
+	_b_barrel(b, Vector3(-2.65, 0, 3.05), Color(0.95, 0.86, 0.74))
+	_b_barrel(b, Vector3(-2.02, 0, 3.18), Color(0.88, 0.78, 0.66))
+	_b_barrel(b, Vector3(2.72, 0, 3.10), Color(0.92, 0.82, 0.70))
+	_bcyl(b, "wood", 0.48, 0.06, Vector3(1.75, 0.74, 3.25),
+		Color(0.95, 0.86, 0.74), Vector3.ZERO, 16)
+	_bcyl(b, "vc", 0.06, 0.72, Vector3(1.75, 0.37, 3.25), timber, Vector3.ZERO, 8)
+	for sp in [Vector3(1.12, 0, 3.45), Vector3(2.38, 0, 3.05)]:
+		_bcyl(b, "wood", 0.19, 0.07, sp + Vector3(0, 0.46, 0),
+			Color(0.90, 0.82, 0.70), Vector3.ZERO, 12)
+		_bcyl(b, "vc", 0.045, 0.44, sp + Vector3(0, 0.22, 0), timber,
+			Vector3.ZERO, 8)
+	_b_crate(b, Vector3(-3.35, 0, 1.15), 0.58, 0.4)
+	_b_solid(b, Vector3(0, 0, 0.1), Vector2(3.15, 2.55), 0.0, 5.9)
+	_b_solid(b, Vector3(3.55, 0, 0.3), Vector2(0.55, 2.35), 0.0, 3.15)
+	_b_solid(b, Vector3(-2.35, 0, 3.10), Vector2(0.75, 0.42), 0.0, 0.9)
+	_b_solid(b, Vector3(2.10, 0, 3.20), Vector2(0.85, 0.48), 0.0, 0.85)
+	_b_finish(b, Vector3(3.55, 3.55, 3.15), 3.3)
+	var lp: Vector3 = b["pos"] + Basis(Vector3.UP, -0.28) * Vector3(0.15, 2.4, 4.2)
+	_neon_light(lp, Color(1.0, 0.48, 0.20), 0.50)
+
+## ---- 居民楼: 三层错层阳台 + 楼梯塔扩建 + 屋顶水箱/退台
+func _build_residential() -> void:
+	var b := _b_begin("residential", Vector3(13.5, 0, 2.5), -1.15, {
+		"concrete_layers": Color(0.74, 0.80, 0.88), "concrete": Color(0.78, 0.84, 0.92),
+		"painted_metal": Color(0.64, 0.72, 0.84), "wood": Color(0.92, 0.88, 0.82)})
+	var wall := Color(0.94, 0.96, 0.98)
+	var wall2 := Color(0.84, 0.88, 0.94)
+	# 主体 x[-2.8,2.8] z[-2.2,2.2]; 三层 y[0,2.8][2.8,5.4][5.4,7.9]
+	_b_front(b, -2.8, 2.8, 0.0, 2.80, 2.07,
+		[[-2.35, -1.35, 0.0, 2.25], [-0.55, 0.55, 1.0, 2.30],
+		[1.35, 2.35, 1.0, 2.30]], "concrete_layers", wall)
+	_b_front(b, -2.8, 2.8, 2.80, 5.40, 2.07,
+		[[-2.30, -1.30, 2.80, 4.95], [-0.35, 0.65, 3.75, 5.00],
+		[1.45, 2.40, 3.75, 5.00]], "concrete_layers", wall2)
+	_b_front(b, -2.8, 1.15, 5.40, 7.90, 1.47,
+		[[-2.35, -1.40, 6.25, 7.45], [-0.55, 0.45, 6.25, 7.45]],
+		"painted_metal", Color(0.90, 0.94, 0.98))
+	_b_wall_z(b, -2.07, -2.8, 2.8, 0.0, 7.90, "concrete_layers", wall2.darkened(0.06))
+	_b_wall_x(b, -2.67, -2.2, 2.2, 0.0, 5.40, "concrete", wall2)
+	_b_wall_x(b, -2.67, -2.2, 1.6, 5.40, 7.90, "concrete", wall2)
+	_b_wall_x(b, 2.67, -2.2, 2.2, 0.0, 5.40, "concrete", wall2)
+	_b_wall_x(b, 1.02, -2.2, 1.6, 5.40, 7.90, "concrete", wall2)
+	_bx(b, "vc", Vector3(5.1, 5.3, 3.8), Vector3(0, 2.65, -0.1),
+		Color(0.045, 0.05, 0.06))
+	_bx(b, "vc", Vector3(3.5, 2.4, 3.3), Vector3(-0.82, 6.65, -0.3),
+		Color(0.045, 0.05, 0.06))
+	for yy in [2.80, 5.40]:
+		_bx(b, "concrete", Vector3(5.95, 0.20, 4.75), Vector3(0, yy, 0),
+			Color(0.78, 0.82, 0.88)) # 层间檐板
+	_b_trim(b, -2.8, 2.8, 2.20, [2.76, 5.36])
+	# 三层退台屋顶 (东半 y5.5 露台) + 主屋顶
+	_bx(b, "rusty_metal", Vector3(4.35, 0.18, 4.15), Vector3(-0.82, 7.99, -0.3),
+		Color(0.84, 0.84, 0.86))
+	_b_parapet(b, -2.88, 1.22, -2.28, 1.68, 8.08, 0.40, "concrete_layers", wall2)
+	_b_railing(b, 1.30, 2.72, 5.50, 2.12)
+	_b_railing_z(b, -1.9, 2.12, 5.50, 2.72)
+	_b_planter(b, Vector3(2.05, 5.50, 1.75), 1.1)
+	_b_ac(b, Vector3(2.25, 5.86, -0.9), 0.4)
+	_b_crate(b, Vector3(1.75, 5.50, -1.75), 0.55, -0.3)
+	# 楼梯塔扩建: x[2.8,3.75] z[-1.7,0.5] h5.5, 狭窗+平顶栏杆
+	_b_front(b, 2.8, 3.75, 0.0, 5.50, 0.37,
+		[[3.05, 3.50, 1.15, 2.05], [3.05, 3.50, 3.55, 4.45]],
+		"concrete", wall2.darkened(0.04))
+	_b_wall_z(b, -1.57, 2.8, 3.75, 0.0, 5.50, "concrete", wall2.darkened(0.08))
+	_b_wall_x(b, 3.62, -1.7, 0.5, 0.0, 5.50, "concrete", wall2.darkened(0.04))
+	_bx(b, "vc", Vector3(0.8, 5.4, 2.0), Vector3(3.27, 2.7, -0.6),
+		Color(0.045, 0.05, 0.06))
+	_bx(b, "rusty_metal", Vector3(1.25, 0.16, 2.55), Vector3(3.27, 5.58, -0.6),
+		Color(0.84, 0.82, 0.82))
+	_b_railing(b, 2.88, 3.68, 5.66, 0.42)
+	_b_window(b, 3.28, 1.60, 0.50, 0.45, 0.90, "warm")
+	_b_window(b, 3.28, 4.00, 0.50, 0.45, 0.90, "dark")
+	_b_window_side(b, 3.75, -0.6, 2.85, 0.50, 0.95, "bar", 1.0)
+	# 门窗
+	_b_door(b, -1.85, 2.20, 1.00, 2.25, "painted_metal",
+		Color(0.82, 0.90, 0.98), false, "warm")
+	_b_window(b, 0.0, 1.65, 2.20, 1.10, 1.30, "bar")
+	_b_window(b, 1.85, 1.65, 2.20, 1.00, 1.30, "board")
+	_b_window(b, 0.15, 4.38, 2.20, 1.00, 1.25, "warm")
+	_b_window(b, 1.92, 4.38, 2.20, 0.95, 1.25, "curtain")
+	_b_window(b, -1.88, 6.85, 1.60, 0.95, 1.20, "warm")
+	_b_window(b, -0.05, 6.85, 1.60, 1.00, 1.20, "dark")
+	_b_window_side(b, -2.8, -0.7, 1.70, 0.95, 1.05, "warm", -1.0)
+	_b_window_side(b, -2.8, 0.8, 4.35, 0.95, 1.10, "bar", -1.0)
+	_b_window_side(b, -2.8, -0.4, 6.85, 0.90, 1.05, "dark", -1.0)
+	# 二层阳台 (西) + 阳台门 + 晾衣 + 种植
+	_bx(b, "painted_metal", Vector3(0.92, 2.05, 0.07), Vector3(-1.80, 3.88, 2.00),
+		Color(0.82, 0.90, 0.98))
+	_bx(b, "glass_warm", Vector3(0.55, 0.85, 0.03), Vector3(-1.80, 4.42, 2.05))
+	_b_balcony(b, -1.80, 2.90, 2.20, 1.85, 0.95)
+	_b_planter(b, Vector3(-2.28, 2.90, 2.92), 0.75)
+	_bpipe(b, Vector3(-1.55, 4.55, 3.08), Vector3(-0.95, 4.55, 3.08), 0.014)
+	_bx(b, "fabric", Vector3(0.42, 0.62, 0.03), Vector3(-1.32, 4.22, 3.08),
+		Color(0.62, 0.66, 0.70), Vector3(0.05, 0, 0.03))
+	_bx(b, "fabric", Vector3(0.34, 0.50, 0.03), Vector3(-1.02, 4.28, 3.08),
+		Color(0.55, 0.38, 0.30), Vector3(-0.04, 0, -0.03))
+	# 三层退台前小阳台错位 (东移) + 雨棚
+	_b_balcony(b, -0.05, 5.50, 1.60, 1.55, 0.80)
+	_b_awning(b, -1.88, 7.62, 1.60, 1.35, 0.75, Color(0.38, 0.46, 0.52))
+	_b_awning(b, 0.0, 2.48, 2.20, 1.55, 0.85, Color(0.44, 0.50, 0.54))
+	# 空调阵列 + 管道竖管/横管/阀门
+	_b_ac(b, Vector3(1.05, 3.35, 2.38), 0.0)
+	_b_ac(b, Vector3(-2.98, 5.05, 1.15), -PI / 2)
+	_b_ac(b, Vector3(2.45, 0.95, 2.38), 0.0)
+	_bpipe(b, Vector3(2.88, 0.15, 2.05), Vector3(2.88, 5.45, 2.05), 0.055)
+	_bpipe(b, Vector3(-2.92, 0.15, 1.95), Vector3(-2.92, 7.85, 1.95), 0.05)
+	_bpipe(b, Vector3(-2.92, 7.85, 1.95), Vector3(-2.92, 7.85, 1.30), 0.05)
+	for yy in [1.4, 3.2, 5.0, 6.8]:
+		_bcyl(b, "rusty_metal", 0.072, 0.07, Vector3(-2.92, yy, 1.95),
+			Color(0.80, 0.80, 0.82), Vector3.ZERO, 10)
+	_bpipe(b, Vector3(0.75, 2.55, 2.34), Vector3(2.88, 2.55, 2.34), 0.035)
+	# 屋顶: 大水箱/太阳能/天线/风管/种植/货箱
+	_b_tank(b, Vector3(-2.05, 8.08, -1.45), 0.62, 1.05)
+	_b_solar(b, Vector3(0.35, 8.08, -1.35), -0.3)
+	_b_antenna(b, Vector3(0.95, 8.08, 1.25), 2.05)
+	_bpipe(b, Vector3(-0.85, 8.30, 0.95), Vector3(-0.85, 8.95, 0.95), 0.13,
+		"bare_steel", Color(0.50, 0.52, 0.54))
+	_bcyl(b, "rusty_metal", 0.19, 0.10, Vector3(-0.85, 9.02, 0.95),
+		Color(0.84, 0.84, 0.86), Vector3.ZERO, 12, 0.05)
+	_b_planter(b, Vector3(-1.75, 8.08, 1.15), 1.25)
+	_b_crate(b, Vector3(0.55, 8.08, 0.55), 0.52, 0.35)
+	# 门牌 + 门灯 + 门前杂物
+	_b_sign(b, "余烬楼", Vector3(-1.85, 2.52, 2.32), 1.25, 0.38,
+		Color(1.0, 0.72, 0.38), "neon_orange")
+	_bsph(b, "lamp_warm", 0.09, Vector3(-1.12, 2.42, 2.38), Color.WHITE,
+		Vector3.ONE, 10)
+	_b_crate(b, Vector3(2.45, 0, 2.75), 0.60, 0.3)
+	_b_barrel(b, Vector3(-2.55, 0, 2.80), Color(0.78, 0.84, 0.92))
+	_bx(b, "wood", Vector3(1.35, 0.07, 0.40), Vector3(0.55, 0.46, 2.78),
+		Color(0.90, 0.86, 0.80))
+	for sx in [-1.0, 1.0]:
+		_bx(b, "bare_steel", Vector3(0.06, 0.46, 0.36),
+			Vector3(0.55 + sx * 0.55, 0.23, 2.78), Color(0.34, 0.36, 0.38))
+	_b_solid(b, Vector3(0, 0, 0), Vector2(2.92, 2.32), 0.0, 8.1)
+	_b_solid(b, Vector3(3.27, 0, -0.6), Vector2(0.58, 1.22), 0.0, 5.66)
+	_b_solid(b, Vector3(2.45, 0, 2.75), Vector2(0.42, 0.42), 0.0, 0.65)
+	_b_solid(b, Vector3(-2.55, 0, 2.80), Vector2(0.36, 0.36), 0.0, 0.9)
+	_b_finish(b, Vector3(3.85, 4.35, 2.85), 4.1)
+	var lp: Vector3 = b["pos"] + Basis(Vector3.UP, -1.15) * Vector3(-1.85, 2.4, 3.6)
+	_neon_light(lp, Color(1.0, 0.70, 0.38), 0.38)
+
+func _build_block() -> void:
+	_build_clinic()
+	_build_tavern()
+	_build_residential()
+
+## 灰模对照: 三栋全部换统一灰材质 + 隐藏招牌字 (几何不变)
+func _set_buildings_grey(on: bool) -> void:
+	buildings_grey = on
+	if _grey_mat == null:
+		_grey_mat = mat(Color(0.36, 0.37, 0.39), 0.92)
+	for b in building_registry:
+		for inst in b["insts"]:
+			var mi2 := inst as MeshInstance3D
+			if on:
+				mi2.set_meta("orig_mat", mi2.material_override)
+				mi2.material_override = _grey_mat
+			elif mi2.has_meta("orig_mat"):
+				mi2.material_override = mi2.get_meta("orig_mat")
+		for lb in b["labels"]:
+			(lb as Label3D).visible = not on
+
+# ---------------------------------------------------------------- buildings 验收演示
+var buildings_demo_phase := -1
+var buildings_demo_t := 0.0
+var buildings_frames := 0
+var buildings_fail := 0
+var buildings_hp0 := 0.0
+
+func _b_assert(cond: bool, name: String, detail := "") -> void:
+	print("[buildings-audit] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		buildings_fail += 1
+
+func _b_cam(focus: Vector3, yaw: float, pitch_deg: float, dist: float) -> void:
+	cam_focus_override = focus
+	cam_target = focus
+	cam_yaw = yaw
+	cam_pitch_override = deg_to_rad(pitch_deg)
+	cam_override_dist = dist
+	cam_dist_cur = dist
+
+func _buildings_demo(delta: float) -> void:
+	demo_t += delta
+	buildings_demo_t += delta
+	if hud_layer:
+		hud_layer.visible = buildings_demo_phase >= 8
+	for f in fighters:
+		if is_instance_valid(f):
+			f.bar_bg.visible = false
+			f.bar_fg.visible = false
+			f.name_label.visible = false
+	if buildings_demo_phase == 8 and demo_t - demo_last_cap > 0.16 \
+			and buildings_frames < 110:
+		demo_last_cap = demo_t
+		_capture_frame("frames_buildings", buildings_frames)
+		buildings_frames += 1
+	match buildings_demo_phase:
+		-1:
+			player.global_position = Vector3(-2.2, 0, 3.2)
+			player.rotation.y = 0.5
+			player.state = "idle"
+			enemy.global_position = Vector3(2.6, 0, -0.8)
+			enemy.rotation.y = -0.6
+			enemy.state = "idle"
+			enemy.opponent = null
+			_b_cam(Vector3(0, 1.0, 0.2), 0.0, 45.0, 27.5) # 正式俯视三栋全入画
+			buildings_demo_phase = 0
+			buildings_demo_t = 0.0
+		0:
+			if buildings_demo_t > 1.4:
+				_shot("buildings_formal.png")
+				_b_cam(Vector3(0.5, 1.6, -0.8), 0.10, 34.0, 19.5)
+				buildings_demo_phase = 1
+				buildings_demo_t = 0.0
+		1:
+			if buildings_demo_t > 1.2:
+				_shot("buildings_close.png")
+				_b_cam(Vector3(-11.4, 2.3, -5.4), 0.50, 27.0, 12.5)
+				buildings_demo_phase = 2
+				buildings_demo_t = 0.0
+		2:
+			if buildings_demo_t > 1.2:
+				_shot("buildings_clinic.png")
+				_b_cam(Vector3(11.0, 2.4, -6.2), -0.55, 27.0, 12.5)
+				buildings_demo_phase = 3
+				buildings_demo_t = 0.0
+		3:
+			if buildings_demo_t > 1.2:
+				_shot("buildings_tavern.png")
+				_b_cam(Vector3(12.8, 3.4, 2.4), -1.25, 30.0, 13.5)
+				buildings_demo_phase = 4
+				buildings_demo_t = 0.0
+		4:
+			if buildings_demo_t > 1.2:
+				_shot("buildings_residential.png")
+				_set_buildings_grey(true)
+				_b_cam(Vector3(0, 1.0, 0.2), 0.0, 45.0, 27.5) # 与正式同机位
+				buildings_demo_phase = 5
+				buildings_demo_t = 0.0
+		5:
+			if buildings_demo_t > 1.2:
+				_shot("buildings_grey.png")
+				_b_cam(Vector3(-11.4, 2.3, -5.4), 0.50, 27.0, 12.5)
+				buildings_demo_phase = 6
+				buildings_demo_t = 0.0
+		6:
+			if buildings_demo_t > 1.2:
+				_shot("buildings_grey_clinic.png")
+				_set_buildings_grey(false)
+				# 遮挡: 玩家站诊所北侧, 相机南侧看诊所 -> 应渐隐
+				player.global_position = Vector3(-13.4, 0, -10.6)
+				player.state = "idle"
+				_b_cam(Vector3(-12.3, 1.6, -6.2), 0.0, 40.0, 13.0)
+				buildings_demo_phase = 7
+				buildings_demo_t = 0.0
+		7:
+			if buildings_demo_t > 1.6:
+				_shot("buildings_occlusion.png")
+				var clinic_a := 1.0
+				for o in occluders:
+					if (o["pos"] as Vector3).distance_to(
+							Vector3(-12.3, 3.0, -6.2)) < 1.0:
+						clinic_a = float(o.get("cur_a", 1.0))
+				_b_assert(clinic_a < 0.55, "occlusion_fade",
+					"clinic_alpha=%.2f" % clinic_a)
+				# 碰撞: 传送进三栋中心 -> 推挤后不在实体内
+				for spec in [Vector3(-12.3, 0, -6.2), Vector3(11.4, 0, -6.7),
+						Vector3(13.5, 0, 2.5)]:
+					player.global_position = spec
+					player.nav_y = 0.0
+					player.nav_layer = 0
+					_collide_buildings(player)
+					_b_assert(not _nav_point_blocked(0,
+						Vector2(player.global_position.x,
+							player.global_position.z), 0.0, 0.05),
+						"collision_pushout", str(spec) + " -> "
+						+ str(player.global_position))
+				# 导航: 中心 -> 三栋门前可达; 楼内点被挡
+				for spec in [Vector3(-10.6, 0, -2.6), Vector3(10.2, 0, -3.2),
+						Vector3(10.6, 0, 3.4)]:
+					var path := _nav_find_path(Vector3(0, 0, 1.0), 0, spec, 0)
+					_b_assert(path.size() >= 2, "nav_path_to_door",
+						str(spec) + " pts=" + str(path.size()))
+				_b_assert(_nav_point_blocked(0, Vector2(-12.3, -6.2), 0.0),
+					"nav_inside_blocked")
+				# 真实自动战斗 (点敌人同路径 _engage, 非摆拍)
+				player.global_position = Vector3(-1.6, 0, 1.2)
+				player.hp = player.hp_max
+				player.state = "idle"
+				enemy.global_position = Vector3(1.8, 0, -0.6)
+				enemy.hp = enemy.hp_max
+				enemy.state = "idle"
+				buildings_hp0 = player.hp + enemy.hp
+				cam_focus_override = Vector3.INF
+				cam_pitch_override = -1.0
+				cam_override_dist = -1.0
+				cam_yaw = 0.0
+				cam_dist = 12.8
+				_engage(enemy)
+				buildings_demo_phase = 8
+				buildings_demo_t = 0.0
+		8:
+			if buildings_demo_t > 3.2 and not shot_done.has("buildings_combat.png"):
+				_shot("buildings_combat.png")
+			if buildings_demo_t > 9.0:
+				var hp_now := player.hp + enemy.hp
+				_b_assert(hp_now < buildings_hp0 - 1.0, "real_combat_damage",
+					"hp %.0f -> %.0f stats=%s" % [buildings_hp0, hp_now,
+						str(combat_stats)])
+				var dc := int(Performance.get_monitor(
+					Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+				var tris := 0
+				var draws := 0
+				for b in building_registry:
+					tris += int(b["tris"])
+					draws += (b["insts"] as Array).size()
+				_b_assert(building_registry.size() == 3, "three_buildings")
+				print("[buildings-audit] total_draw_calls=", dc,
+					" building_draw_calls=", draws, " building_tris=", tris,
+					" failures=", buildings_fail)
+				get_tree().quit(1 if buildings_fail > 0 else 0)
+
+# ---------------------------------------------------------------- Issue #10 握持量测演示
+var grip_audit_demo := false
+var ga_phase := -1
+var ga_t := 0.0
+var ga_fail := 0
+var ga_frames := 0
+var ga_max_hover := 0.0
+var ga_wrist_min := 99.0
+var ga_wrist_max := -99.0
+var ga_grip_min := 99.0
+var ga_grip_max := -99.0
+var ga_prev_pron := Vector3.ZERO
+var ga_setup_phase := -99
+var ga_trans_step := 0
+var ga_max_pron_step := 0.0
+
+func _ga_assert(cond: bool, name: String, detail := "") -> void:
+	print("[grip-audit] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		ga_fail += 1
+
+## 实际掌心 (骨骼腕 + 权威掌偏移) 到武器柄轴线段的距离 (米)
+func _ga_palm_axis_dist(f: Fighter, left: bool) -> float:
+	var pron: Node3D = f.pron_l if left else f.pron_r
+	var palm_auth: Vector3 = pron.global_transform * Vector3(0, -0.075, 0.012)
+	var palm := palm_auth
+	var va = visual_adapters.get(f)
+	if va and va.sk:
+		var bone_key := "lhand" if left else "rhand"
+		var wrist: Vector3 = va.sk.global_transform \
+			* va.sk.get_bone_global_pose(va.idx[bone_key]).origin
+		palm = wrist + (palm_auth - pron.global_position)
+	var blade: Node3D = f.dagger2 if (left and f.weapon == 4) else f.sword
+	var axis: Vector3 = blade.global_transform.basis.y.normalized()
+	var rel: Vector3 = palm - blade.global_position
+	var along := clampf(rel.dot(axis), -0.22, 0.45)
+	return (rel - axis * along).length()
+
+func _grip_audit_demo(delta: float) -> void:
+	demo_t += delta
+	ga_t += delta
+	if hud_layer:
+		hud_layer.visible = false
+	for f in fighters:
+		if is_instance_valid(f):
+			f.bar_bg.visible = false
+			f.bar_fg.visible = false
+			f.name_label.visible = false
+	# 过渡连续性采样 (拔/收/对峙全程)
+	var pron_now := Vector3(player.pron_r.rotation.y, player.pron_l.rotation.y,
+		player.hand_r.rotation.x)
+	if ga_phase >= 9 and player.attack_t < 0.0 and player.react_t < 0.0 \
+			and player.guard_t <= 0.0: # 只量拔/收/对峙过渡, 不量出招腕动
+		var _rate := (pron_now - ga_prev_pron).length() / maxf(delta, 1.0 / 60.0)
+		if _rate > 7.0 and demo:
+			print("[grip-audit] pron_spike rate=%.2f ga_t=%.2f state=%s draw=%.2f pron=%s prev=%s" % [_rate, ga_t, player.state, player.draw_k, str(pron_now), str(ga_prev_pron)])
+		ga_max_pron_step = maxf(ga_max_pron_step, _rate)
+	ga_prev_pron = pron_now
+	if ga_phase == 8:
+		if demo_t - demo_last_cap > 0.055 and ga_frames < 40:
+			demo_last_cap = demo_t
+			_capture_frame("frames_grip", ga_frames)
+			ga_frames += 1
+		var palm_r: Vector3 = player.pron_r.global_transform \
+			* Vector3(0, -0.075, 0.012)
+		ga_max_hover = maxf(ga_max_hover,
+			player.sword.global_position.distance_to(palm_r))
+		ga_wrist_min = minf(ga_wrist_min, player.hand_r.rotation.x)
+		ga_wrist_max = maxf(ga_wrist_max, player.hand_r.rotation.x)
+		var va = visual_adapters.get(player)
+		if va:
+			ga_grip_min = minf(ga_grip_min, va.grip_cur.y)
+			ga_grip_max = maxf(ga_grip_max, va.grip_cur.y)
+	match ga_phase:
+		-1:
+			enemy.global_position = Vector3(3.2, 0, -2.0)
+			enemy.state = "idle"
+			enemy.opponent = null
+			player.global_position = Vector3(0, 0, 1.5)
+			player.rotation.y = 0.55
+			player.hp = player.hp_max
+			ga_phase = 0
+			ga_t = 0.0
+		0, 1, 2, 3, 4, 5:
+			if ga_setup_phase != ga_phase:
+				ga_setup_phase = ga_phase
+				prof_xp = [150, 150, 150, 150, 150, 150]
+				_set_weapon(player, ga_phase, false)
+				player.tier = 3
+				player.state = "combat"
+				player.opponent = enemy
+				player.attack_cd = 99.0
+				player.kamae_t = 99.0
+				player.ai_t = 99.0
+				player.flourish_cd = 99.0
+				player.draw_k = 1.0
+				player.draw_target = 1.0
+				_apply_weapon_carry(player, true)
+			player.global_position = Vector3(0, 0, 1.5)
+			enemy.global_position = Vector3(0, 0, 4.6)
+			enemy.state = "idle"
+			enemy.opponent = null
+			enemy.attack_t = -1.0
+			var palm_r2: Vector3 = player.pron_r.global_transform \
+				* Vector3(0, -0.075, 0.012)
+			_b_cam(palm_r2 + Vector3(0, 0.05, 0), 1.9 if ga_phase == 5 else 2.75, 16.0, 1.15 if ga_phase == 5 else 0.92)
+			if ga_t > 1.15:
+				_shot("grip_audit_w%d.png" % ga_phase)
+				var dr := _ga_palm_axis_dist(player, false)
+				_ga_assert(dr <= 0.020, "palm_grip_w%d" % ga_phase,
+					"right_axis_dist=%.3f" % dr)
+				if ga_phase in [0, 1, 5]:
+					var dl := _ga_palm_axis_dist(player, true)
+					_ga_assert(dl <= 0.025, "palm_grip_left_w%d" % ga_phase,
+						"left_axis_dist=%.3f" % dl)
+				if ga_phase == 4:
+					var dl2 := _ga_palm_axis_dist(player, true)
+					_ga_assert(dl2 <= 0.020, "palm_grip_left_dagger",
+						"left_axis_dist=%.3f" % dl2)
+				if ga_phase == 3:
+					var palm_l: Vector3 = player.pron_l.global_transform \
+						* Vector3(0, -0.075, 0.012)
+					var sgrip: Vector3 = player.shield.global_transform \
+						* Vector3(0.085, 0, 0)
+					_ga_assert(palm_l.distance_to(sgrip) <= 0.030,
+						"shield_grip", "dist=%.3f" % palm_l.distance_to(sgrip))
+				ga_phase += 1
+				ga_t = 0.0
+		6: # 非战斗待机: 掌心朝大腿/拇指朝前
+			if ga_setup_phase != ga_phase:
+				ga_setup_phase = ga_phase
+				player.state = "idle"
+				player.opponent = null
+				enemy.global_position = Vector3(10, 0, 10)
+				enemy.state = "idle"
+				enemy.opponent = null
+			_b_cam(player.global_position + Vector3(0, 1.05, 0), 0.55, 14.0, 2.6)
+			if ga_t > 1.8:
+				_shot("grip_audit_idle.png")
+				_ga_assert(player.draw_k < 0.05, "idle_sheathed",
+					"draw_k=%.2f" % player.draw_k)
+				_ga_assert(absf(player.pron_l.rotation.y - 1.22) < 0.25
+					and absf(player.pron_r.rotation.y + 1.22) < 0.25,
+					"idle_palm_to_thigh",
+					"ply=%.2f pry=%.2f" % [player.pron_l.rotation.y,
+						player.pron_r.rotation.y])
+				ga_phase = 7
+				ga_t = 0.0
+		7: # 单手剑侧身 + 非持剑手后下方
+			if ga_setup_phase != ga_phase:
+				ga_setup_phase = ga_phase
+				_set_weapon(player, 2, false)
+				player.state = "combat"
+				player.opponent = enemy
+				enemy.global_position = Vector3(0, 0, 4.6)
+				enemy.state = "idle"
+				enemy.opponent = null
+				player.kamae = 0
+				player.stance_from = 0
+				player.stance_blend = 1.0
+				player.attack_cd = 99.0
+				player.kamae_t = 99.0
+				player.draw_k = 1.0
+				_apply_weapon_carry(player, true)
+			_b_cam(player.global_position + Vector3(0, 1.15, 0), 2.15, 18.0, 3.4)
+			if ga_t > 1.3:
+				_shot("grip_audit_fencing.png")
+				var local_hand: Vector3 = player.global_transform.inverse() \
+					* player.hand_l.global_position
+				_ga_assert(player.hand_l.global_position.y
+					< player.arm_l.global_position.y + 0.05,
+					"fencing_offhand_low",
+					"hand_y=%.2f shoulder_y=%.2f" % [
+						player.hand_l.global_position.y,
+						player.arm_l.global_position.y])
+				_ga_assert(local_hand.z < 0.22, "fencing_offhand_back",
+					"local=%s" % str(local_hand.snapped(Vector3.ONE * 0.01)))
+				ga_phase = 8
+				ga_t = 0.0
+		8: # 匕首转刀连续动作 (慢速捕获)
+			if ga_setup_phase != ga_phase:
+				ga_setup_phase = ga_phase
+				_set_weapon(player, 4, false)
+				player.state = "combat"
+				player.opponent = enemy
+				enemy.global_position = Vector3(0, 0, 4.6)
+				enemy.state = "idle"
+				enemy.opponent = null
+				player.kamae = 0
+				player.stance_from = 0
+				player.stance_blend = 1.0
+				player.attack_cd = 99.0
+				player.kamae_t = 99.0
+				player.draw_k = 1.0
+				_apply_weapon_carry(player, true)
+				game_speed_idx = 0 # 0.25 倍看清松指/拨刀/重握
+				player.flourish_t = 0.68
+				ga_max_hover = 0.0
+				ga_wrist_min = 99.0
+				ga_wrist_max = -99.0
+				ga_grip_min = 99.0
+				ga_grip_max = -99.0
+			player.global_position = Vector3(0, 0, 1.5)
+			enemy.global_position = Vector3(0, 0, 4.6)
+			enemy.state = "idle"
+			enemy.opponent = null
+			var palm_r3: Vector3 = player.pron_r.global_transform \
+				* Vector3(0, -0.075, 0.012)
+			_b_cam(palm_r3 + Vector3(0, 0.04, 0), 2.40, 22.0, 0.78)
+			if ga_t > 1.7:
+				game_speed_idx = 2
+				_ga_assert(ga_max_hover <= 0.055, "dagger_twirl_no_hover",
+					"max_blade_palm=%.3f" % ga_max_hover)
+				_ga_assert(ga_wrist_max - ga_wrist_min > 0.25,
+					"dagger_twirl_wrist_driven",
+					"wrist_range=%.2f" % (ga_wrist_max - ga_wrist_min))
+				_ga_assert(ga_grip_min < 0.62 and ga_grip_max > 0.85,
+					"dagger_twirl_finger_release_regrip",
+					"grip %.2f..%.2f" % [ga_grip_min, ga_grip_max])
+				_ga_assert(player.flourish_t < 0.0, "dagger_twirl_done")
+				ga_phase = 9
+				ga_t = 0.0
+		9: # 待机->拔剑->对峙->收剑 过渡无腕翻转
+			if ga_setup_phase != ga_phase:
+				ga_setup_phase = ga_phase
+				_set_weapon(player, 2, false)
+				player.state = "idle"
+				player.opponent = null
+				player.draw_k = 0.0
+				_apply_weapon_carry(player, true)
+				ga_max_pron_step = 0.0
+				ga_prev_pron = Vector3(player.pron_r.rotation.y,
+					player.pron_l.rotation.y, player.hand_r.rotation.x)
+			_b_cam(player.global_position + Vector3(0, 1.1, 0), 1.9, 18.0, 3.2)
+			if ga_t > 1.0 and ga_trans_step == 0:
+				ga_trans_step = 1
+				_engage(enemy)
+			if ga_t > 2.6 and ga_trans_step == 1:
+				ga_trans_step = 2
+				_shot("grip_audit_transition.png")
+				player.state = "idle"
+				player.opponent = null
+				enemy.global_position = Vector3(10, 0, 10)
+				enemy.state = "idle"
+				enemy.opponent = null
+			if ga_t > 5.2:
+				_ga_assert(ga_max_pron_step < 7.0, "transition_no_wrist_flip",
+					"max_pron_rate=%.3f rad/s" % ga_max_pron_step)
+				print("[grip-audit] failures=", ga_fail)
+				get_tree().quit(1 if ga_fail > 0 else 0)
 
 func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Color, roof_c: Color) -> void:
 	_nav_solid(pos.x, pos.z, w * 0.5 + 0.1, d * 0.5 + 0.1, yaw, 0.0, h + 0.28) # Issue #1 简化碰撞
@@ -2907,14 +4223,22 @@ func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Colo
 		Vector3(0, h * 0.47, d / 2 + 0.015), Vector3.ZERO, Vector3(w, h * 0.94, 1))
 	front.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	facade_mats.append(front_mat)
-	# 独立招牌面片 + 霓虹边条 (仅招牌区 emission)
-	var sign_tex: String = ["sign_market.jpg", "stall_food.jpg",
-		"stall_repair.jpg", "stall_weapon.jpg"][house_idx % 4]
-	var sign := _tex_quad(root, sign_tex, Vector2(1.9, 0.48),
-		Vector3(w * 0.08, h * 0.84, d / 2 + 0.14), Vector3.ZERO, false, 0.22) # 招牌低发光防过曝
-	sign.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sign.material_override = (sign.material_override as StandardMaterial3D).duplicate()
-	facade_mats.append(sign.material_override)
+	# Issue #8 审计清除: 整张摊位/招牌参考图不再上建筑, 改几何背板+文字招牌
+	_add_box(_batch("vc"), Vector3(1.9, 0.48, 0.08),
+		Vector3(w * 0.08, h * 0.84, d / 2 + 0.12), Color(0.07, 0.08, 0.09),
+		Vector3.ZERO, root_xf)
+	var sign := Label3D.new()
+	sign.text = ["黑市", "补给", "当铺", "武器"][house_idx % 4]
+	sign.font_size = 128
+	sign.pixel_size = 0.0023
+	sign.modulate = [COL.neon_cyan, COL.neon_red, COL.neon_amber,
+		COL.neon_pink][house_idx % 4]
+	sign.outline_size = 10
+	sign.outline_modulate = sign.modulate.darkened(0.78)
+	if font:
+		sign.font = font
+	sign.position = Vector3(w * 0.08, h * 0.84, d / 2 + 0.20)
+	root.add_child(sign)
 	_add_box(_batch("neon"), Vector3(2.0, 0.045, 0.045),
 		Vector3(w * 0.08, h * 0.84 + 0.28, d / 2 + 0.14),
 		[COL.neon_cyan, COL.neon_red, COL.neon_amber, COL.neon_pink][house_idx % 4].darkened(0.2),
@@ -2938,12 +4262,38 @@ func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Colo
 		Vector3(-PI / 2, 0, 0), Vector3(w * 0.96, d * 0.96, 1))
 	roof_q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	facade_mats.append(roof_mat)
-	var roof_prop: String = ["roof_ac.webp", "roof_tank.webp", "roof_solar.webp", "roof_duct.webp", "roof_antenna.webp"][house_idx % 5]
-	_tex_quad(root, roof_prop, Vector2(1.35, 1.1), Vector3(w * 0.18, h + 0.85, -d * 0.16),
-		Vector3.ZERO, true)
+	# Issue #8 审计清除: 屋顶道具抠图面片改真几何 (空调/水箱/太阳能/风管轮换)
+	var rp := Vector3(w * 0.18, h + 0.28, -d * 0.16)
+	match house_idx % 4:
+		0: # 空调箱+风扇
+			_add_box(_batch("vc"), Vector3(0.95, 0.68, 0.70), rp + Vector3(0, 0.34, 0),
+				Color(0.42, 0.44, 0.42), Vector3.ZERO, root_xf)
+			_add_cyl(_batch("vc"), 0.24, 0.24, 0.06, rp + Vector3(0, 0.38, 0.37),
+				Color(0.10, 0.10, 0.10), 16, Vector3(PI / 2, 0, 0), Vector3.ONE, root_xf)
+		1: # 水箱筒+锥盖+支腿
+			_add_cyl(_batch("vc"), 0.48, 0.48, 0.95, rp + Vector3(0, 0.75, 0),
+				Color(0.36, 0.30, 0.26), 16, Vector3.ZERO, Vector3.ONE, root_xf)
+			_add_cyl(_batch("vc"), 0.06, 0.50, 0.30, rp + Vector3(0, 1.38, 0),
+				Color(0.30, 0.25, 0.21), 16, Vector3.ZERO, Vector3.ONE, root_xf)
+			for lx in [-0.34, 0.34]:
+				_add_box(_batch("vc"), Vector3(0.07, 0.32, 0.07),
+					rp + Vector3(lx, 0.16, 0), COL.metal.darkened(0.4),
+					Vector3.ZERO, root_xf)
+		2: # 太阳能斜板+支架
+			_add_box(_batch("vc"), Vector3(1.45, 0.05, 0.95), rp + Vector3(0, 0.45, 0),
+				Color(0.10, 0.16, 0.22), Vector3(0.42, 0, 0), root_xf)
+			for lx in [-0.60, 0.60]:
+				_add_box(_batch("vc"), Vector3(0.06, 0.55, 0.06),
+					rp + Vector3(lx, 0.27, -0.32), COL.metal.darkened(0.4),
+					Vector3.ZERO, root_xf)
+		_: # 风管弯头
+			_add_box(_batch("vc"), Vector3(0.55, 0.55, 1.15), rp + Vector3(0, 0.42, 0),
+				Color(0.38, 0.39, 0.38), Vector3.ZERO, root_xf)
+			_add_cyl(_batch("vc"), 0.20, 0.20, 0.55, rp + Vector3(0, 0.95, -0.35),
+				Color(0.34, 0.35, 0.34), 12, Vector3.ZERO, Vector3.ONE, root_xf)
 	occluders.append({"pos": pos + Vector3(0, h * 0.52, 0), "radius": maxf(w, d) * 0.78,
 		"half": Vector3(w * 0.5 + 0.25, h * 0.55, d * 0.5 + 0.25), "yaw": yaw,
-		"mats": facade_mats, "target_a": 1.0, "cur_a": 1.0})
+		"mats": facade_mats, "labels": [sign], "target_a": 1.0, "cur_a": 1.0})
 	_add_blob(_batch("blob"), Vector3(0, 0.055, 0), w * 0.72, d * 0.72, 0.30, root_xf)
 	# 烟囱烟（均衡档才开）
 	var smoke := CPUParticles3D.new()
@@ -2998,9 +4348,17 @@ func _gate_wall() -> void:
 	_neon_light(Vector3(0, 3.6, -11.2), Color(1.0, 0.35, 0.55), 0.55)
 	_add_box(_batch("vc"), Vector3(7.4, 0.42, 0.5), Vector3(0, 4.35, -12.5), COL.wood)
 	_add_box(_batch("vc"), Vector3(2.2, 0.62, 0.12), Vector3(0, 3.85, -12.2), COL.wood_dark)
-	_tex_quad_world("container_a.jpg", Vector2(6.4, 2.79), Vector3(-8.3, 1.4, -12.02), 0, false, 0.15)
-	_tex_quad_world("container_b.jpg", Vector2(6.4, 2.79), Vector3(8.3, 1.4, -12.02), 0, false, 0.15)
-	_tex_quad_world("sign_market.jpg", Vector2(3.4, 1.5), Vector3(5.6, 3.6, -11.95), 0, false, 0.55)
+	# Issue #8 审计清除: 集装箱/招牌整图不再贴城墙, 改波纹钢板几何肋+漆面版
+	for sx3 in [-1.0, 1.0]:
+		_add_box(_batch("vc"), Vector3(6.6, 2.25, 0.07),
+			Vector3(sx3 * 8.3, 1.28, -12.01),
+			Color(0.16, 0.22, 0.21) if sx3 < 0 else Color(0.24, 0.18, 0.14))
+		for i in 13:
+			_add_box(_batch("vc"), Vector3(0.13, 2.25, 0.09),
+				Vector3(sx3 * 8.3 - 3.0 + i * 0.5, 1.28, -11.97),
+				Color(0.20, 0.27, 0.26) if sx3 < 0 else Color(0.30, 0.22, 0.17))
+		_add_box(_batch("vc"), Vector3(6.6, 0.12, 0.10),
+			Vector3(sx3 * 8.3, 2.42, -11.97), Color(0.12, 0.13, 0.13))
 	var sign := Label3D.new()
 	sign.text = "余烬市集"
 	sign.font_size = 96
@@ -3475,7 +4833,7 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	# 构型姿态角本就是按此设计的：中段剑尖指喉斜上、上段过头后指、下段垂地前指。
 	# 刃口（剑局部 +X）映射到 hand -Z：中段刃口朝下前、竖劈时刃口领先朝劈砍方向，
 	# 格挡竖剑时刃口朝敌。显式基底避免欧拉角叠加歧义。
-	var hand := node3d(f.pron_r, Vector3(0, -0.075, 0.012)) # 挂旋前节点：tenouchi 滚转刃向
+	var hand := node3d(f.pron_r, _grip_pos(f.weapon)) # 挂旋前节点：tenouchi 滚转刃向
 	hand.transform.basis = _grip_basis(f.weapon)
 	f.sword = hand
 	f.sword_base_pos = hand.position
@@ -3509,10 +4867,15 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		_add_box(shm, Vector3(0.030, 0.030, 0.16), Vector3(0.085, 0, 0), Color(0.30, 0.20, 0.12)) # 中心握把（拳心）
 		_add_box(shm, Vector3(0.05, 0.04, 0.04), Vector3(0.062, 0, 0.07), Color(0.24, 0.17, 0.10)) # 握把支座
 		_add_box(shm, Vector3(0.05, 0.04, 0.04), Vector3(0.062, 0, -0.07), Color(0.24, 0.17, 0.10))
-		_part(shield, shm)
-		# 盾面 UV 圆盘分件：前盖平面 UV 展开盾图、侧环布料厚度边（盾正面 -X）
-		_uv_disc(shield, "wpn_shield_op.webp", 0.24, 0.24, 0.055,
-			Vector3(-0.045, 0, 0), Vector3(0, -PI / 2, 0), Color(0.72, 0.70, 0.68))
+		# Issue #10: 盾面整图圆盘取消, 改几何辐条/环带/凸脐 (分件 PBR 同武器)
+		for i in 6:
+			var ang2 := TAU * i / 6.0
+			_add_box(shm, Vector3(0.016, 0.30, 0.038),
+				Vector3(-0.038, cos(ang2) * 0.115, sin(ang2) * 0.115),
+				Color(0.72, 0.58, 0.30), Vector3(ang2, 0, 0))
+		_add_sphere(shm, 0.20, Vector3(-0.030, 0, 0), Color(0.17, 0.19, 0.22), 20,
+			Vector3.ZERO, Vector3(0.07, 1, 1))
+		_part_weapon(shield, shm)
 		var rim := TorusMesh.new() # 盾缘霓虹环（能量盾感）
 		rim.inner_radius = 0.234
 		rim.outer_radius = 0.244
@@ -3523,7 +4886,7 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		shield.visible = f.weapon == 3
 	# 左手匕首：与右手同构造（柄穿左掌心、正握基底刃沿手指朝前），
 	# 双匕首时显示；左手手指镜像已在手网格处理，握持与右手一致
-	var hand2 := node3d(f.pron_l, Vector3(0, -0.075, 0.012))
+	var hand2 := node3d(f.pron_l, _grip_pos(4))
 	hand2.transform.basis = _grip_basis(4)
 	f.dagger2 = hand2
 	f.dagger2_base_pos = hand2.position
@@ -3730,6 +5093,14 @@ func _update_weapon_carry(f: Fighter, delta: float) -> void:
 func _grip_basis(_weapon: int) -> Basis:
 	return Basis(Vector3(0, 0, -1), Vector3(0, -1, 0), Vector3(-1, 0, 0))
 
+## Issue #10 逐武器握点 (pron 局部): 掌心基准 (0,-0.075,0.012), 长柄武器
+## 右手靠护手握 (武器原点沿柄轴退向腕), 食指贴护手不留空档; 匕首掌心
+## 略靠柄尾防刃根顶指; 单手剑/长矛后手握柄中。左手握点见双手 IK along。
+func _grip_pos(weapon: int) -> Vector3:
+	var off: float = {0: 0.045, 1: 0.060, 2: 0.008, 3: 0.008, 4: -0.006,
+		5: 0.0}[weapon]
+	return Vector3(0, -0.075 + off, 0.012)
+
 ## 按武器重建右手武器网格：太刀/双手剑/单手剑/剑盾/匕首（短刃）/
 ## 长矛（长杆：右手后握为原点，杆尾 -Y、矛头 +Y，前手握 +0.38 处）。
 ## 武器 +Y 沿手指方向，刃口 +X 朝劈砍侧。
@@ -3744,6 +5115,11 @@ func _dagger_merger() -> Merger:
 	for i in 3:
 		_add_cyl(wm, 0.019, 0.019, 0.008, Vector3(0, -0.038 + i * 0.028, 0), Color(0.55, 0.16, 0.12), 8)
 	_add_box(wm, Vector3(0.088, 0.014, 0.028), Vector3(0, 0.042, 0), brass) # 小护手
+	_add_sphere(wm, 0.013, Vector3(0.046, 0.042, 0), brass, 8) # 护手端珠
+	_add_sphere(wm, 0.013, Vector3(-0.046, 0.042, 0), brass, 8)
+	_add_cyl(wm, 0.020, 0.020, 0.012, Vector3(0, 0.030, 0), brass, 10) # 柄首环
+	_add_box(wm, Vector3(0.012, 0.13, 0.012), Vector3(0, 0.125, 0),
+		Color(0.55, 0.58, 0.62)) # 刃面血槽
 	_add_box(wm, Vector3(0.040, 0.115, 0.010), Vector3(0, 0.107, 0), COL.metal) # 刃根段
 	_add_box(wm, Vector3(0.030, 0.075, 0.009), Vector3(0, 0.198, 0), COL.metal) # 刃中段收窄
 	_add_box(wm, Vector3(0.007, 0.165, 0.0105), Vector3(0.0145, 0.132, 0), Color(0.95, 0.97, 0.99))
@@ -3799,6 +5175,10 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			for i in 6:
 				_add_cyl(wm, 0.022, 0.022, 0.011, Vector3(0, -0.11 + i * 0.04, 0), Color(0.30, 0.26, 0.38), 8)
 			_add_cyl(wm, 0.055, 0.055, 0.014, Vector3(0, 0.125, 0), Color(0.25, 0.22, 0.20), 16) # 圆镡
+			_add_cyl(wm, 0.024, 0.028, 0.035, Vector3(0, 0.150, 0), brass, 10) # 镡上铜套
+			_add_cyl(wm, 0.023, 0.023, 0.016, Vector3(0, 0.105, 0), brass, 10) # 缘头
+			for my in [-0.07, 0.01]:
+				_add_sphere(wm, 0.009, Vector3(0, my, 0.019), brass, 8) # 目贯饰
 			for i in 5: # 五段弯刃：向刃口侧（+X）逐段弯，弧度肉眼可见
 				var u := float(i) / 5.0
 				var seg_y := 0.20 + i * 0.145
@@ -3817,6 +5197,11 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			for i in 5:
 				_add_cyl(wm, 0.024, 0.024, 0.012, Vector3(0, -0.13 + i * 0.055, 0), Color(0.32, 0.22, 0.13), 8)
 			_add_box(wm, Vector3(0.24, 0.030, 0.05), Vector3(0, 0.145, 0), brass)
+			_add_box(wm, Vector3(0.20, 0.022, 0.04), Vector3(0, 0.128, 0), brass,
+				Vector3(0, 0, 0.10)) # 护手下弯弧
+			_add_box(wm, Vector3(0.052, 0.16, 0.016), Vector3(0, 0.24, 0),
+				Color(0.42, 0.45, 0.48)) # 刃根钝段
+			_add_cyl(wm, 0.026, 0.026, 0.02, Vector3(0, -0.155, 0), brass, 10) # 柄尾环
 			_add_sphere(wm, 0.026, Vector3(0.125, 0.145, 0), brass, 8)
 			_add_sphere(wm, 0.026, Vector3(-0.125, 0.145, 0), brass, 8)
 			_add_box(wm, Vector3(0.062, 1.02, 0.014), Vector3(0, 0.67, 0), COL.metal)
@@ -3831,7 +5216,7 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			_add_cyl(wm, 0.020, 0.023, 2.02, Vector3(0, 0.42, 0), Color(0.16, 0.16, 0.18), 10) # 碳纤维杆
 			for i in 7: # 杆身缠纹/握持标记（前手区更密）
 				_add_cyl(wm, 0.024, 0.024, 0.014, Vector3(0, -0.42 + i * 0.24, 0), Color(0.28, 0.18, 0.10), 8)
-			_add_cyl(wm, 0.027, 0.027, 0.10, Vector3(0, 0.38, 0), Color(0.20, 0.13, 0.08), 8) # 前手握区
+			_add_cyl(wm, 0.027, 0.027, 0.12, Vector3(0, 0.26, 0), Color(0.20, 0.13, 0.08), 8) # 前手握区
 			_add_cyl(wm, 0.027, 0.027, 0.10, Vector3(0, 0.0, 0), Color(0.20, 0.13, 0.08), 8) # 后手握区
 			_add_sphere(wm, 0.030, Vector3(0, -0.60, 0), brass, 10) # 杆尾镦
 			_add_cyl(wm, 0.035, 0.016, 0.16, Vector3(0, 1.34, 0), Color(0.62, 0.14, 0.10), 10) # 红缨
@@ -3840,6 +5225,8 @@ func _build_weapon_mesh(f: Fighter) -> void:
 				_add_cyl(wm, 0.004, 0.010, 0.20, Vector3(cos(ang) * 0.028, 1.30, sin(ang) * 0.028),
 					Color(0.70, 0.18, 0.12), 5, Vector3(sin(ang) * 0.35, 0, cos(ang) * 0.35))
 			_add_cyl(wm, 0.030, 0.030, 0.05, Vector3(0, 1.44, 0), brass, 10) # 套筒
+			_add_cyl(wm, 0.033, 0.033, 0.014, Vector3(0, 1.415, 0), brass, 10)
+			_add_cyl(wm, 0.033, 0.033, 0.014, Vector3(0, 1.465, 0), brass, 10)
 			_add_box(wm, Vector3(0.052, 0.24, 0.012), Vector3(0, 1.58, 0), COL.metal)
 			_add_box(wm, Vector3(0.009, 0.22, 0.014), Vector3(0.023, 1.58, 0), Color(0.95, 0.97, 0.99))
 			_add_cyl(wm, 0.001, 0.026, 0.13, Vector3(0, 1.755, 0), COL.metal, 4, Vector3(0, PI / 4, 0), Vector3(1, 1, 0.28))
@@ -3850,6 +5237,16 @@ func _build_weapon_mesh(f: Fighter) -> void:
 			for i in 3:
 				_add_cyl(wm, 0.023, 0.023, 0.011, Vector3(0, -0.045 + i * 0.04, 0), Color(0.32, 0.22, 0.13), 8)
 			_add_box(wm, Vector3(0.19, 0.026, 0.042), Vector3(0, 0.065, 0), brass)
+			_add_sphere(wm, 0.020, Vector3(0.098, 0.065, 0), brass, 8) # 护手端珠
+			_add_sphere(wm, 0.020, Vector3(-0.098, 0.065, 0), brass, 8)
+			if f.weapon == 2: # 西洋剑笼手: 指环+拳弓 (几何条, 非贴图)
+				_add_cyl(wm, 0.007, 0.007, 0.11, Vector3(0.055, 0.005, 0.045),
+					brass, 6, Vector3(0.5, 0, 0.35))
+				_add_cyl(wm, 0.007, 0.007, 0.11, Vector3(-0.055, 0.005, 0.045),
+					brass, 6, Vector3(0.5, 0, -0.35))
+				_add_cyl(wm, 0.008, 0.008, 0.13, Vector3(0, -0.015, 0.075),
+					brass, 6, Vector3(0, 0, PI / 2))
+				_add_cyl(wm, 0.030, 0.038, 0.025, Vector3(0, 0.082, 0), brass, 12) # 剑格杯座
 			_add_box(wm, Vector3(0.055, 0.72, 0.013), Vector3(0, 0.44, 0), COL.metal)
 			_add_box(wm, Vector3(0.010, 0.68, 0.015), Vector3(0.025, 0.44, 0), Color(0.92, 0.95, 0.98))
 			_add_box(wm, Vector3(0.012, 0.60, 0.014), Vector3(-0.004, 0.40, 0), Color(0.55, 0.58, 0.62))
@@ -3905,7 +5302,7 @@ func _set_weapon(f: Fighter, w: int, announce: bool) -> void:
 	f.combo_kind = ""
 	if f.sword: # 切武器复位旋刀偏移 + 正握基底（匕首刃朝前指敌）
 		f.sword_base_basis = _grip_basis(f.weapon)
-		f.sword_base_pos = Vector3(0, -0.075, 0.012) # 柄穿拳心
+		f.sword_base_pos = _grip_pos(f.weapon) # 逐武器握点, 柄穿拳心
 		_refresh_carry_mounts(f) # 新武器收纳位置（背/腰）随类型更新
 	var want_reverse := false # 匕首正握：正常指序（食指靠护手）
 	if f.pron_r and want_reverse != f.hand_r_reverse:
@@ -4699,7 +6096,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 			if speed > 0.8:
 				var rel: float = (f.foot_plant[i] - pos).dot(vel_dir)
 				if rel < -0.05:
-					var run_k := 0.55 if f.state == "move" and speed > 2.0 else 0.38
+					var run_k := 0.55 if f.state == "move" and speed > 2.0 else 0.30
 					ankle_ys[i] += minf((-rel - 0.05) * run_k,
 						0.17 if f.state == "move" and speed > 2.0 else 0.13)
 	if f.weapon == 2 and f.state == "combat":
@@ -5201,13 +6598,20 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		var tk := tu * tu * (3.0 - 2.0 * tu)
 		for key in p:
 			if f.trans_from.has(key):
-				p[key] = lerpf(float(f.trans_from[key]), float(p[key]), tk)
+				if key in ["pry", "ply"]: # 旋前角走最短弧, 防跨±π腕翻转
+					p[key] = float(f.trans_from[key]) + angle_difference(
+						float(f.trans_from[key]), float(p[key])) * tk
+				else:
+					p[key] = lerpf(float(f.trans_from[key]), float(p[key]), tk)
 		rate = maxf(rate, 20.0) # 紧跟混合目标, 过渡时长由 tk 决定
 	# ---- 平滑应用
 	var w := clampf(rate * delta, 0.0, 1.0)
 	for key in p:
 		var cur: float = f.pose_cur.get(key, p[key])
-		f.pose_cur[key] = lerpf(cur, float(p[key]), w)
+		if key in ["pry", "ply"]:
+			f.pose_cur[key] = cur + angle_difference(cur, float(p[key])) * w
+		else:
+			f.pose_cur[key] = lerpf(cur, float(p[key]), w)
 	if moving: # 摆臂加速跟随双脚相位，防平滑滞后破坏反相协调
 		for key in ["alx", "arx", "flx", "frx"]:
 			f.pose_cur[key] = lerpf(float(f.pose_cur[key]), float(p[key]), 0.55)
@@ -5244,12 +6648,12 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	if two_hand and fighting and f.draw_k > 0.85 and f.recover_t <= 0.0 \
 			and not (f.attack_t >= 0.0 and f.act_kind in ["kick", "wild"]) \
 			and not (f.react_t >= 0.0 and f.react_kind in ["hit", "stumble", "dodge"]):
-		var along := -0.105 if f.weapon == 0 else (-0.12 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.38)) # Issue #10: 左掌落在可用柄区内 (旧 -0.17/-0.20 落出柄尾外悬空)
+		var along := -0.105 if f.weapon == 0 else (-0.12 if f.weapon == 1 else (-0.085 if f.weapon == 2 else 0.24)) # Issue #10: 左掌落在可用柄区内 (旧 -0.17/-0.20 落出柄尾外悬空)
 		if f.weapon == 5 and f.attack_t >= 0.0:
 			# 长矛突刺：后手送杆，杆身在前手掌中滑动，前手相对握点后移
 			var aa := clampf(f.attack_t / maxf(f.act_dur, 0.01), 0.0, 1.0)
 			var slide := sin(clampf((aa - 0.30) / 0.34, 0.0, 1.0) * PI)
-			along = lerpf(0.38, 0.26, slide) if f.act_kind in ["spear_thrust", "spear_lanna", "spear_ring", "spear_return"] else 0.38
+			along = lerpf(0.24, 0.16, slide) if f.act_kind in ["spear_thrust", "spear_lanna", "spear_ring", "spear_return"] else 0.38
 		if f.kamae == 2 and f.attack_t < 0.0 and f.weapon == 0:
 			along += 0.035 # 下段手位低、左臂够不到柄尾，握距收窄贴柄优先
 		var target: Vector3 = f.sword.global_position \
@@ -5280,7 +6684,7 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			tr_f.basis = _leg_basis_from_dir(fore_u)
 			f.fore_l.transform = tr_f
 		else:
-			for _it in 9:
+			for _it in 16:
 				var palm: Vector3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
 				if palm.distance_to(target) < 0.004:
 					break
@@ -5301,21 +6705,39 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		f.pose_cur["alx"] = f.arm_l.rotation.x
 		f.pose_cur["alz"] = f.arm_l.rotation.z
 		f.pose_cur["flx"] = f.fore_l.rotation.x
-	# 双匕旋刀炫技：前手小刀离掌悬空翻转再接住（架势3左前旋左匕，
-	# 其余旋右匕），腰手仍收腰蓄势；落回拳中仍正握刃朝敌
+	# 双匕转刀 (Hao 改定): 手腕带动+手指松开拨动再重握, 非悬空自转。
+	# 刀始终贴掌 (位移<=3.5cm), 腕屈伸/旋前先行, 刀绕食指支点翻一圈,
+	# 指节松紧由 visual_adapter 按同一 fu 曲线驱动 (松-拨-重握)。
 	if f.weapon == 4 and f.flourish_t >= 0.0 and fighting and f.draw_k > 0.9:
 		var fu := clampf(1.0 - f.flourish_t / 0.68, 0.0, 1.0)
-		var hover := sin(fu * PI)
 		var spin_left := f.kamae == 3
-		var pron: Node3D = f.pron_l if spin_left else f.pron_r
 		var blade: Node3D = f.dagger2 if spin_left else f.sword
 		var bpos: Vector3 = f.dagger2_base_pos if spin_left else f.sword_base_pos
 		var bbasis: Basis = f.dagger2_base_basis if spin_left else f.sword_base_basis
-		var up_local: Vector3 = pron.global_transform.basis.inverse() * Vector3.UP
-		blade.position = bpos + up_local * (0.24 * hover) \
-			+ Vector3(0.020 * sin(fu * TAU), 0.0, 0.0)
-		blade.transform.basis = bbasis * Basis(Vector3.RIGHT, fu * TAU * 2.0) \
-			* Basis(Vector3.BACK, sin(fu * PI) * 0.55)
+		# 角度曲线: 松指后摆 0-0.18, 腕拨快翻 0.18-0.78, 接住收稳 0.78-1
+		var ang: float
+		if fu < 0.18:
+			var u0 := fu / 0.18
+			ang = -0.42 * (u0 * u0 * (3.0 - 2.0 * u0))
+		elif fu < 0.78:
+			var u1 := (fu - 0.18) / 0.60
+			ang = -0.42 + (TAU + 0.42) * (u1 * u1 * (3.0 - 2.0 * u1))
+		else:
+			var u2 := (fu - 0.78) / 0.22
+			ang = TAU + 0.10 * sin(u2 * PI) * (1.0 - u2) # 接住微震收稳
+		var lift := sin(clampf((fu - 0.10) / 0.80, 0.0, 1.0) * PI)
+		blade.position = bpos + Vector3(0.0, -0.018 * lift, 0.030 * lift)
+		blade.transform.basis = bbasis * Basis(Vector3.RIGHT, ang)
+		# 手腕带动: 腕屈伸 + 前臂旋前先于刀身 (相位提前), 肘微抬
+		var wrist := sin(clampf(fu * 1.15, 0.0, 1.0) * PI)
+		if spin_left:
+			f.hand_l.rotation.x += -0.52 * wrist
+			f.pron_l.rotation.y += 0.38 * wrist
+			f.fore_l.rotation.x += -0.10 * wrist
+		else:
+			f.hand_r.rotation.x += -0.52 * wrist
+			f.pron_r.rotation.y += -0.38 * wrist
+			f.fore_r.rotation.x += -0.10 * wrist
 	elif f.sword and f.weapon == 4 and f.draw_k > 0.9:
 		f.sword.position = f.sword_base_pos
 		f.sword.transform.basis = f.sword_base_basis
@@ -5326,7 +6748,7 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		var palm_r: Vector3 = f.pron_r.global_transform * Vector3(0, -0.075, 0.012)
 		var palm_l: Vector3 = f.pron_l.global_transform * Vector3(0, -0.075, 0.012)
 		var grip_d := palm_r.distance_to(palm_l)
-		var grip_target: Vector3 = f.sword.global_position + f.sword.global_transform.basis.y.normalized() * 0.38
+		var grip_target: Vector3 = f.sword.global_position + f.sword.global_transform.basis.y.normalized() * 0.24
 		if palm_l.distance_to(grip_target) > spear_grip_target_max:
 			spear_grip_target_max = palm_l.distance_to(grip_target)
 			if demo:
@@ -9339,7 +10761,7 @@ func _process(delta: float) -> void:
 	# 命中顿帧是打击感效果不是速度档，按当前倍速比例短暂压低。
 	# 内部演示（非玩家档位）除倍速演示外用 2.5 加速录制；跑步/匕首/走位演示真实速度。
 	var base_scale: float = GAME_SPEEDS[game_speed_idx] if (repos_demo or not demo) \
-		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo) else 2.5)
+		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo or buildings_demo or grip_audit_demo) else 2.5)
 	if hitstop_until_msec > 0 and Time.get_ticks_msec() < hitstop_until_msec:
 		Engine.time_scale = base_scale * (0.20 if demo and not repos_demo else 0.08)
 	else:
@@ -9534,7 +10956,11 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if idle_demo:
+		if grip_audit_demo:
+			_grip_audit_demo(delta)
+		elif buildings_demo:
+			_buildings_demo(delta)
+		elif idle_demo:
 			_idle_demo(delta)
 		elif nav_demo:
 			_nav_demo(delta)
