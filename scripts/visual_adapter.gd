@@ -73,6 +73,18 @@ const GRAB_BONE := {
 	"rup": "LeftUpLeg", "rleg": "LeftLeg", "rfoot": "LeftFoot",
 }
 const GRAB_HAND_CALIB := Basis(Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1))
+# Astronaut (Quaternius Ultimate Space Kit CC0, Hao 选新模型#6 主角):
+# 完整蒙皮宇航服+手指骨, 骨架空间 z上/y前/x解剖左, CharacterArmature
+# scale100; inst 转 Y180 使面罩朝角色空间 +Z、解剖 L 落游戏左(-X)。
+# 游戏左=解剖 R / 游戏右=解剖 L (同 rocket/grab 侧别约定)。
+# Foot 骨挂 Root 非小腿子骨; 手骨局部 +Y=手指 +X=拇指侧(L) -Z=掌心。
+const ASTRO_BONE := {
+	"hips": "Hips", "spine": "Abdomen", "chest": "Chest", "head": "Head",
+	"larm": "UpperArm.R", "lfore": "LowerArm.R", "lhand": "Wrist.R",
+	"rarm": "UpperArm.L", "rfore": "LowerArm.L", "rhand": "Wrist.L",
+	"lup": "UpperLeg.R", "lleg": "LowerLeg.R", "lfoot": "Foot.R",
+	"rup": "UpperLeg.L", "rleg": "LowerLeg.L", "rfoot": "Foot.L",
+}
 const GRAB_MODELS := {
 	"grab_cyber": "cyberpunk-character-grip",
 	"grab_rogue": "hooded-rogue-grip",
@@ -119,6 +131,7 @@ var body_type := "male"
 var bone_map: Dictionary = BONE
 var is_rocket := false
 var is_grab := false
+var is_astro := false
 var equip_set := 0
 var part_nodes := {} # 部位名 -> MeshInstance3D (装备更换显隐/材质)
 var hair_nodes: Array = []
@@ -126,7 +139,7 @@ var role_head_nodes: Array = []
 var finger_idx := {} # Issue #10: "index1-1" 等 -> bone idx
 var finger_axis := {} # Issue #10: bone idx -> rest 局部 flex_axis (逐关节缓存)
 var faction := "town" # legion/barbarian/town, 由 team 派发不按 body_type
-var grip_cur := Vector2(0.25, 0.25) # 左右手当前握紧度 (平滑) # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
+var grip_cur := Vector2(1.0, 1.0) # 左右手当前握紧度: Hao 定版全时握拳 (待机/战斗) # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
 var blend_mesh: MeshInstance3D # grab2 手部开合 morph 所在网格 (无则 null)
 var grip_blend_idx := {} # "Grip_L"/"Grip_R" -> blend shape 索引 (遍历名字找, 不写死)
 var hand_snap := [Vector3.ZERO, Vector3.ZERO] # grab2 左右手柄校准偏移 (世界, 上帧已施加量)
@@ -405,18 +418,21 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	body_type = body if body != "" else "v3male"
 	# Hao 选历届排列#4: 全员 V3 人体 Body_v3male.glb 真实加载,
 	# 不再把 v3male 映射成 male/female 几何体。旧 grab/v4 键仍映射回退。
-	if body_type in ["grab_rogue", "grab_cyber", "v4male"]:
-		body_type = "female" if role == "npc" else "male"
-	elif ROCKET_MODELS.has(body_type) or body_type in ["male", "female", "strong"]:
-		body_type = "v3male" # 全员统一 V3, 不再分几何体型
+	# Issue #11: 现有人物保持全员 V3, 不要宇航员/rocket/grab/旧体型。
+	# 任何传入 body 一律锁定 v3male (Web 导出亦排除那些模型, 防冲突)。
+	body_type = "v3male"
 	is_grab = GRAB_MODELS.has(body_type)
-	is_rocket = ROCKET_MODELS.has(body_type) or is_grab
-	bone_map = GRAB_BONE if is_grab else (ROCKET_BONE if is_rocket else BONE)
-	var model_path: String = "res://assets/models/grab3d/" + str(GRAB_MODELS[body_type]) + ".glb" if is_grab \
+	is_astro = body_type == "astro"
+	is_rocket = ROCKET_MODELS.has(body_type) or is_grab or is_astro
+	bone_map = ASTRO_BONE if is_astro else (GRAB_BONE if is_grab else (ROCKET_BONE if is_rocket else BONE))
+	var model_path: String = "res://assets/models/astro/Astronaut.glb" if is_astro \
+		else ("res://assets/models/grab3d/" + str(GRAB_MODELS[body_type]) + ".glb" if is_grab \
 		else ("res://assets/models/rocketbox/" + str(ROCKET_MODELS[body_type]) + ".glb" \
-		if is_rocket else "res://assets/models/Body_" + body_type + ".glb")
+		if is_rocket else "res://assets/models/Body_" + body_type + ".glb"))
 	print("[visual] role=", role, " body=", body_type, " model=", model_path)
 	var inst: Node3D = load(model_path).instantiate()
+	if is_astro:
+		inst.rotation.y = PI # 面罩朝角色 +Z, 解剖 L 落游戏左
 	add_child(inst)
 	sk = inst.find_child("Skeleton3D", true, false)
 	var ap: AnimationPlayer = inst.find_child("AnimationPlayer", true, false)
@@ -439,7 +455,14 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 			m2.visible = false # 小件减 draw call (游戏距离不可见), 剪影件保留
 			continue
 		var em := null if is_rocket else _equip_material(m2.name)
-		if is_rocket:
+		if is_astro and m2.mesh:
+			# Hao: 宇航员黑色配色 + 电子霓虹。按源材质名逐面换黑甲,
+			# Accent(皮肤/饰条)压成深古铜带微青辉, Grey(头盔线缆)青霓虹。
+			for si in m2.mesh.get_surface_count():
+				var src_m: Material = m2.mesh.surface_get_material(si)
+				var sname: String = src_m.resource_name if src_m else ""
+				m2.set_surface_override_material(si, _astro_mat(sname))
+		elif is_rocket:
 			pass # 现成模型保留源材质/贴图, 不套旧 atlas/PBR 覆盖
 		elif em:
 			m2.material_override = em
@@ -465,7 +488,18 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	# 骨骼映射与 rest 姿态
 	for k in bone_map:
 		idx[k] = sk.find_bone(bone_map[k])
-	if is_rocket and not is_grab:
+	if is_astro:
+		# 游戏左=解剖 R / 游戏右=解剖 L; Index1=掌段(腕->指根 15cm)
+		# 不弯, 可弯指节 Index2/3/4; 拇指 Thumb2/3
+		for gside in ["-1", "1"]:
+			var aside := "R" if gside == "-1" else "L"
+			for fname in ["Index", "Middle", "Ring", "Pinky"]:
+				for i in [1, 2, 3]:
+					finger_idx[fname.to_lower() + str(i) + gside] = \
+						sk.find_bone(fname + str(i + 1) + "." + aside)
+			finger_idx["thumb1" + gside] = sk.find_bone("Thumb2." + aside)
+			finger_idx["thumb2" + gside] = sk.find_bone("Thumb3." + aside)
+	elif is_rocket and not is_grab:
 		# 游戏左(-X)=解剖 R, 游戏右(+X)=解剖 L; Finger0=拇指
 		# 1=食指 2=中指 3=无名指 4=小指, 后缀 1/2=中/末节
 		var rmap := {"index": "1", "middle": "2", "ring": "3", "pinky": "4"}
@@ -492,8 +526,11 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 		_cache_finger_axes()
 	for k in bone_map:
 		var child: String = CHILD[k]
-		if child != "" and idx[child] >= 0:
+		if child != "" and idx[child] >= 0 and sk.get_bone_parent(idx[child]) == idx[k]:
 			seg_local[k] = sk.get_bone_rest(idx[child]).origin.normalized()
+		elif sk.get_bone_children(idx[k]).size() > 0:
+			# CHILD 非真子骨 (astro Foot 挂 Root): 用首个真子骨段向
+			seg_local[k] = sk.get_bone_rest(sk.get_bone_children(idx[k])[0]).origin.normalized()
 		else:
 			seg_local[k] = Vector3(0, 1, 0)
 	order = bone_map.keys()
@@ -502,6 +539,8 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	hips_rest_pos = sk.get_bone_rest(idx["hips"]).origin
 	inst.scale = Vector3.ONE # 体型差异在独立模型内, 不缩放 (IK 坐标空间根修)
 	_add_role_accessories()
+	if is_astro:
+		_add_astro_neon()
 	if body_type == "v3male":
 		_add_lowfix_covers()
 	# 默认套装突出体型辨识: 女轻装露脸发 / 强壮重甲 / 标准男标准甲
@@ -522,7 +561,9 @@ func _cache_finger_axes() -> void:
 		origins[i] = (origins[par] + _rest_global(par) * sk.get_bone_rest(i).origin) if par >= 0 else sk.get_bone_rest(i).origin
 	for gside in ["-1", "1"]:
 		var hand: int = idx["lhand" if gside == "-1" else "rhand"]
-		var palm: Vector3 = (_rest_global(hand) * Vector3(0, -1, 0)).normalized()
+		# rocket 掌心=手骨局部 -Y; astro 掌心=手骨局部 -Z (拇指侧实测)
+		var palm: Vector3 = (_rest_global(hand) *
+			(Vector3(0, 0, -1) if is_astro else Vector3(0, -1, 0))).normalized()
 		for fname in ["index", "middle", "ring", "pinky"]:
 			var prev_dir := Vector3.ZERO
 			for i in [1, 2, 3]:
@@ -548,6 +589,90 @@ func _cache_finger_axes() -> void:
 			if ax2.length() < 0.05: ax2 = dir2.cross(palm)
 			finger_axis[bi2] = (_rest_global(bi2).inverse() * ax2.normalized()).normalized()
 	print("[finger-axis] cached=", finger_axis.size(), " sample=", finger_axis.get(finger_idx.get("index11", -1), Vector3.ZERO))
+
+## 宇航员黑色配色材质 (Hao 定): 黑甲为主, 青色电子霓虹点缀。
+## 源材质: Light=白甲 / Main=蓝甲 / MainDark=深甲 / Accent=皮肤+橙饰条
+## Grey=头盔线缆耳罩。全部压黑, Accent/Grey 带青色自发光。
+func _astro_mat(sname: String) -> Material:
+	var key := "astro|" + sname
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	match sname:
+		"SciFi_Light":
+			m.albedo_color = Color(0.035, 0.040, 0.052) # 黑甲亮面
+			m.metallic = 0.65
+			m.roughness = 0.34
+		"SciFi_Main":
+			m.albedo_color = Color(0.020, 0.028, 0.040) # 黑蓝甲
+			m.metallic = 0.55
+			m.roughness = 0.42
+			m.emission_enabled = true
+			m.emission = Color(0.05, 0.75, 0.90)
+			m.emission_energy_multiplier = 0.04 # 甲面电子微辉
+		"SciFi_MainDark":
+			m.albedo_color = Color(0.012, 0.014, 0.020) # 纯黑内衬
+			m.metallic = 0.40
+			m.roughness = 0.55
+		"SciFi_Light_Accent":
+			m.albedo_color = Color(0.045, 0.038, 0.034) # 深古铜皮肤/手套/饰条
+			m.metallic = 0.25
+			m.roughness = 0.60
+			m.emission_enabled = true
+			m.emission = Color(0.05, 0.80, 0.95)
+			m.emission_energy_multiplier = 0.06 # 饰条电子辉光
+		"Grey":
+			m.albedo_color = Color(0.015, 0.020, 0.028) # 头盔线缆黑
+			m.metallic = 0.50
+			m.roughness = 0.40
+			m.emission_enabled = true
+			m.emission = Color(0.05, 0.85, 1.0)
+			m.emission_energy_multiplier = 0.18 # 线缆霓虹
+		_:
+			m.albedo_color = Color(0.025, 0.030, 0.040)
+			m.metallic = 0.55
+			m.roughness = 0.45
+	_mat_cache[key] = m
+	return m
+
+## 宇航员霓虹灯带: 眼部横条 + 胸口横/竖条 + 背包条 + 腰条。
+## 骨骼空间 y上/z后/x侧; 偏移/尺寸以米计, 除以骨架单位
+## (CharacterArmature scale100) 落到骨局部, 朝向经 rest_global 逆转。
+func _add_astro_neon() -> void:
+	# setup 时不在树内 global_transform 不可用; 由头骨 rest 高度反推单位
+	# (头骨原点约 1.56m: 骨骼空间为米则 unit=1, 为 1/100 米则 unit=100)
+	var head_h: float = sk.get_bone_global_rest(idx["head"]).origin.length()
+	var unit: float = 100.0 if head_h < 0.1 else 1.0
+	print("[astro-neon] head_rest_h=", head_h, " unit=", unit)
+	var neon := StandardMaterial3D.new()
+	neon.albedo_color = Color(0.05, 0.85, 1.0)
+	neon.emission_enabled = true
+	neon.emission = Color(0.05, 0.85, 1.0)
+	neon.emission_energy_multiplier = 2.6
+	neon.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var strip := func(bone_key: String, off: Vector3, size: Vector3) -> void:
+		var att := BoneAttachment3D.new()
+		att.bone_name = bone_map[bone_key]
+		sk.add_child(att)
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = neon
+		var rg: Basis = rest_global[idx[bone_key]]
+		mi.transform = Transform3D(
+			rg.inverse().scaled(Vector3.ONE / unit),
+			rg.inverse() * off / unit)
+		att.add_child(mi)
+	# Godot 骨骼空间 y上/z后/x侧 (glTF Y-up); 正面 z-, 背面 z+ (实测)
+	# 眼部机械横条 (头骨原点约下颌, 眼高 +0.105, 面前 z-0.105)
+	strip.call("head", Vector3(0, 0.085, -0.145), Vector3(0.150, 0.028, 0.024))
+	# 胸口横条 + 中央竖条 + 背包横条
+	strip.call("chest", Vector3(0, 0.055, -0.180), Vector3(0.200, 0.026, 0.018))
+	strip.call("chest", Vector3(0, -0.045, -0.185), Vector3(0.030, 0.170, 0.018))
+	strip.call("chest", Vector3(0, 0.040, 0.175), Vector3(0.170, 0.026, 0.018))
+	# 腰部横条
+	strip.call("hips", Vector3(0, 0.030, -0.160), Vector3(0.180, 0.024, 0.018))
 
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
 ## NPC 兜帽+背包卷。低面数共享材质, 远距离靠剪影辨认势力。
@@ -588,8 +713,8 @@ func _add_role_accessories() -> void:
 		fm2.emission = fac2
 		fm2.emission_energy_multiplier = 0.35
 		mk.call(chest_att, box, fm2, Vector3(0.12, 0.18, 0.15), Vector3.ZERO, Vector3(0.07, 0.045, 0.014))
-	elif is_grab:
-		pass # cm 骨架缩放下旗贴不可见, 势力靠脚环; 不加盒子配件
+	elif is_grab or is_astro:
+		pass # cm/百倍骨架缩放下旗贴尺寸失真, 势力靠脚环; 不加盒子配件
 	elif is_rocket:
 		# 势力小旗贴按 team/faction (不按 body_type, 换模型不变色):
 		# 蓝=军团 红=蛮族 城镇中立无贴
@@ -673,48 +798,139 @@ func _add_lowfix_covers() -> void:
 	neon.albedo_color = neon_col
 	neon.emission_enabled = true; neon.emission = neon_col
 	neon.emission_energy_multiplier = 2.2
-	mk.call(head_a, box, visor_mat, Vector3(0, 0.090, 0.118),
-		Vector3(-0.06, 0, 0), Vector3(0.132, 0.032, 0.026))
-	mk.call(head_a, box, neon, Vector3(0, 0.090, 0.133),
-		Vector3(-0.06, 0, 0), Vector3(0.116, 0.009, 0.006))
+	# 眼罩整体前移并做三段弧面: 中央罩体离开鼻梁/面部蒙皮,
+	# 两侧斜面回接绑带, 避免平直横条中段被脸吞没
+	mk.call(head_a, box, visor_mat, Vector3(0, 0.090, 0.150),
+		Vector3(-0.06, 0, 0), Vector3(0.104, 0.034, 0.030))
+	mk.call(head_a, box, neon, Vector3(0, 0.090, 0.167),
+		Vector3(-0.06, 0, 0), Vector3(0.092, 0.010, 0.007))
 	for vside in [-1.0, 1.0]:
-		mk.call(head_a, box, visor_mat, Vector3(vside * 0.072, 0.092, 0.055),
-			Vector3(0, vside * 0.5, 0), Vector3(0.02, 0.02, 0.11))
+		mk.call(head_a, box, visor_mat, Vector3(vside * 0.060, 0.091, 0.139),
+			Vector3(-0.06, vside * 0.42, 0), Vector3(0.045, 0.032, 0.026))
+		mk.call(head_a, box, neon, Vector3(vside * 0.060, 0.091, 0.154),
+			Vector3(-0.06, vside * 0.42, 0), Vector3(0.036, 0.009, 0.006))
+		mk.call(head_a, box, visor_mat, Vector3(vside * 0.080, 0.092, 0.083),
+			Vector3(0, vside * 0.5, 0), Vector3(0.02, 0.02, 0.13))
 	for side in [-1.0, 1.0]:
 		var sfx := "l" if side < 0.0 else "r"
 		# 护肩: 斜面圆顶压住肩尖, 外缘下垂随上臂走
 		var arm_a: BoneAttachment3D = att.call(sfx + "arm")
-		mk.call(arm_a, sph, cloth_dark, Vector3(side * 0.038, 0.012, 0),
-			Vector3(0, 0, -side * 0.38), Vector3(0.23, 0.12, 0.20))
-		mk.call(arm_a, cyl, cloth_dark, Vector3(side * 0.018, -0.075, 0),
-			Vector3(0, 0, side * 0.13), Vector3(0.165, 0.17, 0.165))
-		# 肘垫遮肘关节黑缝 + 袖口遮腕缝
+		mk.call(arm_a, sph, cloth_dark, Vector3(side * 0.030, 0.012, 0),
+			Vector3(0, 0, -side * 0.38), Vector3(0.27, 0.16, 0.24))
+		# 上臂整段袖筒: 旧版仅 0.17 长, 肘上整段黑关节暴露 (右手尤甚);
+		# 现覆盖肩到肘下 (段长 0.30), 与前臂袖筒双层重叠无缝
+		mk.call(arm_a, cyl, cloth_dark, Vector3(side * 0.010, -0.145, 0),
+			Vector3(0, 0, side * 0.05), Vector3(0.180, 0.35, 0.180))
+		mk.call(arm_a, sph, cloth_dark, Vector3(0, -0.295, -0.008),
+			Vector3.ZERO, Vector3(0.150, 0.150, 0.150))
+		# 肘/前臂全包裹袖筒 (参考左手连续蒙皮): 右肘黑关节不再暴露
+		# 袖筒随前臂骨整段覆盖肘到腕, 肘窝加圆包, 袖口遮腕缝
 		var fore_a: BoneAttachment3D = att.call(sfx + "fore")
-		mk.call(fore_a, sph, leather, Vector3(0, 0.005, -0.038),
-			Vector3(0.2, 0, 0), Vector3(0.095, 0.11, 0.06))
-		mk.call(fore_a, cyl, strap, Vector3(side * 0.024, -0.222, 0),
-			Vector3(0, 0, side * 0.11), Vector3(0.112, 0.10, 0.112))
+		mk.call(fore_a, cyl, cloth_dark, Vector3(side * 0.008, -0.110, 0),
+			Vector3(0, 0, side * 0.04), Vector3(0.132, 0.34, 0.132))
+		mk.call(fore_a, sph, cloth_dark, Vector3(0, 0.012, -0.012),
+			Vector3(0.2, 0, 0), Vector3(0.142, 0.150, 0.142))
+		mk.call(fore_a, sph, leather, Vector3(0, 0.005, -0.050),
+			Vector3(0.2, 0, 0), Vector3(0.118, 0.135, 0.080))
+		# 腕套只盖腕关节, 下缘止于掌根前; 旧版伸到指根并与拳套
+		# 叠成黑球吞没手指。手背小盖片只压掌根, 卷曲手指外露可见
+		mk.call(fore_a, cyl, strap, Vector3(side * 0.016, -0.208, 0),
+			Vector3(0, 0, side * 0.07), Vector3(0.126, 0.105, 0.126))
+		var hand_a: BoneAttachment3D = att.call(sfx + "hand")
+		mk.call(hand_a, sph, leather, Vector3(0, 0.012, -0.018),
+			Vector3.ZERO, Vector3(0.096, 0.088, 0.082))
 		# 膝垫 + 靴口遮靴筒缝
 		var shin_a: BoneAttachment3D = att.call(sfx + "leg")
 		mk.call(shin_a, sph, leather, Vector3(0, -0.055, 0.052),
 			Vector3(0.15, 0, 0), Vector3(0.115, 0.14, 0.065))
 		mk.call(shin_a, cyl, strap, Vector3(0, -0.335, 0.002),
 			Vector3.ZERO, Vector3(0.135, 0.095, 0.135))
-	# 胯: 腰封 + 前后侧垂片遮髋缝
-	var hips_a: BoneAttachment3D = att.call("hips")
-	mk.call(hips_a, cyl, cloth_dark, Vector3(0, 0.085, 0.008),
-		Vector3.ZERO, Vector3(0.355, 0.19, 0.255))
-	mk.call(hips_a, cyl, strap, Vector3(0, 0.112, 0.008),
-		Vector3.ZERO, Vector3(0.335, 0.072, 0.235))
-	mk.call(hips_a, box, steel, Vector3(0, 0.112, 0.126),
-		Vector3.ZERO, Vector3(0.072, 0.050, 0.018))
-	mk.call(hips_a, box, cloth_dark, Vector3(0, 0.005, 0.108),
-		Vector3(0.13, 0, 0), Vector3(0.22, 0.20, 0.016))
-	mk.call(hips_a, box, cloth_dark, Vector3(0, 0.005, -0.108),
-		Vector3(-0.13, 0, 0), Vector3(0.22, 0.20, 0.016))
+	# 深蓝兜帽 + 深蓝破旧披风 (软布褶皱网格, 破边下摆) + 绑腿
+	var deep_blue: StandardMaterial3D = detail_mat("wrap").duplicate()
+	deep_blue.albedo_color = Color(0.16, 0.26, 0.58) # 深蓝做旧布纹
+	deep_blue.roughness = 0.98
+	deep_blue.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var deep_blue2: StandardMaterial3D = detail_mat("wrap").duplicate()
+	deep_blue2.albedo_color = Color(0.22, 0.34, 0.68)
+	deep_blue2.roughness = 0.98
+	deep_blue2.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# 兜帽前移: 帽壳覆盖头顶/额头, 帽峰压至眼罩上方, 仅眼罩露出
+	mk.call(head_a, sph, deep_blue, Vector3(0, 0.115, -0.005),
+		Vector3(0.32, 0, 0), Vector3(0.25, 0.285, 0.26))
+	# 前额帽峰: 扁圆布面垂到眉骨, 下缘止于眼罩上沿不遮霓虹横条
+	mk.call(head_a, sph, deep_blue2, Vector3(0, 0.135, 0.085),
+		Vector3(0.45, 0, 0), Vector3(0.19, 0.12, 0.13))
+	var hood_rim := TorusMesh.new(); hood_rim.inner_radius = 0.088
+	hood_rim.outer_radius = 0.118; hood_rim.rings = 20; hood_rim.ring_segments = 8
+	mk.call(head_a, hood_rim, deep_blue2, Vector3(0, 0.095, 0.075),
+		Vector3(0.35, 0, 0), Vector3(0.95, 1.15, 1.0))
+	for hside in [-1.0, 1.0]:
+		mk.call(head_a, box, deep_blue, Vector3(hside * 0.108, -0.045, 0.025),
+			Vector3(0.06, 0, hside * 0.10), Vector3(0.045, 0.24, 0.13))
+	mk.call(head_a, box, deep_blue, Vector3(0, -0.02, -0.115),
+		Vector3(0.16, 0, 0), Vector3(0.20, 0.30, 0.035))
+	# 披风: 8x9 褶皱网格垂背, 下摆锯齿破边长短不一
+	var verts := PackedVector3Array(); var norms := PackedVector3Array()
+	var uvs := PackedVector2Array(); var idxs := PackedInt32Array()
+	var cols := 9; var rows := 9
+	for r in rows:
+		var v := float(r) / float(rows - 1)
+		for c in cols:
+			var u := float(c) / float(cols - 1)
+			var tatter: float = [0.0, 0.10, 0.03, 0.16, 0.05, 0.13, 0.02, 0.09, 0.0][c]
+			var y: float = 0.16 - v * (0.78 - tatter * v)
+			var x := (u - 0.5) * lerpf(0.34, 0.52, v)
+			var z := -0.145 - 0.10 * v + 0.028 * sin(u * PI * 5.0) * (0.3 + v) \
+				+ 0.05 * pow(absf(u - 0.5) * 2.0, 2.0) * v
+			verts.append(Vector3(x, y, z))
+			norms.append(Vector3(0, 0.25, -1).normalized())
+			uvs.append(Vector2(u, v))
+	for r in rows - 1:
+		for c in cols - 1:
+			var a0 := r * cols + c
+			idxs.append_array([a0, a0 + 1, a0 + cols, a0 + 1, a0 + cols + 1, a0 + cols])
+	var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts; arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs; arrays[Mesh.ARRAY_INDEX] = idxs
+	var cloak_mesh := ArrayMesh.new()
+	cloak_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mk.call(chest_a, cloak_mesh, deep_blue, Vector3.ZERO)
+	# 肩部披风压肩
+	for cside in [-1.0, 1.0]:
+		mk.call(chest_a, sph, deep_blue2, Vector3(cside * 0.155, 0.155, -0.045),
+			Vector3(0, 0, -cside * 0.35), Vector3(0.20, 0.085, 0.22))
+	# 胸口根治: 旧钢系扣在胸前呈黑色菱形关节 + 胸衣领口开孔露黑;
+	# 改深蓝布甲围兜整片盖住胸骨/领口下缘, 交叉绑带压边, 无黑件
+	mk.call(chest_a, sph, deep_blue, Vector3(0, 0.045, 0.082),
+		Vector3(0.10, 0, 0), Vector3(0.345, 0.430, 0.185))
+	mk.call(chest_a, sph, deep_blue2, Vector3(0, 0.175, 0.062),
+		Vector3(0.18, 0, 0), Vector3(0.370, 0.190, 0.200))
+	for bside in [-1.0, 1.0]:
+		mk.call(chest_a, box, strap, Vector3(bside * 0.055, 0.060, 0.168),
+			Vector3(0.08, 0, bside * 0.62), Vector3(0.038, 0.300, 0.020))
+	mk.call(chest_a, box, strap, Vector3(0, -0.085, 0.160),
+		Vector3(0.06, 0, 0), Vector3(0.260, 0.042, 0.022))
+	# 绑腿: 小腿交叉布带 + 靴筒加高 (靴子本体已有)
 	for side in [-1.0, 1.0]:
-		mk.call(hips_a, box, cloth_dark, Vector3(side * 0.156, 0.0, 0),
-			Vector3(0, 0, -side * 0.07), Vector3(0.016, 0.19, 0.18))
+		var sfx2 := "l" if side < 0.0 else "r"
+		var shin2: BoneAttachment3D = att.call(sfx2 + "leg")
+		for i in 4:
+			var wy := -0.16 - float(i) * 0.055
+			mk.call(shin2, cyl, strap if i % 2 == 0 else cloth_dark,
+				Vector3(0, wy, 0.004), Vector3(0.10 if i % 2 == 0 else -0.10, 0, 0.14 if i % 2 == 0 else -0.14),
+				Vector3(0.125, 0.038, 0.125))
+		mk.call(shin2, cyl, leather, Vector3(0, -0.375, 0.004),
+			Vector3.ZERO, Vector3(0.14, 0.11, 0.14))
+	# 胯: 腰封 + 圆筒裙摆整圈遮髋/臀 (不用方形垂片, 无大块方物)
+	var hips_a: BoneAttachment3D = att.call("hips")
+	var skirt := CylinderMesh.new(); skirt.top_radius = 0.46
+	skirt.bottom_radius = 0.52; skirt.height = 1.0; skirt.radial_segments = 18
+	mk.call(hips_a, skirt, cloth_dark, Vector3(0, 0.015, 0.006),
+		Vector3.ZERO, Vector3(0.375, 0.30, 0.275))
+	mk.call(hips_a, cyl, strap, Vector3(0, 0.125, 0.008),
+		Vector3.ZERO, Vector3(0.345, 0.075, 0.245))
+	mk.call(hips_a, box, steel, Vector3(0, 0.125, 0.130),
+		Vector3.ZERO, Vector3(0.072, 0.050, 0.018))
 
 ## P2 模块化装备套装更换 (非换色: 部件显隐+材质类别+肩甲体积):
 ## 0 标准甲 (盔+胸甲+肩甲+臂甲+胫甲+靴) / 1 轻装 (去盔露发型、
@@ -921,8 +1137,13 @@ func _ik(root_key: String, mid_key: String, target: Vector3, desired: Dictionary
 		var arm_scale := 1.22 if body_type == "grab_rogue" else 1.16
 		l1 *= arm_scale
 		l2 *= arm_scale
+	if is_astro and root_key in ["larm", "rarm"]:
+		l1 *= 1.28 # 宇航员臂长 41.5cm < 权威 57cm, 沿骨拉长补偿
+		l2 *= 1.28
+	# 骨骼空间单位: V3=米 / grab=厘米 / astro=1/100米, clamp 按单位缩放
+	var unit2: float = maxf(sk.global_transform.basis.get_scale().y, 0.0001)
 	var to_t := target - root_pos
-	var d := clampf(to_t.length(), 0.12, l1 + l2 - 0.004)
+	var d := clampf(to_t.length(), 0.12 / unit2, l1 + l2 - 0.004 / unit2)
 	if to_t.length() < 0.001:
 		return
 	var dir_t := to_t.normalized()
@@ -930,8 +1151,8 @@ func _ik(root_key: String, mid_key: String, target: Vector3, desired: Dictionary
 	var h := sqrt(maxf(l1 * l1 - a * a, 0.0))
 	var pole := mid_pos - root_pos
 	pole = pole - dir_t * pole.dot(dir_t)
-	if pole.length() < 0.01:
-		pole = Vector3(0, -1, -0.4)
+	if pole.length() < 0.01 / unit2:
+		pole = Vector3(0, -0.4, -1) if is_astro else Vector3(0, -1, -0.4) # 下+后 (骨骼空间)
 	pole = pole.normalized()
 	var elbow := root_pos + dir_t * a + pole * h
 	var end_pos := root_pos + dir_t * d
@@ -970,6 +1191,15 @@ func update_from_fighter(f: Node3D) -> void:
 			var lean := Basis(Vector3.RIGHT, -0.045 * idle_k)
 			dirs["spine"] = (lean * (dirs["spine"] as Vector3)).normalized()
 			dirs["chest"] = (lean * (dirs["chest"] as Vector3)).normalized()
+	# astro 骨骼空间轴向 (z上/y前/x解剖左) != 角色空间: 方向与终端基
+	# 经 M=rel_basis^-1 转换; 其余模型骨骼空间与角色空间一致 M=I
+	var c2s := Basis.IDENTITY
+	var c2s_pos := Basis.IDENTITY
+	if is_astro:
+		c2s_pos = _rel_basis(f).inverse()
+		c2s = c2s_pos
+		for k2 in dirs:
+			dirs[k2] = (c2s * (dirs[k2] as Vector3)).normalized()
 	var desired := {} # bone idx -> 期望全局 Basis (骨骼空间)
 	for k in order:
 		var i: int = idx[k]
@@ -998,9 +1228,11 @@ func update_from_fighter(f: Node3D) -> void:
 		for fk2 in ["lfore", "rfore"]:
 			sk.set_bone_pose_scale(idx[fk2], Vector3(0.93, 1.05, 0.93))
 		for lk2 in ["lup", "rup"]:
-			sk.set_bone_pose_scale(idx[lk2], Vector3(0.95, 1.02, 0.95))
+			# 腿部比例: 大腿/小腿沿骨向拉长约8%并略收粗, 髋同步抬升
+			# (见 hips_drop), 脚仍由双骨 IK 钉回权威落脚点不悬空
+			sk.set_bone_pose_scale(idx[lk2], Vector3(0.94, 1.10, 0.94))
 		for sk2 in ["lleg", "rleg"]:
-			sk.set_bone_pose_scale(idx[sk2], Vector3(0.96, 1.02, 0.96))
+			sk.set_bone_pose_scale(idx[sk2], Vector3(0.95, 1.10, 0.95))
 		for hk2 in ["lhand", "rhand"]:
 			sk.set_bone_pose_scale(idx[hk2], Vector3(0.95, 0.97, 0.95))
 	else:
@@ -1011,12 +1243,20 @@ func update_from_fighter(f: Node3D) -> void:
 	# 独立模型肩高 1.46 vs 权威臂原点 1.52: 髋抬 2cm 对齐肩线, 腿 IK 贴脚补偿
 	# 不再髋抬: 抬升使髋-踝距超腿长和 (.84) 致脚 IK 钳制差 3cm
 	# Rocketbox 腿长 .794 < 权威 .84: 髋降 2cm 使鞋底接地/踝 IK 贴合
-	var hips_drop := Vector3(0, -0.02, 0) if (is_rocket and not is_grab) else Vector3.ZERO
+	# V3 腿拉长后髋抬 5.5cm: 腿占比增加、膝保留自然微屈, 躯干不拉长
+	var hips_drop := Vector3(0, 0.04, 0) if is_astro else (Vector3(0, -0.02, 0) if (is_rocket and not is_grab) else (Vector3(0, 0.055, 0) if body_type == "v3male" else Vector3.ZERO)) # astro 髋 rest 0.92 抬至权威 0.96
 	var unit: float = maxf(sk.global_transform.basis.get_scale().y, 0.0001) # grab cm 骨架 0.01
-	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + (hips_drop + _rel_basis(f).inverse() * off) / unit)
+	if is_astro:
+		# 髋姿态位置在父骨(Body)局部空间: 角色偏移 -> 骨骼空间 -> 父骨局部
+		var hips_parent: int = sk.get_bone_parent(idx["hips"])
+		var hips_off_local: Vector3 = rest_global[hips_parent].inverse() * (c2s_pos * (hips_drop + off))
+		sk.set_bone_pose_position(idx["hips"], hips_rest_pos + hips_off_local / unit)
+	else:
+		sk.set_bone_pose_position(idx["hips"], hips_rest_pos + (hips_drop + _rel_basis(f).inverse() * off) / unit)
 	# 终端骨骼完整基 (Issue #3): 头/手/脚不再用单方向最短弧对齐。
 	# 头: 权威 head 基 (含躯干前倾+头回正/搏斗低头) * rest_global(head)
-	_set_basis("head", Basis(Vector3.RIGHT, -0.055 * idle_k) * _auth_basis(f, f.head) * rest_global[idx["head"]], desired) # lowfix1 脱战抬头平视
+	# astro: desired_skel = M * auth * M^-1 * rest_global (M=c2s)
+	_set_basis("head", c2s * Basis(Vector3.RIGHT, -0.055 * idle_k) * _auth_basis(f, f.head) * c2s.inverse() * rest_global[idx["head"]], desired) # lowfix1 脱战抬头平视
 	head_fwd_local = (desired[idx["head"]] as Basis).z.normalized()
 	head_up_local = (desired[idx["head"]] as Basis).y.normalized()
 	# 双骨 IK 贴合: 手骨原点=腕, 目标=权威 pron 原点 (腕), 掌心再由
@@ -1030,6 +1270,10 @@ func update_from_fighter(f: Node3D) -> void:
 		var arm_scale2 := 1.22 if body_type == "grab_rogue" else 1.16
 		for ak in ["larm", "lfore", "rarm", "rfore"]:
 			sk.set_bone_pose_scale(idx[ak], Vector3(1.0, arm_scale2, 1.0))
+	if is_astro:
+		# 臂长 41.5cm 拉长 28% 至 ~53cm 贴权威 pron (IK 长度同步)
+		for ak in ["larm", "lfore", "rarm", "rfore"]:
+			sk.set_bone_pose_scale(idx[ak], Vector3(1.0, 1.28, 1.0))
 	for _pass in 2:
 		var arm_off := Vector3.ZERO
 		if idle_k > 0.01:
@@ -1039,10 +1283,10 @@ func update_from_fighter(f: Node3D) -> void:
 		_ik("larm", "lfore", _to_skel_pos(_grip_ik_target(f, true) - arm_off + Vector3(0, -0.005, 0) * idle_k), desired)
 		_ik("rup", "rleg", _to_skel_pos(f.foot_r.global_position), desired)
 		_ik("lup", "lleg", _to_skel_pos(f.foot_l.global_position), desired)
-	var hand_calib_r: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["rhand"]])
-	var hand_calib_l: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]])
-	_set_basis("rhand", _auth_basis(f, f.pron_r) * hand_calib_r, desired)
-	_set_basis("lhand", _auth_basis(f, f.pron_l) * hand_calib_l, desired)
+	var hand_calib_r: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if (is_rocket and not is_astro) else rest_global[idx["rhand"]])
+	var hand_calib_l: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if (is_rocket and not is_astro) else rest_global[idx["lhand"]])
+	_set_basis("rhand", c2s * _auth_basis(f, f.pron_r) * c2s.inverse() * hand_calib_r, desired)
+	_set_basis("lhand", c2s * _auth_basis(f, f.pron_l) * c2s.inverse() * hand_calib_l, desired)
 	if body_type == "v3male":
 		# lowfix1 武器手柄与手粘连: IK 臂长极限够不到 pron 时, 手骨
 		# 沿误差向量微移贴柄 (钳 5cm, 袖口遮腕缝); 脱战回 rest 不漂移。
@@ -1057,8 +1301,16 @@ func update_from_fighter(f: Node3D) -> void:
 			var parent_b: Basis = desired[idx["rfore" if hk3 == "rhand" else "lfore"]]
 			var err_skel: Vector3 = sk.global_transform.basis.inverse() * err3
 			sk.set_bone_pose_position(hi, sk.get_bone_rest(hi).origin + parent_b.inverse() * err_skel)
-	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)
-	_set_basis("lfoot", _auth_basis(f, f.foot_l) * rest_global[idx["lfoot"]], desired)
+	_set_basis("rfoot", c2s * _auth_basis(f, f.foot_r) * c2s.inverse() * rest_global[idx["rfoot"]], desired)
+	_set_basis("lfoot", c2s * _auth_basis(f, f.foot_l) * c2s.inverse() * rest_global[idx["lfoot"]], desired)
+	if is_astro:
+		# Foot 骨挂 Root 不随小腿: 位置钉权威踝点 (父骨局部空间)
+		for fk in ["rfoot", "lfoot"]:
+			var fi: int = idx[fk]
+			var auth_foot: Node3D = f.foot_r if fk == "rfoot" else f.foot_l
+			var parent_rest := sk.get_bone_global_rest(sk.get_bone_parent(fi))
+			sk.set_bone_pose_position(fi,
+				parent_rest.affine_inverse() * _to_skel_pos(auth_foot.global_position))
 	_apply_fingers(f)
 	# 审计记录 (不影响玩法)
 	if f.attack_t >= 0.0 and f.act_kind != "":
@@ -1097,31 +1349,16 @@ func _grip_ik_target(f: Node3D, left: bool) -> Vector3:
 	k = k * k * (3.0 - 2.0 * k)
 	return pron.global_position + pron.global_transform.basis * Vector3(0, 0.030, 0.018) * k
 
-## Issue #10 手指握姿: 放松半屈 / 单手握剑 / 双手握柄 / 盾握持。
-## 握紧度由 draw_k 与武器类型决定并平滑 (拔刀收刀过渡), 指节骨
+## Issue #10 手指握姿: 全时握拳 (待机/战斗/护胸/转刀), 指节骨
 ## 局部旋转卷向掌心; 柄穿握拳内部, 指尖扣回不露掌皮外。
 func _apply_fingers(f: Node3D) -> void:
-	var drawn: float = clampf(float(f.get("draw_k")), 0.0, 1.0)
 	var w: int = int(f.get("weapon"))
-	var target_r := lerpf(0.30, 1.0, drawn) # lowfix1 放松半屈自然张合 # 右手持械握紧, 脱战放松
-	var target_l := 0.30
-	if drawn > 0.03:
-		if w == 4 or w == 3:
-			target_l = lerpf(0.30, 1.0, drawn) # 左匕 / 持盾
-		elif w == 0 or w == 1 or w == 5:
-			target_l = lerpf(0.30, 0.96, drawn) # 双手握柄/杆
-		else:
-			target_l = lerpf(0.30, 0.28, drawn) # 单手剑护胸手手指放松微屈不握拳
-	# 匕首转刀: 转刀手手指松开拨动 (fu 0.10-0.55 松到 0.32) 再重握,
-	# 与 main.gd 腕部带动同一曲线; 另一手保持握紧
-	if w == 4 and float(f.get("flourish_t")) >= 0.0 and drawn > 0.9:
-		var fu := clampf(1.0 - float(f.get("flourish_t")) / 0.68, 0.0, 1.0)
-		var release := sin(clampf((fu - 0.08) / 0.72, 0.0, 1.0) * PI)
-		if int(f.get("kamae")) == 3:
-			target_l = lerpf(target_l, 0.30, release)
-		else:
-			target_r = lerpf(target_r, 0.30, release)
-	grip_cur = grip_cur.lerp(Vector2(target_l, target_r), 0.45)
+	# Hao 定版 (2026-12-20 23:05): 手部今后都保持握拳, 待机/战斗/
+	# 护胸手/转刀全程不张开。方向不变: 待机掌心朝大腿拇指朝前,
+	# 护胸手掌心朝己肘朝外, 持械柄轴穿拳心 (pron 权威基驱动)。
+	var target_r := 1.0
+	var target_l := 1.0
+	grip_cur = Vector2(target_l, target_r)
 	# grab2 形态键驱动 (仅主角义体佣兵有): grip_cur.x=游戏左手
 	# =解剖右裸手->Grip_R, grip_cur.y=游戏右手持械=解剖左义体
 	# ->Grip_L。映射按说明: 收刀放松 0.18, 单手剑护胸手 ~0.17,
@@ -1145,15 +1382,11 @@ func _apply_fingers(f: Node3D) -> void:
 		var cs := curl_scale
 		if w == 3 and si == 0:
 			cs = 1.04 # 持盾手
-		var curls := [lerpf(0.20, 1.02 * cs, g), lerpf(0.26, 1.18 * cs, g),
-			lerpf(0.16, 0.72 * cs, g)]
+		var curls := [lerpf(0.20, 1.18 * cs, g), lerpf(0.26, 1.28 * cs, g),
+			lerpf(0.16, 0.84 * cs, g)] # 握拳但保留可见指节轮廓, 不卷进掌心被吞
 		for fname in ["index", "middle", "ring", "pinky"]:
 			var stagger := 0.06 if fname == "pinky" else (0.03 if fname == "ring" else 0.0)
-			var fscale := 1.0
-			if w == 2 and si == 1 and fname == "index":
-				fscale = 0.52 # 食指沿护手伸直 (捏握导向)
-			elif w == 2 and si == 1 and fname == "middle":
-				fscale = 0.82
+			var fscale := 1.0 # 全指握拳, 单手剑不做食指捏握伸直
 			for i in [1, 2, 3]:
 				var bi: int = finger_idx.get(fname + str(i) + side, -1)
 				if bi >= 0:
@@ -1177,15 +1410,15 @@ func _apply_fingers(f: Node3D) -> void:
 					rest_local[t1].get_rotation_quaternion() *
 					Quaternion(finger_axis.get(t1, Vector3.BACK), lerpf(0.10, 0.50, g)))
 			else:
-				sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.20, 0.52, g))
-					* Quaternion(Vector3.RIGHT, lerpf(-0.12, -0.46, g)))
+				sk.set_bone_pose_rotation(t1, Quaternion(Vector3.BACK, sgn * lerpf(0.20, 0.85, g))
+					* Quaternion(Vector3.RIGHT, lerpf(-0.12, -0.85, g))) # 拇指横压拳面不竖起
 		if t2 >= 0:
 			if is_rocket:
 				sk.set_bone_pose_rotation(t2,
 					rest_local[t2].get_rotation_quaternion() *
 					Quaternion(finger_axis.get(t2, Vector3.BACK), lerpf(0.08, 0.42, g)))
 			else:
-				sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.14, 0.44, g)))
+				sk.set_bone_pose_rotation(t2, Quaternion(Vector3.BACK, sgn * lerpf(0.14, 0.70, g)))
 
 ## 逐体型 IK 贴合审计: [腕误差, 脚踝误差, 鞋底世界y] (米)
 func ik_errors(f: Node3D) -> Vector3:

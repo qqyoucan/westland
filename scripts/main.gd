@@ -889,8 +889,10 @@ func _uv_surface(verts: Array, norms: Array, uvs: Array) -> Array:
 func _uv_part(parent: Node, front_tex: String, size: Vector3, pos: Vector3,
 		rot := Vector3.ZERO, taper_top := 1.0, taper_bot := 1.0,
 		side_tint := Color(0.8, 0.8, 0.8), uv_rect := Rect2(0, 0, 1, 1)) -> MeshInstance3D:
-	if not visual_enabled:
-		return MeshInstance3D.new() # 火柴人默认: 无贴图覆盖层
+	# Issue #11 P0: 旧 UV 覆盖层在 V3(隐藏旧身体)/火柴人(隐藏装甲)两种
+	# 现行模式下都不可见; 旧版 not visual 时 return 未入树新节点=孤儿泄漏。
+	# 直接不建: 无孤儿、无隐藏节点开销, 画面不变。
+	return null
 	var key := "box|%s|%.3f|%.3f|%s" % [str(size), taper_top, taper_bot, str(uv_rect)]
 	var mesh: ArrayMesh
 	if _uv_mesh_cache.has(key):
@@ -942,6 +944,7 @@ func _uv_part(parent: Node, front_tex: String, size: Vector3, pos: Vector3,
 ## 上下收分 taper，顶/底盖布料。根治四肢裸底色胶囊、贴图只贴一面。
 func _uv_tube(parent: Node, tex: String, r_top: float, r_bot: float, height: float,
 		pos: Vector3, uv_rect := Rect2(0, 0, 1, 1), side_tint := Color(0.75, 0.75, 0.75)) -> MeshInstance3D:
+	return null # Issue #11: 同 _uv_part, 现行模式不可见不建
 	var key := "tube|%.3f|%.3f|%.3f|%s" % [r_top, r_bot, height, str(uv_rect)]
 	var mesh: ArrayMesh
 	if _uv_mesh_cache.has(key):
@@ -996,6 +999,7 @@ func _uv_tube(parent: Node, tex: String, r_top: float, r_bot: float, height: flo
 func _uv_disc(parent: Node, front_tex: String, r_front: float, r_back: float,
 		depth: float, pos: Vector3, rot := Vector3.ZERO,
 		side_tint := Color(0.7, 0.7, 0.72)) -> MeshInstance3D:
+	return null # Issue #11: 同 _uv_part, 现行模式不可见不建
 	var key := "disc|%.3f|%.3f|%.3f" % [r_front, r_back, depth]
 	var mesh: ArrayMesh
 	if _uv_mesh_cache.has(key):
@@ -1259,6 +1263,7 @@ func _ready() -> void:
 	buildings_demo = "--buildings-demo" in args
 	grip_audit_demo = "--grip-audit-demo" in args
 	p0_demo = "--p0-demo" in args
+	m1_demo = "--m1-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
@@ -1273,7 +1278,7 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1294,6 +1299,7 @@ func _ready() -> void:
 	_build_town_npcs()
 	_build_spark_pool()
 	_build_hud()
+	_m1_init() # Issue #11 M1 聚落闭环
 	_apply_quality(demo_quality, false)
 	_refresh_sun()
 	fps_window_start = Time.get_ticks_msec()
@@ -1362,7 +1368,7 @@ func _spawn_enemy() -> void:
 	ally = null
 	spawn_count += 1
 	enemy_level = enemy_skill_override if enemy_skill_override >= 0 else (1 if spawn_count % 2 == 1 else 0)
-	enemy = _make_enemy_fighter(0, Vector3(4.6, 0, -3.2))
+	enemy = _make_enemy_fighter(0, Vector3(4.6, 0, -3.2) if demo else Vector3(8.0, 0, -6.0)) # M1: 匪徒盘踞东北废墟
 	if battle_mode >= 1: # 1v2 / 2v2 第二名敌人
 		enemy2 = _make_enemy_fighter(1, Vector3(6.4, 0, 0.8))
 	if battle_mode == 2: # 2v2 队友 AI（我方，武器/打法轮换）
@@ -1419,11 +1425,12 @@ func _build_town_npcs() -> void:
 			f.visual_root.add_child(va)
 			va.setup(f, "npc", "v3male", "town")
 			visual_adapters[f] = va
-		town_npcs.append({"f": f, "a": spec[1], "b": spec[2], "to_b": true,
+		town_npcs.append({"f": f, "role": spec[0], "phase": "", "a": spec[1], "b": spec[2], "to_b": true,
 			"wait": rng.randf_range(0.5, 2.0), "speed": spec[3],
 			"pause": spec[4]})
 
 func _update_town_npcs(delta: float) -> void:
+	_m1_npc_schedule() # Issue #11 作息
 	for n in town_npcs:
 		var f: Fighter = n["f"]
 		if not is_instance_valid(f):
@@ -4209,6 +4216,11 @@ func _grip_audit_demo(delta: float) -> void:
 				_ga_assert(palm_dir.z < -0.45,
 					"fencing_guardhand_palm_to_self",
 					"palm_dir_torso=%s" % str(palm_dir.snapped(Vector3.ONE * 0.01)))
+				var torso_elbow: Vector3 = player.torso.global_transform.affine_inverse() \
+					* player.fore_l.global_position
+				_ga_assert(torso_elbow.x < torso_hand.x - 0.06,
+					"fencing_guardhand_elbow_out",
+					"elbow_torso=%s hand_torso=%s" % [str(torso_elbow.snapped(Vector3.ONE * 0.01)), str(torso_hand.snapped(Vector3.ONE * 0.01))])
 				ga_phase = 8
 				ga_t = 0.0
 		8: # 匕首转刀连续动作 (慢速捕获)
@@ -4227,7 +4239,7 @@ func _grip_audit_demo(delta: float) -> void:
 				player.kamae_t = 99.0
 				player.draw_k = 1.0
 				_apply_weapon_carry(player, true)
-				game_speed_idx = 0 # 0.25 倍看清松指/拨刀/重握
+				game_speed_idx = 0 # 0.25 倍看清转刀全程握拳
 				player.flourish_t = 0.68
 				ga_max_hover = 0.0
 				ga_wrist_min = 99.0
@@ -4248,8 +4260,8 @@ func _grip_audit_demo(delta: float) -> void:
 				_ga_assert(ga_wrist_max - ga_wrist_min > 0.25,
 					"dagger_twirl_wrist_driven",
 					"wrist_range=%.2f" % (ga_wrist_max - ga_wrist_min))
-				_ga_assert(ga_grip_min < 0.62 and ga_grip_max > 0.85,
-					"dagger_twirl_finger_release_regrip",
+				_ga_assert(ga_grip_min > 0.85 and ga_grip_max > 0.85,
+					"dagger_twirl_fist_maintained",
 					"grip %.2f..%.2f" % [ga_grip_min, ga_grip_max])
 				_ga_assert(player.flourish_t < 0.0, "dagger_twirl_done")
 				ga_phase = 9
@@ -5204,7 +5216,7 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		# P1 体型: 玩家标准男 / 队友标准女 / 敌人强壮男 (同骨骼动作兼容)
 		var town_npc: bool = nm in ["商贩", "守卫", "工人", "医生", "平民"]
 		va.setup(f, "player" if is_p else ("npc" if nm == "队友" or town_npc else "enemy"),
-			"v3male", # 全员 V3 人体 Body_v3male.glb, 势力靠脚环/旗贴/染色区分
+			"v3male", # Hao 取消宇航员, 保持现有人物全员 V3 (本地未上传)
 			"legion" if (is_p or nm == "队友") else ("town" if town_npc else "barbarian"))
 		visual_adapters[f] = va
 	return f
@@ -6766,8 +6778,8 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			p["ply"] = PI
 		if f.weapon == 2: # 破绽护胸手松垂仍在右胸前, 不后甩
 			p["alx"] = lerpf(float(p["alx"]), -0.02, k)
-			p["alz"] = lerpf(float(p["alz"]), 0.30, k)
-			p["flx"] = lerpf(float(p["flx"]), -1.42, k)
+			p["alz"] = lerpf(float(p["alz"]), -0.30, k)
+			p["flx"] = lerpf(float(p["flx"]), -1.68, k)
 			p["wlx"] = lerpf(float(p["wlx"]), -0.55, k)
 		else:
 			p["alx"] = lerpf(float(p["alx"]), 0.55, k)
@@ -7585,9 +7597,9 @@ func _flow_next_stance(f: Fighter, dur := 0.55) -> void:
 ## Hao 2026-12-20 护胸手: 视觉模型右手 (= 游戏左臂 alx/alz/flx,
 ## 持剑手按现有不变) 放身前护住右边胸口悬空、掌心朝自己。
 ## 躯干系量测目标: 腕约 (-0.12, 0.28, 0.32), 即右胸前约 14cm
-## 悬空不贴胸; 上臂内收下垂 (alx≈-0.16/alz≈+0.42 肘在肋下),
-## 肘屈 flx≈-1.60 前臂斜上前送, 腕 wlx≈-0.70 指尖斜上、
-## 掌面法线朝躯干 (-Z) 即掌心朝自己, ply≈0.05 不旋腕翻掌。
+## 悬空不贴胸; 上臂外展 (alz≈-0.38 肘朝外不贴身, Hao 2026-12-20),
+## 肘屈 flx≈-1.86 前臂内收斜上护胸, 腕 wlx≈-0.64,
+## 虎口略朝胸口前 ply≈0.38, 掌心仍大致朝自己。
 func _fencing_stance(idx: int) -> Dictionary:
 	# Issue #7 西洋剑 en garde + Hao 护胸空手 (持剑手不变):
 	# 身体斜侧约 48° (ty=-0.84), 右肩领前、右脚前、左脚后横置,
@@ -7599,23 +7611,23 @@ func _fencing_stance(idx: int) -> Dictionary:
 		1: # 弓步前压: 胯前送、剑臂伸展、护胸手收紧不后展
 			return {"tx": 0.14, "ty": -0.78, "tz": 0.01, "hx": -0.04, "hy2": 0.72, "hy": -0.070,
 				"arx": -1.32, "arz": 0.60, "frx": -0.24, "wrx": -0.08, "pry": PI,
-				"alx": -0.08, "alz": 0.46, "flx": -1.70, "wlx": -0.76, "ply": 0.05,
+				"alx": -0.30, "alz": -0.55, "flx": -2.02, "wlx": -0.70, "ply": 0.38,
 				"llx": 0.78, "lrx": -0.92, "slx": 0.10, "srx": 0.88, "hipfz": 0.14}
 		2: # 高位指喉: 剑手在胸前刃尖指喉, 护胸手略抬
 			return {"tx": 0.08, "ty": -0.84, "tz": 0.01, "hx": -0.02, "hy2": 0.77, "hy": -0.035,
 				"arx": -1.12, "arz": 0.64, "frx": -0.48, "wrx": -0.26, "pry": PI,
-				"alx": -0.22, "alz": 0.40, "flx": -1.54, "wlx": -0.66, "ply": 0.05,
+				"alx": -0.42, "alz": -0.50, "flx": -1.90, "wlx": -0.60, "ply": 0.38,
 				"llx": 0.54, "lrx": -0.62, "slx": 0.36, "srx": 0.60, "hipfz": 0.05}
 		3: # 低位指腹: 剑手压低刃尖指腹诱敌, 护胸手略沉
 			return {"tx": 0.16, "ty": -0.84, "tz": -0.01, "hx": -0.05, "hy2": 0.77, "hy": -0.055,
 				"arx": -0.88, "arz": 0.62, "frx": -0.58, "wrx": 0.04, "pry": PI,
-				"alx": -0.10, "alz": 0.44, "flx": -1.66, "wlx": -0.74, "ply": 0.05,
+				"alx": -0.28, "alz": -0.57, "flx": -1.98, "wlx": -0.68, "ply": 0.38,
 				"llx": 0.60, "lrx": -0.68, "slx": 0.32, "srx": 0.66, "hipfz": 0.06}
 		_: # 实战姿势 en garde: 斜侧身、右肩领前、剑尖指敌上身,
 			# 视觉右手护右胸前悬空掌心朝己, 双膝略弯重心居中
 			return {"tx": 0.10, "ty": -0.84, "tz": 0.01, "hx": -0.03, "hy2": 0.77, "hy": -0.045,
 				"arx": -0.98, "arz": 0.66, "frx": -0.56, "wrx": -0.08, "pry": PI,
-				"alx": -0.16, "alz": 0.42, "flx": -1.60, "wlx": -0.70, "ply": 0.05,
+				"alx": -0.34, "alz": -0.55, "flx": -1.98, "wlx": -0.64, "ply": 0.38,
 				"llx": 0.58, "lrx": -0.66, "slx": 0.34, "srx": 0.62, "hipfz": 0.06}
 
 ## 击剑姿态: en garde 架势流动 + 轻微重心转换 (非弹跳) + 刃尖微晃寻隙;
@@ -8130,11 +8142,11 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 				var lk := strike if rec <= 0.0 else 1.0 - rec
 				p["hipfz"] = lerpf(0.06, 0.20, lk)
 				p["ty"] = lerpf(-0.88, -0.62, lk) # 侧身不转正，右肩领刺
-				p["alx"] = lerpf(-0.16, -0.06, lk)
-				p["alz"] = lerpf(0.42, 0.48, lk)
-				p["flx"] = lerpf(-1.60, -1.74, lk) # 护胸手掌心朝己
-				p["wlx"] = lerpf(-0.70, -0.78, lk)
-				p["ply"] = 0.05
+				p["alx"] = lerpf(-0.34, -0.24, lk)
+				p["alz"] = lerpf(-0.55, -0.62, lk) # 肘朝外不贴身
+				p["flx"] = lerpf(-1.98, -2.08, lk) # 前臂内收护胸
+				p["wlx"] = lerpf(-0.64, -0.72, lk)
+				p["ply"] = 0.38 # 虎口略朝胸口前
 				if rec <= 0.0 and strike > 0.0:
 					p["lrx"] = lerpf(-0.74, -1.02, strike) # 右前腿深弓步
 					p["srx"] = lerpf(0.64, 0.82, strike)
@@ -8184,11 +8196,11 @@ func _act_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			if f.weapon == 2: # 横砍从击剑架势发出：胯前压、护胸手悬右胸前
 				var sk := strike if rec <= 0.0 else 1.0 - rec
 				p["hipfz"] = lerpf(0.06, 0.16, sk)
-				p["alx"] = lerpf(-0.16, -0.04, sk)
-				p["alz"] = lerpf(0.42, 0.48, sk)
-				p["flx"] = lerpf(-1.60, -1.72, sk) # 护胸手掌心朝己
-				p["wlx"] = lerpf(-0.70, -0.76, sk)
-				p["ply"] = 0.05
+				p["alx"] = lerpf(-0.34, -0.22, sk)
+				p["alz"] = lerpf(-0.55, -0.62, sk) # 肘朝外不贴身
+				p["flx"] = lerpf(-1.98, -2.06, sk) # 前臂内收护胸
+				p["wlx"] = lerpf(-0.64, -0.70, sk)
+				p["ply"] = 0.38 # 虎口略朝胸口前
 				p["lrx"] = lerpf(-0.74, -0.88, sk) # 右脚在前压步横砍
 				p["llx"] = lerpf(0.64, 0.84, sk) # 左脚在后蹬地
 		"overhead": # 屋顶劈：高举过顶→踏步劈下，单手发力盾护身
@@ -8885,8 +8897,8 @@ func _guard_pose(f: Fighter, p: Dictionary, kind: String, k: float) -> void:
 			g[bk] = lerpf(float(g.get(bk, base[bk])), float(base[bk]), 0.55)
 	var pry_t := float(g.get("pry", 0.0))
 	p["pry"] = lerpf(float(p["pry"]), pry_t, k) # 刃口按方向朝敌
-	# 单手剑护胸手掌心朝己 ply≈0.05, 不跟剑刃滚转翻掌
-	p["ply"] = lerpf(float(p["ply"]), 0.05 if f.weapon == 2 else pry_t, k)
+	# 单手剑护胸手虎口略朝胸口前 ply≈0.38, 不跟剑刃滚转翻掌
+	p["ply"] = lerpf(float(p["ply"]), 0.38 if f.weapon == 2 else pry_t, k)
 	g.erase("pry")
 	for key in g:
 		if key == "hy":
@@ -9053,13 +9065,12 @@ func _build_hud() -> void:
 	add_child(layer)
 	# 左上：标题+生命
 	var title_panel := _panel(layer)
-	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 348, 96)
+	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 360, 118)
 	_label(title_panel, "旷野余烬 · Godot 小样", 15, Vector2(10, 5), Color(0.98, 0.86, 0.60))
 	hp_label = _label(title_panel, "", 13, Vector2(10, 27))
 	opp_label = _label(title_panel, "", 13, Vector2(10, 47), Color(1.0, 0.78, 0.55))
 	prof_label = _label(title_panel, "", 12, Vector2(10, 67), Color(0.80, 0.92, 1.0))
-	var back_btn := _button(layer, "技术美术测试", func() -> void: get_tree().change_scene_to_file("res://sample_retarget.tscn"))
-	_anchor(back_btn, Control.PRESET_TOP_LEFT, 8, 108, 92, 30)
+	# Issue #11: 技术美术测试入口撤下 (该场景不进 Web 导出, 防死链)
 	# 顶部中央：大字 FPS + 档位 + 帧时间/draw call（真机报数字用）
 	var fps_panel := _panel(layer)
 	_anchor(fps_panel, Control.PRESET_CENTER_TOP, -95, 8, 95, 54)
@@ -9172,6 +9183,9 @@ func _banner(text: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_E and m1_near != "":
+			_m1_open_near()
+			return
 		if ke.pressed and not ke.echo and ke.keycode >= KEY_1 and ke.keycode <= KEY_6:
 			_unlock_audio()
 			_set_weapon(player, int(ke.keycode - KEY_1), true)
@@ -9335,10 +9349,15 @@ func _revive_player() -> void:
 		return
 	_revive_guard_msec = now
 	_reset_player_fighter()
+	if m1_wake_clinic and not demo: # M1: 诊所醒来, 半血
+		m1_wake_clinic = false
+		player.global_position = Vector3(-9.6, 0, -3.6)
+		player.move_target = player.global_position
+		player.hp = player.hp_max * 0.55
 	enemy_respawn_t = -1.0
 	_spawn_enemy()
 	_stat("revive")
-	_banner("重生 · 点匪徒再战")
+	_banner("在诊所醒来 · 丢了些金币干粮" if not demo else "重生 · 点匪徒再战")
 	print("[revive] player hp=", player.hp, " state=", player.state,
 		" rot=", player.rotation, " pos=", player.position)
 
@@ -9544,8 +9563,8 @@ func _start_act(f: Fighter, kind: String, counter := false) -> void:
 			f.act_dur = 0.60; f.act_hit_at = f.act_dur * 0.54; _set_stance(f, 1, 0.26, "绊杆扫腿")
 		"spear_dragon": # 毒龙出洞：绕环后长距贯刺破防
 			f.act_dur = 0.72; f.act_hit_at = f.act_dur * 0.58; _set_stance(f, 2, 0.28, "毒龙出洞")
-		"feint":
-			f.act_dur = 0.38
+		"feint": # 试探虚招
+			f.act_dur = 0.40 # Issue #11 P0 基线 试探=0.40
 			f.act_hit_at = 99.0
 			f.act_hit_done = true
 			if f.weapon == 1:
@@ -9610,7 +9629,7 @@ func _start_act(f: Fighter, kind: String, counter := false) -> void:
 			else:
 				f.kamae = 1
 		"halfsword", "pommel":
-			f.act_dur = 0.50 if kind == "halfsword" else 0.30
+			f.act_dur = 0.50 if kind == "halfsword" else 0.44 # Issue #11 P0 基线 pommel=0.44
 			f.act_hit_at = f.act_dur * 0.52
 		"shield_bash":
 			f.act_dur = 0.50
@@ -9973,7 +9992,7 @@ func _on_fighter_dead(defender: Fighter, bleed := false) -> void:
 		_gain_xp(25)
 		if _alive_enemies() <= 0:
 			_banner("匪徒%s倒下 · 击杀 %d · 下一波将至" % ["失血" if bleed else "", kills])
-			enemy_respawn_t = 3.5
+			enemy_respawn_t = 3.5 if demo else 45.0 # M1: 匪徒隔段时间才再来
 			for t in fighters:
 				if t.team == 0 and t.state == "combat":
 					t.state = "idle"
@@ -10287,7 +10306,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		defender.guard_side = float(incoming["side"])
 		defender.react_kind = "parry"
 		defender.react_t = 0.0
-		defender.react_dur = 0.30 if defender.style == 2 else 0.30 # 死守恢复更快
+		defender.react_dur = 0.40 # Issue #11 P0 基线 招架=0.40
 		_pose(defender, 0.08, false)
 		_cut_trail(attacker)
 		_emit_guard_sparks(attacker, defender, "parry", 1.0, inc_dir)
@@ -10321,7 +10340,7 @@ func _strike(attacker: Fighter, defender: Fighter) -> void:
 		defender.guard_side = float(incoming["side"])
 		defender.react_kind = "block"
 		defender.react_t = 0.0
-		defender.react_dur = 0.33 if defender.style == 2 else 0.30
+		defender.react_dur = 0.44 # Issue #11 P0 基线 格挡=0.44
 		var shield_guard: bool = defender.weapon == 3 or kind in ["shield_bash", "shield_charge"]
 		_pose(defender, 0.08, false)
 		_cut_trail(attacker)
@@ -11074,6 +11093,7 @@ func _process(delta: float) -> void:
 			if is_instance_valid(f):
 				_update_fighter(f, sub_dt)
 	_update_town_npcs(delta)
+	_m1_update(delta) # Issue #11 生存/互动
 	if enemy_respawn_t > 0.0:
 		enemy_respawn_t -= delta
 		if enemy_respawn_t <= 0.0:
@@ -11240,7 +11260,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if p0_demo:
+		if m1_demo:
+			_m1_demo(delta)
+		elif p0_demo:
 			_p0_demo(delta)
 		elif grip_audit_demo:
 			_grip_audit_demo(delta)
@@ -15318,3 +15340,615 @@ func _pbr_demo(delta: float) -> void:
 					" stats=", combat_stats,
 					" player_hp=", int(player.hp), " enemy_hp=", int(enemy.hp))
 				get_tree().quit()
+
+# ================================================================ Issue #11 M1
+## 聚落闭环: 生存(饥饿/受伤/包扎/缺钱) -> 探索废墟搜刮 -> 交易/委托
+## -> 危险战斗/撤退 -> 诊所酒馆恢复学习提升 -> 存档。48 招/点击战斗
+## 原样保留; 本层只读战斗结果(kills/hp), 不改判定/时钟。
+## 地点: 诊所西/酒馆东/市场西北摊/居民楼东南/城门北/外围废墟(东北
+## 平台·西北平台·西南车骸, 高低差走既有 nav 楼梯露台屋顶)/中央道路。
+var m1_demo := false
+var m1 := {"gold": 18, "food": 2, "bandage": 1, "scrap": 0, "hunger": 72.0,
+	"day": 1, "quest_stage": 0, "quest_kind": 0, "quest_kills0": 0,
+	"fragments": [], "caches": {}, "trained_day": 0, "done": 0}
+var m1_label: Label
+var m1_ctx_btn: Button
+var m1_panel: Panel
+var m1_panel_title: Label
+var m1_panel_body: Label
+var m1_panel_btns: Array = []
+var m1_near := "" # 当前可互动 id
+var m1_corpse := Vector3.INF # 待搜刮尸体位置 (死人不自动给钱)
+var m1_wake_clinic := false
+var m1_dead_seen := false
+var m1_warn_t := 0.0
+var m1_save_path := "user://m1_save.json"
+var m1_frag_nodes: Array = []
+var m1_demo_phase := -1
+var m1_demo_t := 0.0
+var m1_fail := 0
+const M1_POI := {
+	"clinic": ["义体诊所", Vector3(-9.6, 0, -3.6)],
+	"tavern": ["酒馆", Vector3(9.0, 0, -4.0)],
+	"market": ["市场摊位", Vector3(-7.4, 0, -6.6)],
+	"home": ["居民楼", Vector3(10.8, 0, 4.2)],
+	"gate": ["城门", Vector3(0.0, 0, -10.4)],
+	"ruin_ne": ["东北废墟", Vector3(8.0, 0, -6.0)],
+	"ruin_nw": ["西北废墟", Vector3(-9.4, 0, -6.8)],
+	"ruin_car": ["西南车骸", Vector3(-8.6, 0, 7.4)],
+}
+const M1_FRAGS := [Vector3(-14.2, 0, -1.6), Vector3(14.6, 0, 6.4), Vector3(7.4, 0, -10.0)]
+const M1_FRAG_TEXT := ["碎片一:「……水位线以下, 第三道刻痕还在……」",
+	"碎片二:「……别在钟声停下之后数门……」",
+	"碎片三:「……回来的人, 影子先到……」"] # 只给残句, 不解释不剧透
+
+func _m1_assert(cond: bool, name: String, detail := "") -> void:
+	print("[m1-audit] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		m1_fail += 1
+
+func _m1_init() -> void:
+	# POI 地面小环+名牌 (低成本: 8 环共享材质 + Label3D)
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.42
+	ring_mesh.outer_radius = 0.50
+	ring_mesh.rings = 24
+	ring_mesh.ring_segments = 6
+	for id in M1_POI:
+		var pos: Vector3 = M1_POI[id][1]
+		var r := mi(ring_mesh, mat_glow["amber"] if id.begins_with("ruin") else mat_glow["cyan"],
+			self, pos + Vector3(0, 0.07, 0))
+		r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var lb := Label3D.new()
+		lb.text = str(M1_POI[id][0])
+		lb.font_size = 64
+		lb.pixel_size = 0.0038
+		lb.modulate = Color(0.98, 0.90, 0.72, 0.92)
+		lb.outline_size = 8
+		lb.outline_modulate = Color(0.05, 0.05, 0.06, 0.9)
+		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lb.no_depth_test = true
+		if font:
+			lb.font = font
+		lb.position = pos + Vector3(0, 2.35, 0)
+		add_child(lb)
+	# 隐藏碎片: 微光点, 6m 内才显形 (不标地图)
+	for i in M1_FRAGS.size():
+		var g := mi(_unit_sphere(8), mat_glow["amber"], self,
+			M1_FRAGS[i] + Vector3(0, 0.35, 0), Vector3.ZERO, Vector3(0.09, 0.09, 0.09))
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		g.visible = false
+		m1_frag_nodes.append(g)
+	_m1_build_ui()
+	if not demo and FileAccess.file_exists(m1_save_path):
+		_m1_load(false) # 有存档自动读档续玩
+	_m1_refresh()
+	if not demo:
+		_banner("第%d天 · 金币%d不够过冬: 去酒馆接委托, 或出城门探废墟" % [int(m1.day), int(m1.gold)])
+
+func _m1_build_ui() -> void:
+	# 左上标题面板下: 生存状态一行
+	m1_label = _label(hud_layer, "", 13, Vector2.ZERO, Color(1.0, 0.88, 0.62))
+	_anchor(m1_label, Control.PRESET_TOP_LEFT, 18, 92, 360, 114)
+	# 右侧竖排: 互动(上下文)/吃/包扎/菜单
+	m1_ctx_btn = _button(hud_layer, "互动", func() -> void: _m1_open_near())
+	_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -168, -150, -8, -112)
+	m1_ctx_btn.add_theme_font_size_override("font_size", 16)
+	m1_ctx_btn.visible = false
+	var eat_btn := _button(hud_layer, "吃干粮", func() -> void: _m1_eat())
+	_anchor(eat_btn, Control.PRESET_BOTTOM_RIGHT, -168, -108, -88, -76)
+	var band_btn := _button(hud_layer, "包扎", func() -> void: _m1_bandage())
+	_anchor(band_btn, Control.PRESET_BOTTOM_RIGHT, -84, -108, -8, -76)
+	var menu_btn := _button(hud_layer, "聚落·存档", func() -> void: _m1_open_menu())
+	_anchor(menu_btn, Control.PRESET_BOTTOM_RIGHT, -168, -72, -8, -40)
+	# 中央面板 (交易/委托/恢复/存档共用, 按钮动态重建)
+	m1_panel = _panel(hud_layer)
+	_anchor(m1_panel, Control.PRESET_CENTER, -270, -210, 270, 210)
+	m1_panel.visible = false
+	m1_panel_title = _label(m1_panel, "", 20, Vector2(18, 12), Color(0.98, 0.86, 0.60))
+	m1_panel_body = _label(m1_panel, "", 14, Vector2(18, 46))
+	m1_panel_body.size = Vector2(504, 150)
+	m1_panel_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+func _m1_panel_show(title: String, body: String, actions: Array) -> void:
+	# actions: [[文本, Callable], ...] 最多 8, 两列
+	for b in m1_panel_btns:
+		(b as Button).queue_free()
+	m1_panel_btns.clear()
+	m1_panel_title.text = title
+	m1_panel_body.text = body
+	var all := actions.duplicate()
+	all.append(["关闭", func() -> void: m1_panel.visible = false])
+	for i in all.size():
+		var cb: Callable = all[i][1]
+		var btn := _button(m1_panel, str(all[i][0]), func() -> void:
+			cb.call()
+			_m1_refresh())
+		btn.position = Vector2(18 + (i % 2) * 258, 196 + (i / 2) * 44)
+		btn.size = Vector2(246, 38)
+		btn.add_theme_font_size_override("font_size", 14)
+		m1_panel_btns.append(btn)
+	m1_panel.visible = true
+	banner_t = 0.0
+	if banner_label:
+		banner_label.modulate.a = 0.0
+
+func _m1_quest_text() -> String:
+	if int(m1.quest_stage) == 0:
+		return "委托: 无(去酒馆)"
+	if int(m1.quest_kind) == 0:
+		return "委托: 清剿废墟匪徒 %d/1" % clampi(kills - int(m1.quest_kills0), 0, 1)
+	return "委托: 收集废铁 %d/3" % mini(int(m1.scrap), 3)
+
+func _m1_refresh() -> void:
+	if m1_label:
+		m1_label.text = "金%d 干粮%d 绷带%d 废铁%d 饱腹%d 碎片%d/3 · %s" % [
+			int(m1.gold), int(m1.food), int(m1.bandage), int(m1.scrap),
+			int(m1.hunger), (m1.fragments as Array).size(), _m1_quest_text()]
+
+func _m1_msg(t: String) -> void:
+	_banner(t)
+	_m1_refresh()
+	print("[m1] ", t)
+
+func _m1_spend(n: int) -> bool:
+	if int(m1.gold) < n:
+		_m1_msg("金币不够(%d<%d): 接委托/卖废铁/搜废墟" % [int(m1.gold), n])
+		return false
+	m1.gold = int(m1.gold) - n
+	return true
+
+func _m1_eat() -> void:
+	if int(m1.food) <= 0:
+		_m1_msg("没干粮了: 市场买或酒馆吃饭")
+		return
+	m1.food = int(m1.food) - 1
+	m1.hunger = minf(100.0, float(m1.hunger) + 45.0)
+	_m1_msg("吃下干粮, 饱腹%d" % int(m1.hunger))
+
+func _m1_bandage() -> void:
+	if player.state == "combat":
+		_m1_msg("战斗中包扎不了: 点远处撤离脱战再包扎")
+		return
+	if int(m1.bandage) <= 0:
+		_m1_msg("没绷带: 诊所/市场买")
+		return
+	if player.hp >= player.hp_max - 1.0:
+		_m1_msg("没受伤, 省着绷带")
+		return
+	m1.bandage = int(m1.bandage) - 1
+	player.hp = minf(player.hp_max, player.hp + 32.0)
+	_m1_msg("包扎完成, 生命%d" % int(player.hp))
+
+func _m1_open_near() -> void:
+	match m1_near:
+		"clinic": _m1_open_clinic()
+		"tavern": _m1_open_tavern()
+		"market": _m1_open_market()
+		"home": _m1_open_home()
+		"gate": _m1_open_gate()
+		"corpse": _m1_loot_corpse()
+		"frag": _m1_take_frag()
+		_: _m1_open_cache(m1_near)
+
+func _m1_open_clinic() -> void:
+	_m1_panel_show("义体诊所 · 医生", "「伤口拖久了更贵。」\n治疗回满 %d金 · 绷带 %d金 · 你生命 %d/%d" % [
+		12, 7, int(player.hp), int(player.hp_max)], [
+		["治疗回满(12金)", func() -> void:
+			if _m1_spend(12):
+				player.hp = player.hp_max
+				_m1_msg("治疗完成, 生命回满")
+				_m1_open_clinic()],
+		["买绷带(7金)", func() -> void:
+			if _m1_spend(7):
+				m1.bandage = int(m1.bandage) + 1
+				_m1_msg("绷带+1")
+				_m1_open_clinic()],
+		["打听消息", func() -> void:
+			_m1_msg("医生: 夜里废墟更危险, 守卫说城门外有旧刻痕")]])
+
+func _m1_open_tavern() -> void:
+	var qtxt := "暂无委托" if int(m1.quest_stage) != 0 else (
+		"委托: 清剿东北废墟匪徒, 赏35金+干粮" if int(m1.quest_kind) == 0
+		else "委托: 交3块废铁, 赏30金+绷带")
+	_m1_panel_show("酒馆", "%s\n吃饭(8金饱腹满+回15) · 老兵指点当前武器(20金, 每日一次)\n%s" % [qtxt, _m1_quest_text()], [
+		["接委托" if int(m1.quest_stage) == 0 else "交委托", func() -> void: _m1_quest_act()],
+		["吃饭(8金)", func() -> void:
+			if _m1_spend(8):
+				m1.hunger = 100.0
+				player.hp = minf(player.hp_max, player.hp + 15.0)
+				_m1_msg("吃饱了")
+				_m1_open_tavern()],
+		["老兵指点(20金)", func() -> void:
+			if int(m1.trained_day) == int(m1.day):
+				_m1_msg("今天已指点过, 明天再来")
+			elif _m1_spend(20):
+				m1.trained_day = int(m1.day)
+				_gain_xp(18)
+				_m1_msg("指点完成: %s熟练度+18" % WEAPON_NAMES[player.weapon])
+				_m1_open_tavern()],
+		["打听消息", func() -> void:
+			_m1_msg("酒客: 碎片不止一块, 居民楼那边也有人见过微光")]])
+
+func _m1_quest_act() -> void:
+	if int(m1.quest_stage) == 0:
+		m1.quest_stage = 1
+		m1.quest_kills0 = kills
+		_m1_msg("接下委托: " + _m1_quest_text())
+		_m1_open_tavern()
+		return
+	var done := (kills - int(m1.quest_kills0) >= 1) if int(m1.quest_kind) == 0 else int(m1.scrap) >= 3
+	if not done:
+		_m1_msg("还没完成: " + _m1_quest_text())
+		return
+	if int(m1.quest_kind) == 1:
+		m1.scrap = int(m1.scrap) - 3
+		m1.bandage = int(m1.bandage) + 1
+		m1.gold = int(m1.gold) + 30
+	else:
+		m1.food = int(m1.food) + 1
+		m1.gold = int(m1.gold) + 35
+	m1.done = int(m1.done) + 1
+	m1.quest_stage = 0
+	m1.quest_kind = 1 - int(m1.quest_kind) # 下一单轮换
+	_m1_msg("委托完成! 金币%d · 下一单已挂酒馆" % int(m1.gold))
+	_m1_open_tavern()
+
+func _m1_open_market() -> void:
+	_m1_panel_show("市场 · 商贩", "干粮6金 · 绷带10金 · 废铁收购4金/块\n你金%d 废铁%d" % [int(m1.gold), int(m1.scrap)], [
+		["买干粮(6金)", func() -> void:
+			if _m1_spend(6):
+				m1.food = int(m1.food) + 1
+				_m1_msg("干粮+1")
+				_m1_open_market()],
+		["买绷带(10金)", func() -> void:
+			if _m1_spend(10):
+				m1.bandage = int(m1.bandage) + 1
+				_m1_msg("绷带+1")
+				_m1_open_market()],
+		["卖全部废铁", func() -> void:
+			if int(m1.scrap) <= 0:
+				_m1_msg("没废铁: 去外围废墟搜刮")
+			else:
+				var gain := int(m1.scrap) * 4
+				m1.gold = int(m1.gold) + gain
+				m1.scrap = 0
+				_m1_msg("卖废铁 +%d金" % gain)
+				_m1_open_market()],
+		["打听消息", func() -> void:
+			_m1_msg("商贩: 西南车骸常有废铁, 小心匪徒")]])
+
+func _m1_open_home() -> void:
+	_m1_panel_show("居民楼", "借宿一晚6金: 回满生命, 天亮, 废墟补给刷新\n饱腹会下降, 记得备干粮", [
+		["借宿到天亮(6金)", func() -> void: _m1_rest()],
+		["和居民聊聊", func() -> void:
+			_m1_msg("居民: 夜里大家回屋, 守卫守城门, 商贩收摊")]])
+
+func _m1_rest() -> void:
+	if not _m1_spend(6):
+		return
+	m1.day = int(m1.day) + 1
+	m1.hunger = maxf(5.0, float(m1.hunger) - 28.0)
+	player.hp = player.hp_max
+	time_of_day = 0.30
+	tod_target = -1.0
+	_refresh_sun()
+	if enemy and is_instance_valid(enemy) and enemy.state == "dead":
+		enemy_respawn_t = 0.1
+	_m1_msg("第%d天清晨 · 生命回满, 饱腹%d" % [int(m1.day), int(m1.hunger)])
+	m1_panel.visible = false
+	_m1_save(false)
+
+func _m1_open_gate() -> void:
+	_m1_panel_show("城门 · 守卫", "守卫:「出门就是废墟和匪徒。打不过点远处撤回来, 我这儿安全。」\n中央道路通诊所/酒馆/市场, 外围三处废墟有补给。", [
+		["问匪徒", func() -> void: _m1_msg("守卫: 匪徒盘踞东北废墟, 夜里更凶")],
+		["问刻痕", func() -> void: _m1_msg("守卫: 旧刻痕……我只在换班时瞥见过微光")]])
+
+func _m1_open_cache(id: String) -> void:
+	if not M1_POI.has(id):
+		return
+	var key := id + "@" + str(int(m1.day))
+	if (m1.caches as Dictionary).has(key):
+		_m1_msg("这里今天搜过了, 明天再来")
+		return
+	(m1.caches as Dictionary)[key] = true
+	var scrap_gain := 1 + (hash(key) % 2)
+	m1.scrap = int(m1.scrap) + scrap_gain
+	var extra := ""
+	if hash(key + "f") % 2 == 0:
+		m1.food = int(m1.food) + 1
+		extra = " 干粮+1"
+	else:
+		m1.bandage = int(m1.bandage) + 1
+		extra = " 绷带+1"
+	_m1_msg("搜刮%s: 废铁+%d%s" % [str(M1_POI[id][0]), scrap_gain, extra])
+
+func _m1_loot_corpse() -> void:
+	if m1_corpse == Vector3.INF:
+		return
+	m1_corpse = Vector3.INF
+	var gain := 8 + (kills * 7) % 9
+	m1.gold = int(m1.gold) + gain
+	m1.scrap = int(m1.scrap) + 1
+	_m1_msg("搜刮尸体: 金币+%d 废铁+1" % gain)
+
+func _m1_take_frag() -> void:
+	for i in M1_FRAGS.size():
+		if player.global_position.distance_to(M1_FRAGS[i]) < 3.4 and not (m1.fragments as Array).has(i):
+			(m1.fragments as Array).append(i)
+			m1_frag_nodes[i].visible = false
+			_m1_msg(M1_FRAG_TEXT[i] + " (%d/3)" % (m1.fragments as Array).size())
+			return
+
+func _m1_open_menu() -> void:
+	var frag_lines := "碎片日志: 尚未找到" if (m1.fragments as Array).is_empty() else "碎片日志:\n" + "\n".join((m1.fragments as Array).map(func(i: int) -> String: return M1_FRAG_TEXT[i]))
+	_m1_panel_show("聚落 · 第%d天" % int(m1.day),
+		"金%d 干粮%d 绷带%d 废铁%d 饱腹%d\n%s\n完成委托%d单\n%s" % [
+			int(m1.gold), int(m1.food), int(m1.bandage), int(m1.scrap),
+			int(m1.hunger), _m1_quest_text(), int(m1.done), frag_lines], [
+		["保存", func() -> void: _m1_save(true)],
+		["读档", func() -> void: _m1_load(true)],
+		["保存并退出", func() -> void:
+			_m1_save(true)
+			_m1_msg("已保存, 退出")
+			get_tree().quit()],
+		["新开局(清档)", func() -> void:
+			if FileAccess.file_exists(m1_save_path):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(m1_save_path))
+			_m1_msg("存档已清, 重进游戏新开局")]])
+
+func _m1_save(announce: bool) -> void:
+	if demo and not m1_demo:
+		return
+	var data := {"m1": m1, "hp": player.hp, "weapon": player.weapon,
+		"prof_xp": prof_xp, "kills": kills, "tod": time_of_day,
+		"pos": [player.global_position.x, player.global_position.z]}
+	var f := FileAccess.open(m1_save_path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(data))
+		f.close()
+		if announce:
+			_m1_msg("已保存(第%d天 金%d)" % [int(m1.day), int(m1.gold)])
+
+func _m1_load(announce: bool) -> void:
+	if not FileAccess.file_exists(m1_save_path):
+		if announce:
+			_m1_msg("没有存档")
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(m1_save_path))
+	if not (parsed is Dictionary):
+		if announce:
+			_m1_msg("存档损坏, 未读档")
+		return
+	var d: Dictionary = parsed
+	var saved: Dictionary = d.get("m1", {})
+	for k in saved:
+		m1[k] = saved[k]
+	# JSON 数字/数组类型归一
+	for k in ["gold", "food", "bandage", "scrap", "day", "quest_stage", "quest_kind", "quest_kills0", "trained_day", "done"]:
+		m1[k] = int(m1.get(k, 0))
+	m1.hunger = float(m1.get("hunger", 72.0))
+	m1.fragments = (m1.get("fragments", []) as Array).map(func(v: Variant) -> int: return int(v))
+	player.hp = clampf(float(d.get("hp", player.hp_max)), 1.0, player.hp_max)
+	kills = int(d.get("kills", 0))
+	time_of_day = float(d.get("tod", time_of_day))
+	var px: Array = d.get("prof_xp", [])
+	for i in mini(px.size(), prof_xp.size()):
+		prof_xp[i] = int(px[i])
+	_set_weapon(player, int(d.get("weapon", player.weapon)), false)
+	player.tier = _tier_of(prof_xp[player.weapon])
+	var pos: Array = d.get("pos", [])
+	if pos.size() == 2:
+		player.global_position = Vector3(float(pos[0]), 0, float(pos[1]))
+		player.move_target = player.global_position
+		player.state = "idle"
+		player.opponent = null
+	_refresh_sun()
+	_m1_refresh()
+	if announce:
+		_m1_msg("读档完成(第%d天 金%d)" % [int(m1.day), int(m1.gold)])
+
+func _m1_update(delta: float) -> void:
+	if not player or not is_instance_valid(player):
+		return
+	# 生存: 饱腹随时间/战斗消耗; 饿极掉血到下限并警告
+	var drain := delta / 4.8 * (1.6 if player.state == "combat" else 1.0)
+	m1.hunger = maxf(0.0, float(m1.hunger) - drain)
+	if float(m1.hunger) <= 0.0 and player.state != "dead":
+		player.hp = maxf(10.0, player.hp - delta * 0.35)
+	m1_warn_t -= delta
+	if m1_warn_t <= 0.0:
+		m1_warn_t = 20.0
+		if float(m1.hunger) < 18.0:
+			_banner("饿了: 吃干粮或去酒馆/市场")
+		elif player.hp < player.hp_max * 0.35 and player.state != "combat":
+			_banner("重伤: 包扎或去诊所")
+	# 受伤减速(撤退仍可达), 恢复后还原
+	player.speed = 3.55 if player.hp < player.hp_max * 0.55 else 4.3
+	# 死亡惩罚一次: 丢部分金币/干粮, 诊所醒来(见 _revive_player 钩子)
+	if player.state == "dead" and not m1_dead_seen:
+		m1_dead_seen = true
+		m1_wake_clinic = true
+		m1.gold = maxi(0, int(m1.gold) - 10)
+		m1.food = maxi(0, int(m1.food) - 1)
+		m1.hunger = maxf(20.0, float(m1.hunger) - 20.0)
+	if player.state != "dead":
+		m1_dead_seen = false
+	# 匪徒尸体搜刮点
+	if enemy and is_instance_valid(enemy) and enemy.state == "dead" and m1_corpse == Vector3.INF \
+			and enemy.dead_t < 1.0:
+		m1_corpse = enemy.global_position
+	# 碎片微光近显
+	for i in M1_FRAGS.size():
+		if not (m1.fragments as Array).has(i):
+			m1_frag_nodes[i].visible = player.global_position.distance_to(M1_FRAGS[i]) < 6.0
+	# 上下文互动(节流到每帧距离判定, 8 POI 廉价)
+	var near := ""
+	var near_name := ""
+	if m1_corpse != Vector3.INF and player.global_position.distance_to(m1_corpse) < 2.6:
+		near = "corpse"
+		near_name = "搜刮尸体"
+	else:
+		for i in M1_FRAGS.size():
+			if not (m1.fragments as Array).has(i) and player.global_position.distance_to(M1_FRAGS[i]) < 3.0:
+				near = "frag"
+				near_name = "拾取微光碎片"
+		if near == "":
+			var best := 3.4
+			for id in M1_POI:
+				var d := player.global_position.distance_to(M1_POI[id][1])
+				if d < best:
+					best = d
+					near = id
+					near_name = ("搜刮" if id.begins_with("ruin") else "进入") + str(M1_POI[id][0])
+	m1_near = near
+	if m1_ctx_btn:
+		m1_ctx_btn.visible = near != "" and player.state != "combat"
+		if near != "":
+			m1_ctx_btn.text = near_name
+	_m1_refresh()
+
+## NPC 作息: 按时段切换巡逻端点(商贩市场/守卫城门/医生诊所/
+## 工人金属区/居民居民楼; 夜回屋, 傍晚酒馆/市场)。只改 a/b, 移动
+## 与姿态走既有 _update_town_npcs, 不增 draw call。
+func _m1_npc_schedule() -> void:
+	var hour := time_of_day * 24.0
+	var phase := "night" if (hour >= 22.0 or hour < 6.0) else ("evening" if hour >= 18.0 else "day")
+	for n in town_npcs:
+		if str(n.get("phase", "")) == phase:
+			continue
+		n["phase"] = phase
+		var role := str(n.get("role", ""))
+		var routes := {
+			"商贩": {"day": [Vector3(-7.6, 0, -5.6), Vector3(-10.6, 0, -7.2)],
+				"evening": [Vector3(-7.6, 0, -5.6), Vector3(8.6, 0, -3.4)],
+				"night": [Vector3(10.6, 0, 5.2), Vector3(12.0, 0, 6.4)]},
+			"守卫": {"day": [Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5)],
+				"evening": [Vector3(2.5, 0, -10.5), Vector3(-2.5, 0, -10.5)],
+				"night": [Vector3(1.8, 0, -10.2), Vector3(-1.8, 0, -10.2)]},
+			"工人": {"day": [Vector3(9.0, 0, 7.0), Vector3(13.0, 0, 4.0)],
+				"evening": [Vector3(8.6, 0, -3.2), Vector3(10.4, 0, -4.6)],
+				"night": [Vector3(11.4, 0, 5.6), Vector3(12.6, 0, 4.4)]},
+			"医生": {"day": [Vector3(-8.8, 0, -2.8), Vector3(-10.4, 0, -4.8)],
+				"evening": [Vector3(-8.8, 0, -2.8), Vector3(8.8, 0, -3.6)],
+				"night": [Vector3(-11.2, 0, -3.2), Vector3(-12.4, 0, -4.4)]},
+			"平民": {"day": [Vector3(7.5, 0, -6.0), Vector3(11.0, 0, -3.0)],
+				"evening": [Vector3(8.8, 0, -3.4), Vector3(6.4, 0, 1.5)],
+				"night": [Vector3(11.0, 0, 5.0), Vector3(12.4, 0, 6.0)]},
+		}
+		if routes.has(role):
+			var pair: Array = routes[role][phase]
+			n["a"] = pair[0]
+			n["b"] = pair[1]
+			n["wait"] = 0.0
+
+## --m1-demo: 昼夜同机位 + 玩法闭环亲验(接委托/搜刮/交易/包扎/
+## 学习/交委托/存读档/时钟基线/48招), 截图 screenshots/m1-*.png
+func _m1_demo(delta: float) -> void:
+	m1_demo_t += delta
+	var t := m1_demo_t
+	if m1_demo_phase < 0 and t > 0.4:
+		m1_demo_phase = 0
+		# 时钟基线亲验
+		_start_act(player, "pommel")
+		_m1_assert(absf(player.act_dur - 0.44) < 0.001, "clock pommel=0.44", str(player.act_dur))
+		player.attack_t = -1.0
+		_start_act(player, "feint")
+		_m1_assert(absf(player.act_dur - 0.40) < 0.001, "clock feint=0.40", str(player.act_dur))
+		player.attack_t = -1.0
+		_m1_assert(ACT_NAMES.size() == 48, "48 acts", str(ACT_NAMES.size()))
+		_m1_assert(visual_enabled, "V3 default visual")
+		# 昼: 同机位聚落全景
+		time_of_day = 0.42
+		tod_target = -1.0
+		_refresh_sun()
+		cam_yaw = 0.0
+		cam_pitch_override = deg_to_rad(47.0)
+		cam_override_dist = 21.0
+		cam_dist_cur = 21.0
+		cam_focus_override = Vector3(0, 0, -1.5)
+		cam_target = cam_focus_override
+		player.global_position = Vector3(-2.0, 0, 5.0)
+		player.state = "idle"
+		if enemy and is_instance_valid(enemy):
+			enemy.global_position = Vector3(8.0, 0, -6.0)
+			enemy.state = "idle"
+	elif m1_demo_phase == 0 and t > 1.6:
+		m1_demo_phase = 1
+		_shot("m1-day.png")
+		time_of_day = 0.94
+		_refresh_sun()
+	elif m1_demo_phase == 1 and t > 2.8:
+		m1_demo_phase = 2
+		_shot("m1-night.png") # 同机位夜
+		time_of_day = 0.42
+		_refresh_sun()
+		cam_override_dist = 12.8
+		cam_focus_override = Vector3.INF
+		# 玩法: 酒馆接委托
+		player.global_position = M1_POI["tavern"][1]
+		_m1_quest_act()
+		_m1_assert(int(m1.quest_stage) == 1, "quest accept")
+	elif m1_demo_phase == 2 and t > 4.0:
+		m1_demo_phase = 3
+		_shot("m1-tavern-quest.png")
+		m1_panel.visible = false
+		# 废墟搜刮 + 碎片
+		player.global_position = M1_POI["ruin_ne"][1]
+		var scrap0 := int(m1.scrap)
+		_m1_open_cache("ruin_ne")
+		_m1_assert(int(m1.scrap) > scrap0, "cache loot scrap", str(m1.scrap))
+		player.global_position = M1_FRAGS[2] + Vector3(0.5, 0, 0)
+		_m1_take_frag()
+		_m1_assert((m1.fragments as Array).size() == 1, "fragment collect")
+		_shot("m1-ruins-loot.png")
+	elif m1_demo_phase == 3 and t > 5.2:
+		m1_demo_phase = 4
+		# 受伤->包扎; 缺钱->卖废铁交易
+		player.hp = 40.0
+		player.state = "idle" # 撤退脱战后包扎(战斗中规则拒绝)
+		player.opponent = null
+		if enemy and is_instance_valid(enemy):
+			enemy.state = "idle"
+			enemy.opponent = null
+		_m1_bandage()
+		_m1_assert(player.hp > 40.0, "bandage heal", str(player.hp))
+		player.global_position = M1_POI["market"][1]
+		_m1_open_market()
+	elif m1_demo_phase == 4 and t > 6.4:
+		m1_demo_phase = 5
+		_shot("m1-market.png")
+		m1_panel.visible = false
+		# 模拟清剿完成交委托 + 学习 + 存读档往返
+		kills += 1
+		var gold0 := int(m1.gold)
+		player.global_position = M1_POI["tavern"][1]
+		_m1_quest_act()
+		_m1_assert(int(m1.gold) == gold0 + 35 and int(m1.quest_stage) == 0, "quest report reward", str(m1.gold))
+		m1_panel.visible = false
+		_m1_save(false)
+		var saved_gold := int(m1.gold)
+		m1.gold = 0
+		_m1_load(false)
+		_m1_assert(int(m1.gold) == saved_gold, "save/load roundtrip", str(m1.gold))
+		_m1_open_menu()
+	elif m1_demo_phase == 5 and t > 7.6:
+		m1_demo_phase = 6
+		_shot("m1-menu-save.png")
+		m1_panel.visible = false
+		# 真战斗一帧: 点匪徒自动战斗(48招路径)
+		player.global_position = Vector3(6.4, 0, -5.2)
+		if enemy and is_instance_valid(enemy):
+			enemy.global_position = Vector3(8.0, 0, -6.0)
+			enemy.hp = enemy.hp_max
+			_engage(enemy)
+	elif m1_demo_phase == 6 and t > 9.2:
+		m1_demo_phase = 7
+		_shot("m1-combat.png")
+	elif m1_demo_phase == 7 and t > 11.0:
+		m1_demo_phase = 8
+		_shot("m1-combat2.png")
+		print("[m1-audit] DONE fail=", m1_fail, " gold=", m1.gold,
+			" quest_done=", m1.done, " frags=", (m1.fragments as Array).size(),
+			" acts=", ACT_NAMES.size())
+		get_tree().quit(1 if m1_fail > 0 else 0)
