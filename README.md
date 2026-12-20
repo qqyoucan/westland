@@ -9,6 +9,38 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-charv3 — Character V3 成年男性样板 (MakeHuman CC0, 未托管)
+
+数据源 MPFB/MakeHuman CC0 (hm08 base.obj + asian/caucasian-male-young
+target 各 0.5 + default_weights.mhw, 文件头 CC0); 无 Blender 环境,
+tools/make_character_v3.py 纯 Python/numpy 等价管线: 权重映射到现有
+骨名 (finger1=拇指, MH .L->游戏侧 1), 逐骨帧重定向 MH rest pose
+(臂斜下前伸/宽站姿) -> 游戏 rest (臂下垂掌心朝大腿, 指根/腕/踝与
+现有骨架同名同位同 IBM, 48 招判定/时钟/操作未动, main.gd 未改),
+QEM 减面 (脸/手重要性保护), 人体区域偏移挤出轻型废土装备
+(布衣裤/胸甲/肩甲/护臂/胫甲/靴/腰带/发型/盔壳, 双层实体化+边缘,
+权重取人体), 皮肤 MH 原始 UV + 程序化 skin_v3male 1024 PBR
+(diffuse/normal/ORM), 眼球独立网格, 装备沿用现有 CC0 PBR 与
+adapter 材质/显隐名。仅玩家默认 v3male 轻装露脸发, enemy/npc
+保持旧体型, 旧 Body_*.glb 保留; --legacy-body 回退旧男体,
+--legacy-visual 回退旧程序化身体。Buildings1 建筑保留。
+总三角面 9380 (人体 4796 + 装备/发/眼 4584), 身高约 1.72m。
+
+验证 (Xvfb 软件渲染, 0 脚本错误): --idle-demo fail=0 (呼吸/走跑/
+拔刀战斗收刀, ik_v3male 腕误差 3.7mm/踝 10.5mm/鞋底估计
+-10..-3mm 与旧体型同量级); --grip-audit-demo 六武器掌-柄轴距
+右 太刀1.3/双手剑1.3/单手剑3.8/剑盾2.8/匕首1.1/长矛0.0cm,
+左 0.3/1.3/0.0/4.7cm, 盾握1.5cm, 双匕转刀手指松开重握 pass,
+单手剑后手/击剑架势 pass; 失败 2 项 (单手剑/剑盾右手掌距)
+与 --legacy-body 旧体型完全一致为既存问题。--fencing-demo
+exit=0; --p0-demo 20 次死亡重生 failures=0; --buildings-demo
+failures=0。截图 screenshots/charv3-contact.png (正侧背俯视+
+脸手近景+握持/战斗), GIF screenshots/charv3-idle-combat.gif。
+已知缺陷: 肩部偏膨、肘/胫局部皮肤戳出装备小斑、盔壳偏贴头、
+拇指 bind 姿偏前伸、脸部低模眼窝浅; iPad 真机未测不宣称流畅。
+托管包 export/hosting-charv3 (内嵌分片, pck 37.2MB) 已备未托管,
+等 Hao 看图点头; 二进制增量包见 your_files。
+
 ## v2026.12.20-buildings1 — Issue #8 建筑整改三栋样板 + Issue #10 握持/转刀
 
 贴图审计 (assets/tex 140 文件, 代码引用 87): 完整立面参考图
