@@ -9,6 +9,24 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-grab1 — Grab3D CC0 两模型主角/队友
+
+Hao 附件 Westland.zip: cyberpunk-character-optimized.glb
+(13498 三角) 主角 / hooded-rogue-optimized.glb (13500 三角)
+队友, CC0 AI-assisted (license 在 assets/models/grab3d/),
+24 骨无指骨静态手掌, 匪徒/NPC 保持 rocket3 对应。
+适配仅 visual_adapter: Mixamo 骨名映射 (游戏左=解剖右),
+cm 骨架单位换算, 手终端校准指尖朝握把掌心贴合 (手不反,
+正/侧/背+手部近景 screenshots/newmodels-contact.png,
+握持 screenshots/grab3d-contact2.png), 臂段拉长 16% 补偿
+臂长不足够不到握把。48 招/判定/操作/建筑未动。
+验证 Xvfb: fencing exit=0 正式战斗 101 帧+回归+重生;
+grip-audit failures=9 (掌距 3.3-7.6cm 超标, 静态手掌无
+指骨不能卷握, 如实标注; 待机掌心朝大腿/击剑后手 pass)。
+托管包 export/hosting-grab1 替换同一 slug 不重新 share;
+增量包 westland-increment-grab1.zip 解压到项目根目录。
+已知: 手掌静态开合不能, iPad 真机未测不宣称流畅。
+
 ## v2026.12.20-rocket3 — #10 手指轴/固定外观收尾, 人物冻结
 
 执行 Issue #10 最新评论 (7891070342) 一次性收尾, 禁重新建模/

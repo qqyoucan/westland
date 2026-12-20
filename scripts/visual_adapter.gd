@@ -58,6 +58,20 @@ const ROCKET_HAND_CALIB := Basis(Vector3(0, -1, 0), Vector3(0, 0, -1), Vector3(1
 # 固定外观 (#8/#10 最新): 主角兜帽男18 / 队友夹克长靴女 /
 # 匪徒深色夹克男04 / 商贩平民女 / 守卫军人女 / 工人 / 医生 / 平民男04。
 # 军警仅罕见旧文明遗迹精锐储备, 非默认近战人物。
+# Grab3D CC0 候选 (Hao 附件 Westland.zip, AI-assisted 见 license):
+# 主角 cyberpunk / 队友 hooded-rogue; 24 骨无指骨, 静态手掌。
+const GRAB_BONE := {
+	"hips": "Hips", "spine": "Spine", "chest": "Spine02", "head": "Head",
+	"larm": "RightArm", "lfore": "RightForeArm", "lhand": "RightHand",
+	"rarm": "LeftArm", "rfore": "LeftForeArm", "rhand": "LeftHand",
+	"lup": "RightUpLeg", "lleg": "RightLeg", "lfoot": "RightFoot",
+	"rup": "LeftUpLeg", "rleg": "LeftLeg", "rfoot": "LeftFoot",
+}
+const GRAB_HAND_CALIB := Basis(Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1))
+const GRAB_MODELS := {
+	"grab_cyber": "cyberpunk-character-optimized",
+	"grab_rogue": "hooded-rogue-optimized",
+}
 const ROCKET_MODELS := {
 	"rocket_police": "Police_Male_02",
 	"rocket_police_f": "Police_Female_01",
@@ -99,6 +113,7 @@ var role := "player"
 var body_type := "male"
 var bone_map: Dictionary = BONE
 var is_rocket := false
+var is_grab := false
 var equip_set := 0
 var part_nodes := {} # 部位名 -> MeshInstance3D (装备更换显隐/材质)
 var hair_nodes: Array = []
@@ -388,16 +403,18 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 		# #8/#10 固定外观: 主角 Male_Adult_18 兜帽男; --v4/--v3 回退
 		body_type = "v3male" if "--v3-body" in OS.get_cmdline_user_args() \
 			else ("v4male" if "--v4-body" in OS.get_cmdline_user_args() \
-			else "rocket_civilian18")
+			else "grab_cyber")
 	elif not ROCKET_MODELS.has(body_type) \
 			and not ("--legacy-body" in OS.get_cmdline_user_args()):
 		# 固定外观默认: 队友 Female_Adult_04 / 匪徒 Male_Adult_04
 		body_type = "rocket_civilian_f" if role == "npc" and body == "female" \
 			else ("rocket_civilian" if role == "enemy" else body_type)
-	is_rocket = ROCKET_MODELS.has(body_type)
-	bone_map = ROCKET_BONE if is_rocket else BONE
-	var model_path: String = "res://assets/models/rocketbox/" + str(ROCKET_MODELS[body_type]) + ".glb" \
-		if is_rocket else "res://assets/models/Body_" + body_type + ".glb"
+	is_grab = GRAB_MODELS.has(body_type)
+	is_rocket = ROCKET_MODELS.has(body_type) or is_grab
+	bone_map = GRAB_BONE if is_grab else (ROCKET_BONE if is_rocket else BONE)
+	var model_path: String = "res://assets/models/grab3d/" + str(GRAB_MODELS[body_type]) + ".glb" if is_grab \
+		else ("res://assets/models/rocketbox/" + str(ROCKET_MODELS[body_type]) + ".glb" \
+		if is_rocket else "res://assets/models/Body_" + body_type + ".glb")
 	print("[visual] role=", role, " body=", body_type, " model=", model_path)
 	var inst: Node3D = load(model_path).instantiate()
 	add_child(inst)
@@ -438,7 +455,7 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 	# 骨骼映射与 rest 姿态
 	for k in bone_map:
 		idx[k] = sk.find_bone(bone_map[k])
-	if is_rocket:
+	if is_rocket and not is_grab:
 		# 游戏左(-X)=解剖 R, 游戏右(+X)=解剖 L; Finger0=拇指
 		# 1=食指 2=中指 3=无名指 4=小指, 后缀 1/2=中/末节
 		var rmap := {"index": "1", "middle": "2", "ring": "3", "pinky": "4"}
@@ -461,7 +478,7 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void
 		rest_local[i] = sk.get_bone_rest(i).basis
 	for i in sk.get_bone_count():
 		_rest_global(i)
-	if is_rocket:
+	if is_rocket and not is_grab:
 		_cache_finger_axes()
 	for k in bone_map:
 		var child: String = CHILD[k]
@@ -549,7 +566,9 @@ func _add_role_accessories() -> void:
 	var box := BoxMesh.new(); box.size = Vector3.ONE
 	var cyl := CylinderMesh.new(); cyl.top_radius = 0.5; cyl.bottom_radius = 0.5; cyl.height = 1.0
 	var cone := CylinderMesh.new(); cone.top_radius = 0.02; cone.bottom_radius = 0.5; cone.height = 1.0
-	if is_rocket:
+	if is_grab:
+		pass # cm 骨架缩放下旗贴不可见, 势力靠脚环; 不加盒子配件
+	elif is_rocket:
 		# 势力小旗贴按 team/faction (不按 body_type, 换模型不变色):
 		# 蓝=军团 红=蛮族 城镇中立无贴
 		var fac := Color(0.15, 0.45, 1.0) if faction == "legion" \
@@ -831,8 +850,9 @@ func update_from_fighter(f: Node3D) -> void:
 	# 独立模型肩高 1.46 vs 权威臂原点 1.52: 髋抬 2cm 对齐肩线, 腿 IK 贴脚补偿
 	# 不再髋抬: 抬升使髋-踝距超腿长和 (.84) 致脚 IK 钳制差 3cm
 	# Rocketbox 腿长 .794 < 权威 .84: 髋降 2cm 使鞋底接地/踝 IK 贴合
-	var hips_drop := Vector3(0, -0.02, 0) if is_rocket else Vector3.ZERO
-	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + hips_drop + _rel_basis(f).inverse() * off)
+	var hips_drop := Vector3(0, -0.02, 0) if (is_rocket and not is_grab) else Vector3.ZERO
+	var unit: float = maxf(sk.global_transform.basis.get_scale().y, 0.0001) # grab cm 骨架 0.01
+	sk.set_bone_pose_position(idx["hips"], hips_rest_pos + (hips_drop + _rel_basis(f).inverse() * off) / unit)
 	# 终端骨骼完整基 (Issue #3): 头/手/脚不再用单方向最短弧对齐。
 	# 头: 权威 head 基 (含躯干前倾+头回正/搏斗低头) * rest_global(head)
 	_set_basis("head", _auth_basis(f, f.head) * rest_global[idx["head"]], desired)
@@ -847,8 +867,13 @@ func update_from_fighter(f: Node3D) -> void:
 		_ik("larm", "lfore", _to_skel_pos(f.pron_l.global_position), desired)
 		_ik("rup", "rleg", _to_skel_pos(f.foot_r.global_position), desired)
 		_ik("lup", "lleg", _to_skel_pos(f.foot_l.global_position), desired)
-	var hand_calib_r: Basis = ROCKET_HAND_CALIB if is_rocket else rest_global[idx["rhand"]]
-	var hand_calib_l: Basis = ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]]
+	if is_grab:
+		# Grab3D 臂长 ~49cm < 权威链, 腕 IK 够不到握把 (差 ~9cm);
+		# 臂段沿骨 Y 拉长 16% 视觉补偿 (不改判定/挂点)
+		for ak in ["larm", "lfore", "rarm", "rfore"]:
+			sk.set_bone_pose_scale(idx[ak], Vector3(1.0, 1.16, 1.0))
+	var hand_calib_r: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["rhand"]])
+	var hand_calib_l: Basis = GRAB_HAND_CALIB if is_grab else (ROCKET_HAND_CALIB if is_rocket else rest_global[idx["lhand"]])
 	_set_basis("rhand", _auth_basis(f, f.pron_r) * hand_calib_r, desired)
 	_set_basis("lhand", _auth_basis(f, f.pron_l) * hand_calib_l, desired)
 	_set_basis("rfoot", _auth_basis(f, f.foot_r) * rest_global[idx["rfoot"]], desired)

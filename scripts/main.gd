@@ -1364,7 +1364,7 @@ func _spawn_enemy() -> void:
 	if battle_mode >= 1: # 1v2 / 2v2 第二名敌人
 		enemy2 = _make_enemy_fighter(1, Vector3(6.4, 0, 0.8))
 	if battle_mode == 2: # 2v2 队友 AI（我方，武器/打法轮换）
-		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "rocket_civilian_f")
+		ally = _make_fighter(false, "队友", Color(0.16, 0.30, 0.22), Color(0.12, 0.10, 0.09), COL.skin, player_skill, "grab_rogue")
 		ally.team = 0
 		ally.position = Vector3(-6.2, 0, 4.2)
 		ally.rotation.y = -0.6
