@@ -33,13 +33,20 @@ const CHILD := {
 	"lup": "lleg", "lleg": "lfoot", "lfoot": "",
 	"rup": "rleg", "rleg": "rfoot", "rfoot": "",
 }
-const EQUIP_TEX := {
-	"player": {"chest": "fac_legion_chest_op.webp", "helm": "fac_legion_helm_op.webp", "mask": "enemy_mask_op.webp"},
-	"npc": {"chest": "fac_guild_chest_op.webp", "helm": "fac_guild_chest_op.webp", "mask": "enemy_mask_op.webp"},
-	"enemy": {"chest": "enemy_chest_op.webp", "helm": "enemy_mask_op.webp", "mask": "enemy_mask_op.webp"},
+# Issue #8 PBR: 真实 CC0 素材 (ambientCG/Poly Haven 1K, 见 assets/pbr/SOURCES.md)。
+# 按部位分材质, 不再共用 chest AI 图整贴; 势力色仅 tint 涂漆甲/布料。
+const PBR_DIR := "res://assets/pbr/"
+# CC0 PBR: tint 只做势力色偏, 压暗去粉彩; 真实 diffuse 承担质感
+const ROLE_TINT := {
+	"player": {"paint": Color(0.55, 0.66, 0.84), "cloth": Color(0.52, 0.58, 0.66),
+		"leather": Color(0.52, 0.45, 0.40)},
+	"npc": {"paint": Color(0.78, 0.56, 0.38), "cloth": Color(0.66, 0.62, 0.48),
+		"leather": Color(0.66, 0.54, 0.42)},
+	"enemy": {"paint": Color(0.72, 0.40, 0.32), "cloth": Color(0.64, 0.48, 0.40),
+		"leather": Color(0.56, 0.40, 0.34)},
 }
 
-static var _mat_cache := {} # role|mesh_name -> Material (全角色共享, 不逐人复制)
+static var _mat_cache := {} # role|category -> Material (全角色共享, 不逐人复制)
 static var _tex_cache := {}
 
 var sk: Skeleton3D
@@ -67,46 +74,65 @@ static func _tex(path: String) -> Texture2D:
 		_tex_cache[path] = load(path)
 	return _tex_cache[path]
 
-func _equip_material(mesh_name: String, tint: Color, cloth_tint: Color) -> Material:
-	var key := role + "|" + mesh_name
-	if _mat_cache.has(key):
-		return _mat_cache[key]
-	var set_tex: Dictionary = EQUIP_TEX[role]
-	var path := ""
-	var rough := 0.58
-	var metal := 0.42
-	var is_cloth := mesh_name.begins_with("Continuous") or mesh_name.begins_with("Boot") \
-		or mesh_name.begins_with("Utility belt")
+## PBR 材质工厂 (共享缓存): diffuse sRGB + normal OpenGL + rough/AO/metal
+## 线性灰度。roughness/metallic 标量与贴图相乘: 涂漆甲 metallic=0.9 但
+## metal 掩膜涂漆区=0/刮擦露钢区=1, 故涂漆面实际非金属、露钢处金属。
+static func pbr_mat(cache_key: String, pbr_name: String, tint: Color,
+		metallic: float, uv_scale: float, rough_mul := 1.0) -> StandardMaterial3D:
+	if _mat_cache.has(cache_key):
+		return _mat_cache[cache_key]
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _tex(PBR_DIR + pbr_name + "_diffuse.jpg")
+	m.albedo_color = tint
+	m.normal_enabled = true
+	m.normal_texture = _tex(PBR_DIR + pbr_name + "_normal.jpg")
+	m.normal_scale = 0.85
+	m.roughness = rough_mul
+	m.roughness_texture = _tex(PBR_DIR + pbr_name + "_rough.jpg")
+	m.metallic = metallic
+	m.metallic_texture = _tex(PBR_DIR + pbr_name + "_metal.jpg")
+	m.ao_enabled = true
+	m.ao_texture = _tex(PBR_DIR + pbr_name + "_ao.jpg")
+	m.set("texture_repeat", 1) # TextureRepeat.ENABLED
+	m.uv1_scale = Vector3(uv_scale, uv_scale, 1)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_mat_cache[cache_key] = m
+	return m
+
+func _equip_material(mesh_name: String) -> Material:
+	var t: Dictionary = ROLE_TINT[role]
+	# 部位 -> (PBR 类, tint, metallic, uv 平铺) 甲片 2-3 次平铺保 texel 密度
+	var cat := ""
+	var pbr := ""
+	var tint: Color = t.paint
+	var metallic := 0.0
+	var uv := 2.0
 	if mesh_name.begins_with("Chest plate") or mesh_name.begins_with("Abdominal") \
 			or mesh_name.begins_with("Shoulder shell") \
 			or mesh_name.begins_with("Shin guard") or mesh_name.begins_with("Thigh armor"):
-		path = set_tex.chest
-	elif mesh_name.begins_with("Forearm vambrace"):
-		path = "armguard_op.webp"
+		cat = "paint"; pbr = "painted_metal"; metallic = 0.9; uv = 2.5
 	elif mesh_name.begins_with("Fitted helmet"):
-		path = set_tex.helm
+		cat = "helm"; pbr = "painted_metal"; tint = t.paint.darkened(0.18)
+		metallic = 0.9; uv = 2.0
+	elif mesh_name.begins_with("Forearm vambrace") or mesh_name.begins_with("Chest trim") \
+			or mesh_name.begins_with("Shin marking") or mesh_name.begins_with("Belt buckle"):
+		cat = "steel"; pbr = "bare_steel"
+		tint = t.paint.lerp(Color(0.95, 0.96, 0.98), 0.72) # 裸钢带一点势力色
+		metallic = 0.85; uv = 2.0
 	elif mesh_name.begins_with("Angular mask"):
-		path = set_tex.mask
-		rough = 0.8
-		metal = 0.05
-	elif mesh_name.begins_with("Hip pouch"):
-		path = "coat_op.webp"
-		rough = 0.85
-		metal = 0.0
-	elif is_cloth:
-		path = "cloth.jpg"
-		rough = 0.88
-		metal = 0.0
-	var m: Material = null
-	if path != "":
-		var sm := StandardMaterial3D.new()
-		sm.albedo_texture = _tex("res://assets/tex/" + path)
-		sm.albedo_color = cloth_tint if is_cloth else tint
-		sm.roughness = rough
-		sm.metallic = metal
-		m = sm
-	_mat_cache[key] = m
-	return m
+		cat = "mask"; pbr = "leather"; tint = t.leather.darkened(0.25); uv = 1.6
+	elif mesh_name.begins_with("Continuous"):
+		cat = "cloth"; pbr = "fabric"; tint = t.cloth; uv = 3.0
+	elif mesh_name.begins_with("Boot"):
+		cat = "rubber"; pbr = "rubber"; tint = Color(0.30, 0.30, 0.29); uv = 1.8 # 橡胶靴哑光无反光
+	elif mesh_name.begins_with("Utility belt") or mesh_name.begins_with("Hip pouch"):
+		cat = "leather"; pbr = "leather"; tint = t.leather; uv = 1.8
+	elif mesh_name.begins_with("Recessed visor"):
+		cat = "visor"; pbr = "bare_steel"; tint = Color(0.16, 0.17, 0.19)
+		metallic = 0.6; uv = 1.0
+	if cat == "":
+		return null # Thin visor light 等走源材质 (保留自发光)
+	return pbr_mat(role + "|" + cat, pbr, tint, metallic, uv)
 
 ## f: main.gd Fighter (旧关节代理); role_name: player/npc/enemy
 func setup(f: Node3D, role_name: String) -> void:
@@ -118,21 +144,14 @@ func setup(f: Node3D, role_name: String) -> void:
 	if ap:
 		ap.active = false # 姿态全由权威时钟驱动, 导入片段不参与正式玩法
 		ap.queue_free()
-	var tint := Color(0.72, 0.76, 0.84)
-	var cloth_tint := Color(0.42, 0.46, 0.55)
-	if role == "npc":
-		tint = Color(0.78, 0.66, 0.5)
-		cloth_tint = Color(0.5, 0.42, 0.32)
-	elif role == "enemy":
-		tint = Color(0.82, 0.62, 0.58)
-		cloth_tint = Color(0.4, 0.3, 0.28)
+	var tint: Color = ROLE_TINT[role].paint
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m2 := mi as MeshInstance3D
 		if (m2.name.begins_with("Abdominal") or m2.name.begins_with("Belt")
 				or m2.name.begins_with("Hip pouch") or m2.name.begins_with("Utility")):
 			m2.visible = false # 小件减 draw call (游戏距离不可见), 剪影件保留
 			continue
-		var em := _equip_material(m2.name, tint, cloth_tint)
+		var em := _equip_material(m2.name)
 		if em:
 			m2.material_override = em
 		elif m2.mesh and m2.mesh.get_surface_count() > 0:
@@ -179,17 +198,14 @@ func setup(f: Node3D, role_name: String) -> void:
 ## 骨骼挂点配件: 玩家天线+不对称肩甲+青光条 / 敌人宽檐+背旗杆 /
 ## NPC 兜帽+背包卷。低面数共享材质, 远距离靠剪影辨认势力。
 func _add_role_accessories() -> void:
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.16, 0.17, 0.18)
-	dark.roughness = 0.85
+	var dark := pbr_mat("acc|dark", "bare_steel", Color(0.30, 0.31, 0.33), 0.7, 1.5)
 	var accent := StandardMaterial3D.new()
 	accent.albedo_color = Color(0.1, 0.8, 0.9) if role == "player" else Color(0.85, 0.2, 0.14)
 	accent.emission_enabled = true
 	accent.emission = accent.albedo_color
 	accent.emission_energy_multiplier = 1.6
-	var cloth := StandardMaterial3D.new()
-	cloth.albedo_color = Color(0.35, 0.30, 0.22) if role == "npc" else Color(0.25, 0.16, 0.14)
-	cloth.roughness = 0.95
+	var cloth := pbr_mat("acc|cloth|" + role, "fabric",
+		Color(0.80, 0.72, 0.55) if role == "npc" else Color(0.62, 0.42, 0.36), 0.0, 2.0)
 	var head_att := BoneAttachment3D.new()
 	head_att.bone_name = BONE["head"]
 	sk.add_child(head_att)

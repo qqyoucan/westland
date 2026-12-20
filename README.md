@@ -9,6 +9,107 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-cc0pbr1 — 真实 CC0 PBR 材质 + 灰绿氛围 (Issue #8)
+
+Hao 已授权直接部署正式可玩版 (托管 slug kuang-ye-yu-jin-godotxiao-yang),
+原版 main.tscn 点击移动/点敌人自动战斗/48 招判定伤害时钟不变, 无摇杆。
+
+修改内容:
+- 真实 CC0 素材 11 类 1K (Poly Haven/ambientCG, 来源许可见
+  assets/pbr/SOURCES.md): painted_metal=green_metal_rust (指定
+  PaintedMetal015 带迷彩文字不适用已换), bare_steel=metal_plate_02
+  (MetalPlates001 点阵孔板不适用已换), leather/fabric/concrete/
+  concrete_layers/rusty_metal/shutter_rust/worn_asphalt 按指定,
+  追加 rubber=Rubber001, wood=wood_planks_grey。原始下载
+  assets/pbr_cc0_raw/ (已 .gdignore + 导出排除, 不进包不进仓库)。
+- 不只同名替换: 逐材质降饱和压暗灰绿/灰褐校正, 牛仔去蓝转灰橄榄;
+  合成掉漆露钢 (写入 metal 掩膜)/锈斑/雨痕锈水/裂缝接缝/褪色脏污/
+  油渍浮尘, 周期噪声无缝平铺; rough 地板抬高防塑料光泽。
+- 人物按部位 UV 适配: 甲=painted_metal, 护腕饰条=bare_steel,
+  面罩腰带=leather, 布衣=fabric, 靴=rubber 哑光; 势力 tint 压暗去粉彩。
+- 建筑保留门窗招牌结构: 招牌发光 0.55->0.22 防过曝; 局部模型改进
+  雨棚+撑杆/门阶门框/窗台十字框/墙基潮湿带/空调外机格栅/垂招/
+  门边货箱油桶 (并入 Merger 零新增 draw call); GLB 木质改 wood PBR,
+  GLB tint 压暗灰绿防薄荷粉彩。
+- 环境光去灰白粉彩: 环境光能量昼 1.15->0.78, 曝光 1.32->1.16,
+  饱和 0.74->0.60, 对比 1.14, 天空/雾灰绿压暗, 阳光昼 2.3 做主光。
+
+测试结果 (Xvfb 软件渲染 960x540, --pbr-demo=c, 软件 FPS 约 2 不代表真机):
+- 新旧同机位接触表 screenshots/pbr-cc0-contact.png (人物/商铺/GLB/
+  正式俯视战斗), 真实自动战斗 GIF screenshots/pbr-cc0-combat.gif。
+- 战斗回归 7 秒多招命中格挡反击, 0 脚本错误; draw call 约 403-411,
+  prims 约 196-203k。Web 导出 pck 24,056,200 字节 (CC0 贴图增量),
+  托管 pck base64 8 分片往返校验一致。
+- 增量资产包 westland-pbr-cc0-increment.zip (assets/pbr 全部 jpg+.import
+  +SOURCES.md, <25MB)。
+
+已知问题:
+- 人物整体偏暗沉 (灰绿废土取向), 真机亮度待 Hao 判断。
+- leather 缝线每 tile 重复; bare_steel 钢板接缝网格尺度随 UV;
+  GLB UV texel 密度不均; 下载总量约 45MB 较里程碑版增大。
+- 真机 FPS/手感/外放未测, 不宣称流畅。
+
+下一步: Hao 真机看亮度与材质; 按反馈微调 tint/曝光; GLB texel 校准。
+
+## v2026.12.20-pbr1 — PBR 材质专项 (Issue #8)
+
+未托管: 先 A/B 接触表/GIF 给 Hao 确认, 点头再托管 (规矩 6)。正式玩法
+基准不变: 点击移动/点敌人自动战斗/48 招判定伤害时钟未改 (main.gd
+只动材质函数与 --pbr-demo 演示机位), 无摇杆/手动按钮。
+
+素材来源 (如实说明): Issue #8 评论中的外部下载链接本轮未执行下载
+(链接需 Hao 确认), 未下载任何 CC0 素材。改用本地程序化生成同类
+1K PBR (tools/make_pbr.py, numpy/PIL 固定种子可复现, 自有生成):
+painted_metal (喷漆护甲, 边缘刮擦露金属) / bare_steel (裸钢拉丝) /
+leather (旧皮革) / fabric (灰橄榄织物编织纹) / concrete /
+concrete_layers (破损分层) / rusty_metal / shutter_rust (卷帘横条锈) /
+worn_asphalt, 共 9 类 tileable; 每类 diffuse 1024 sRGB + normal
+1024 OpenGL + rough/AO/metal 512 线性灰度, 另 checker.jpg UV 检查图。
+assets/pbr/ 共 46 文件 3.13MB (jpg q80/85), 增量包
+westland-pbr-increment-pbr1.zip 仅含 assets/pbr 新增文件。
+
+修改内容:
+- 人物 (visual_adapter.gd _equip_material): 按部位分材质, 不再共用
+  chest AI 图整贴。胸/肩/胫/腿甲=painted_metal, 护腕/饰条=bare_steel,
+  盔=painted_metal 深色变体, 面罩/靴/腰带/腰包=leather, 布衣=fabric。
+  势力色仅 tint: player 冷灰蓝 / enemy 深红褐 / npc 暖褐, 不整身染色;
+  势力轮廓配件保留。物理值: 涂漆甲 metallic 0.9 x metal 掩膜
+  (涂漆区掩膜 0 实际非金属, 刮擦露钢区 1), 裸钢 0.85, 皮/布 0;
+  roughness/AO/normal 贴图齐全, uv1_scale 甲片 2.5/布 3.0 平铺保
+  texel 密度, mipmap anisotropic, 共享材质缓存不逐人复制。
+- 建筑 (main.gd _pbr_mat/_pbr_quad/_glb_dedup_mats/_house): 门面 AI 图
+  整张贴+整图 emission 取消, 正面 concrete/concrete_layers PBR 按
+  世界尺度平铺 (tile 3.2m), 招牌改独立小面片仅招牌区发光+霓虹边条;
+  侧面 concrete/rusty_metal, 屋顶 rusty_metal/shutter_rust, 地面与
+  中央街道 worn_asphalt PBR。GLB 建筑材质按名称/颜色分类映射 PBR
+  (混凝土/锈/卷帘/钢/木/布), 不再统一乘灰绿 tint 压暗, 金属度按类;
+  霓虹/玻璃/植被保留源材质。静态合批保留。
+- 验收演示 --pbr-demo=a|b: 三角色 (player/npc/enemy) 正/侧/背 +
+  UV checker 正/侧/背 + 程序化房屋/GLB 建筑各一栋 A/B 同机位 +
+  正式俯视真实自动战斗录帧。
+
+测试结果 (Xvfb 软件渲染 960x540, --pbr-demo, 软件 FPS 约 2 不代表真机):
+- 改前 A / 改后 B 同机位截图 pbr_a_*.png / pbr_b_*.png, checker
+  pbr_checker_*.png, 接触表 screenshots/pbr-contact.png, 战斗 GIF
+  screenshots/pbr-combat.gif (22 帧真实自动战斗, 正常 AI 非摆拍)。
+- 战斗回归: B 版 7 秒自动战斗多招命中/格挡/反击 (act_thrust/
+  slash/overhead/feint 等), player_hp 100->61, 0 脚本错误。
+- 性能数据: draw call A 412 / B 404 (战斗瞬间采样, 含 HUD),
+  GLB 合批 town 498 面->15 draw call (A 10), kit 297 面->14 (A 9),
+  分类 tint 变体使 GLB 合批 +9, 总量未涨; prims 约 204k。
+  纹理新增 46 文件 3.13MB。
+
+已知问题:
+- 程序化素材质感上限低于真 CC0 照片扫描; 链接确认后可同名替换
+  assets/pbr/ 文件, 代码不用改。
+- GLB 建筑 UV 尺度不一, PBR repeat 统一 2, 个别面 texel 密度不均。
+- 招牌面片为现有 stall/sign 图, 与店型不完全对应; 门窗为几何盒
+  叠在混凝土立面上, 无凹进深度。
+- 真机 FPS/手感未测, 软件渲染帧率不代表真机。
+
+下一步: Hao 看 A/B 接触表点头后托管; 确认外部素材链接后评估替换
+程序化贴图; GLB texel 密度按建筑 AABB 世界尺度校准。
+
 ## v2026.12.20-fencing1 — 单手剑西洋剑专项 + 关背景风声 (Issue #7)
 
 未托管: 先 GIF/接触表给 Hao 确认, 点头再托管 (规矩 6)。正式入口

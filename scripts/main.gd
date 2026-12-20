@@ -113,6 +113,12 @@ var visual_demo := false # 赛博废土画面小样演示：全景街区+近景�
 var uv_demo := false
 var fix_demo := false
 var fencing_demo := false # Issue #7 单手剑西洋剑专项验收录制
+var pbr_demo := false # Issue #8 PBR A/B 验收: 三角色正侧背+checker+建筑+正式战斗
+var pbr_tag := "b"
+var pbr_phase := -1
+var pbr_t := 0.0
+var pbr_frames := 0
+var pbr_saved_mats := {}
 var milestone_demo := false # 里程碑验收: #3/#5/#4/#6 综合录制 # 五项根修验证：贴图/标识环/重生/武器贴皮/关节 # 人物 UV 化对比：五势力并排正面/侧面/背面+真实战斗（改前/改后同机位）
 var multi_started := false
 var multi_frames := 0
@@ -657,6 +663,43 @@ func _tex_mat(tex_name: String, alpha := false, emission := 0.0, repeat := Vecto
 	tex_mats[key] = m
 	return m
 
+## Issue #8 PBR 材质 (程序化生成 assets/pbr/, tools/make_pbr.py, 非下载):
+## diffuse+normal+rough/AO/metal 掩膜, repeat 按世界尺度 (tile 约 3.2m)。
+## 共享缓存, 不逐栋复制 (遮挡 alpha 需独立的由调用方 duplicate)。
+func _pbr_mat(pbr_name: String, repeat := Vector2.ONE, tint := Color.WHITE,
+		metallic := 0.0) -> StandardMaterial3D:
+	var key := "pbr|" + pbr_name + "|r" + str(repeat) + "|t" + tint.to_html() \
+		+ "|m" + str(metallic)
+	if tex_mats.has(key):
+		return tex_mats[key]
+	var m := StandardMaterial3D.new()
+	var base := "res://assets/pbr/" + pbr_name
+	m.albedo_texture = load(base + "_diffuse.jpg")
+	m.albedo_color = tint
+	m.normal_enabled = true
+	m.normal_texture = load(base + "_normal.jpg")
+	m.normal_scale = 0.9
+	m.roughness = 1.0
+	m.roughness_texture = load(base + "_rough.jpg")
+	m.metallic = metallic
+	m.metallic_texture = load(base + "_metal.jpg")
+	m.ao_enabled = true
+	m.ao_texture = load(base + "_ao.jpg")
+	m.set("texture_repeat", 1)
+	m.uv1_scale = Vector3(repeat.x, repeat.y, 1)
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	tex_mats[key] = m
+	return m
+
+func _pbr_quad(parent: Node, pbr_name: String, size: Vector2, pos: Vector3,
+		rot := Vector3.ZERO, tint := Color.WHITE, metallic := 0.0) -> MeshInstance3D:
+	var repeat := Vector2(maxf(size.x / 3.2, 0.5), maxf(size.y / 3.2, 0.5))
+	var inst := mi(_unit_quad(), _pbr_mat(pbr_name, repeat, tint, metallic),
+		parent, pos, rot, Vector3(size.x, size.y, 1))
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inst.custom_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
+	return inst
+
 func _unit_quad() -> QuadMesh:
 	if not _mesh_cache.has("quad"):
 		var q := QuadMesh.new()
@@ -1096,7 +1139,12 @@ func _ready() -> void:
 	fix_demo = "--fix-demo" in args
 	milestone_demo = "--milestone-demo" in args
 	fencing_demo = "--fencing-demo" in args
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo
+	for a in args:
+		if a.begins_with("--pbr-demo"):
+			pbr_demo = true
+			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
+			if pbr_tag == "": pbr_tag = "b"
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1137,6 +1185,7 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_uv")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_milestone")
 		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_fencing")
+		DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_pbr")
 		print("[demo] start quality=", QUALITY_NAMES[quality])
 
 func _make_enemy_fighter(idx: int, pos: Vector3) -> Fighter:
@@ -1430,21 +1479,21 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.50, 0.56, 0.52) # 灰绿环境光
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.34, 0.40, 0.36) # 灰绿环境光 (CC0 PBR: 压低防灰白粉彩)
+	env.ambient_light_energy = 0.42
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.fog_enabled = false
-	env.fog_light_color = Color(0.16, 0.22, 0.28)
+	env.fog_light_color = Color(0.13, 0.18, 0.17)
 	env.fog_light_energy = 0.7
 	env.fog_sun_scatter = 0.2
 	env.fog_density = 0.008
 	env.fog_height_density = 0.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.32
+	env.tonemap_exposure = 1.16
 	env.adjustment_enabled = true # 低饱和+微对比：废土夜色不艳俗
-	env.adjustment_saturation = 0.74 # 低饱和灰绿 (Issue #1 氛围)
-	env.adjustment_contrast = 1.08
-	env.adjustment_brightness = 0.99
+	env.adjustment_saturation = 0.60 # 低饱和灰绿 (Issue #1 氛围)
+	env.adjustment_contrast = 1.14
+	env.adjustment_brightness = 0.97
 	env.glow_enabled = false # 由画质档控制
 	env.glow_intensity = 0.32
 	env.glow_strength = 0.60
@@ -1488,15 +1537,15 @@ func _refresh_sun() -> void:
 	var day := clampf(elev * 2.2 + 0.25, 0.0, 1.0)
 	var dusk: float = clampf(1.0 - absf(elev) * 3.2, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.0)
 	var night := clampf(-elev * 3.0, 0.0, 1.0)
-	sun.light_energy = lerpf(0.55, 1.9, day) # 夜里作冷月光，霓虹做局部光源感
+	sun.light_energy = lerpf(0.45, 2.3, day) # 强方向光+低环境=沉重体积感 # 夜里作冷月光，霓虹做局部光源感
 	sun.light_color = Color(0.62, 0.72, 0.95).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
-	sky_mat.sky_top_color = Color(0.03, 0.05, 0.12).lerp(Color(0.30, 0.46, 0.68), day).lerp(Color(0.32, 0.34, 0.52), dusk * 0.7)
-	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.16).lerp(Color(0.62, 0.62, 0.58), day).lerp(Color(0.85, 0.48, 0.28), dusk)
+	sky_mat.sky_top_color = Color(0.02, 0.04, 0.07).lerp(Color(0.16, 0.24, 0.27), day).lerp(Color(0.24, 0.25, 0.34), dusk * 0.7)
+	sky_mat.sky_horizon_color = Color(0.05, 0.08, 0.10).lerp(Color(0.42, 0.46, 0.40), day).lerp(Color(0.72, 0.40, 0.23), dusk)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
-	env.ambient_light_color = Color(0.42, 0.50, 0.68).lerp(Color(0.72, 0.68, 0.60), day).lerp(Color(0.82, 0.60, 0.42), dusk * 0.75)
-	env.ambient_light_energy = lerpf(1.35, 1.15, day)
+	env.ambient_light_color = Color(0.26, 0.32, 0.40).lerp(Color(0.50, 0.53, 0.46), day).lerp(Color(0.66, 0.46, 0.32), dusk * 0.75)
+	env.ambient_light_energy = lerpf(0.90, 0.78, day) # CC0: 低环境光保材质层次, 阳光做主光
 	if env.fog_enabled:
-		env.fog_light_color = Color(0.10, 0.15, 0.20).lerp(Color(0.62, 0.62, 0.58), day).lerp(Color(0.72, 0.42, 0.28), dusk)
+		env.fog_light_color = Color(0.08, 0.12, 0.13).lerp(Color(0.40, 0.44, 0.40), day).lerp(Color(0.60, 0.35, 0.23), dusk)
 		env.fog_density = lerpf(0.006, 0.004, day)
 	lamp_factor = clampf(night + dusk * 0.85, 0.0, 1.0)
 	win_mat.emission_energy_multiplier = 0.15 + 1.5 * lamp_factor
@@ -1531,10 +1580,7 @@ func _ground_texture() -> ImageTexture:
 
 func _build_town() -> void:
 	# 地面
-	var gm := mat(Color(0.82, 0.80, 0.78), 1.0) # 压暗贴图融入夜色
-	gm.albedo_texture = load("res://assets/tex/ground.jpg") # Hao 地面贴图
-	gm.uv1_scale = Vector3(11, 11, 11)
-	gm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var gm := _pbr_mat("worn_asphalt", Vector2(17, 17), Color(0.62, 0.60, 0.58)) # Issue #8 地面 PBR
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(120, 120)
 	var ground_inst := mi(ground, gm, self, Vector3(0, 0, 0))
@@ -1548,8 +1594,8 @@ func _build_town() -> void:
 	# Hao 2026-12-20：地面网格线取消（原青色路缘灯段全撤）
 	# 地面分区贴图（Hao 新贴图轮换，避免同图反复）：中央沥青街道（标线在图内）、
 	# 西北市场石板、东南金属地板区、外围沙土荒地；中央交战区保持清晰无障碍
-	_tex_quad(self, "ground_asphalt.jpg", Vector2(9.5, 34.0), Vector3(0.4, 0.025, 0),
-		Vector3(-PI / 2, 0, 0), false, 0.0, Color(0.96, 0.93, 0.89), Vector2(1, 9))
+	_pbr_quad(self, "worn_asphalt", Vector2(9.5, 34.0), Vector3(0.4, 0.025, 0),
+		Vector3(-PI / 2, 0, 0), Color(0.72, 0.70, 0.67)) # 中央街道 PBR 平铺
 	_tex_quad(self, "ground_stone.jpg", Vector2(15.0, 11.0), Vector3(-11.5, 0.02, -6.0),
 		Vector3(-PI / 2, 0, 0.3), false, 0.0, Color(1.02, 1.02, 1.05), Vector2(4, 3))
 	_tex_quad(self, "ground_metal.jpg", Vector2(13.0, 10.0), Vector3(11.0, 0.02, 6.5),
@@ -1644,8 +1690,40 @@ func _build_town() -> void:
 
 # ---------------------------------------------------------------- GLB 建筑整合 (Issue #1/#2)
 ## 材质去重: 同源材质只复制一份 (旧样板左楼 499 份逐面复制, 每帧遍历写 alpha)
+## GLB 材质按名称/颜色分类映射 PBR (Issue #8): 不再统一乘灰绿 tint 压暗;
+## 霓虹/玻璃/植被保留源材质 (含自发光)。缓存按建筑隔离 (遮挡 alpha 独立),
+## 楼内同类共享, 合批 draw call 不增反减。
+func _glb_classify(src: StandardMaterial3D, node_name: String) -> Array:
+	var nm := (src.resource_name + " " + node_name).to_lower()
+	if src.emission_enabled or "neon" in nm or "light" in nm or "lamp" in nm \
+			or "glass" in nm or "window" in nm or "visor" in nm \
+			or "leaf" in nm or "plant" in nm or "tree" in nm:
+		return ["", 0.0]
+	if "shutter" in nm or "roller" in nm:
+		return ["shutter_rust", 0.9]
+	if "rust" in nm or "corrugated" in nm or "roof" in nm:
+		return ["rusty_metal", 0.9]
+	if "concrete" in nm or "wall" in nm or "plaster" in nm or "stone" in nm \
+			or "brick" in nm or "facade" in nm or "slab" in nm:
+		return ["concrete_layers", 0.0]
+	if "metal" in nm or "steel" in nm or "alloy" in nm or "frame" in nm \
+			or "pipe" in nm or "duct" in nm or "condenser" in nm or "rail" in nm:
+		return ["bare_steel", 0.85]
+	if "wood" in nm or "table" in nm or "bench" in nm or "door" in nm:
+		return ["wood", 0.0] # CC0 旧木板
+	if "cloth" in nm or "fabric" in nm or "awning" in nm or "banner" in nm:
+		return ["fabric", 0.0]
+	# 无关键词: 按颜色粗分 (偏红褐=锈, 高金属=钢, 其余混凝土)
+	var c := src.albedo_color
+	if c.r > c.b * 1.35 and c.r > 0.25:
+		return ["rusty_metal", 0.9]
+	if src.metallic > 0.5:
+		return ["bare_steel", 0.85]
+	return ["concrete", 0.0]
+
 func _glb_dedup_mats(root: Node3D) -> Array:
 	var mats: Array = []
+	var root_key := str(root.get_instance_id())
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		var m2 := mi as MeshInstance3D
 		if m2.mesh == null:
@@ -1655,10 +1733,20 @@ func _glb_dedup_mats(root: Node3D) -> Array:
 			if src == null:
 				src = m2.mesh.surface_get_material(si)
 			if src is StandardMaterial3D:
-				var key := src.get_instance_id()
-				if not _glb_mat_cache.has(key):
+				var cls := _glb_classify(src, m2.name)
+				var key := root_key + "|" + str(src.get_instance_id())
+				if cls[0] != "":
+					# 同类同色调共享一份; tint 保留源色相但向白靠拢防压暗
+					var tint: Color = src.albedo_color.lerp(Color(0.62, 0.66, 0.60), 0.35) * Color(0.78, 0.80, 0.76) # CC0: 压暗灰绿防粉彩薄荷
+					tint = Color(snappedf(tint.r, 0.18), snappedf(tint.g, 0.18),
+						snappedf(tint.b, 0.18), 1.0) # 量化色调共享材质控 draw call
+					key = root_key + "|pbr|" + cls[0] + "|" + tint.to_html()
+					if not _glb_mat_cache.has(key):
+						var pm := _pbr_mat(cls[0], Vector2(2, 2), tint, cls[1]).duplicate() as StandardMaterial3D
+						_glb_mat_cache[key] = pm
+						mats.append(pm)
+				elif not _glb_mat_cache.has(key):
 					var dup: StandardMaterial3D = src.duplicate()
-					dup.albedo_color = dup.albedo_color * Color(0.58, 0.64, 0.60) # 灰绿压暗融入低饱和
 					dup.metallic = minf(dup.metallic, 0.45)
 					_glb_mat_cache[key] = dup
 					mats.append(dup)
@@ -2063,34 +2151,77 @@ func _house(pos: Vector3, yaw: float, w: float, h: float, d: float, wall_c: Colo
 				Color.WHITE, Vector3.ZERO, root_xf)
 		_add_box(m, Vector3(0.06, 0.71, 0.1), Vector3(wx, h * 0.58, d / 2 + 0.05), COL.wood_dark)
 	_add_box(m, Vector3(0.55, 1.1, 0.55), Vector3(w * 0.12, h + 0.8, -d * 0.3), COL.stone) # 排烟口
+	# CC0 轮局部模型改进: 雨棚/门阶/窗台十字框/墙基潮湿带/空调外机/垂招/生活杂物
+	# (结构辨识靠几何, 不靠贴图; 全部并入 Merger 零新增 draw call)
+	var awn_c: Color = [Color(0.10, 0.13, 0.11), Color(0.16, 0.10, 0.07), Color(0.09, 0.12, 0.14)][house_idx % 3]
+	_add_box(m, Vector3(w * 0.48, 0.05, 0.56), Vector3(-w * 0.02, 2.56, d / 2 + 0.28), awn_c, Vector3(0.30, 0, 0)) # 斜雨棚
+	for ax in [-w * 0.30, w * 0.26]:
+		_add_cyl(m, 0.025, 0.025, 1.15, Vector3(ax, 2.05, d / 2 + 0.66), COL.metal.darkened(0.35), 6, Vector3(0.5, 0, 0)) # 雨棚撑杆
+	_add_box(m, Vector3(1.35, 0.16, 0.62), Vector3(-w * 0.22, 0.08, d / 2 + 0.34), COL.stone_dark) # 门阶
+	_add_box(m, Vector3(1.15, 0.12, 0.30), Vector3(-w * 0.22, 2.06, d / 2 + 0.10), COL.wood_dark) # 门楣
+	for dx in [-0.56, 0.56]:
+		_add_box(m, Vector3(0.12, 2.0, 0.16), Vector3(-w * 0.22 + dx, 1.0, d / 2 + 0.07), COL.wood_dark) # 门框立柱
+	for wx2 in [w * 0.26, -w * 0.38]:
+		_add_box(m, Vector3(0.92, 0.09, 0.20), Vector3(wx2, h * 0.58 - 0.50, d / 2 + 0.09), COL.stone_dark) # 窗台
+		_add_box(m, Vector3(0.58, 0.055, 0.10), Vector3(wx2, h * 0.58, d / 2 + 0.055), COL.wood_dark) # 窗十字横框
+	_add_box(m, Vector3(w + 0.04, 0.55, 0.06), Vector3(0, 0.28, d / 2 + 0.035), Color(0.16, 0.18, 0.15)) # 墙基潮湿污带
+	_add_box(m, Vector3(0.78, 0.58, 0.30), Vector3(w * 0.40, h * 0.36, d / 2 + 0.18), Color(0.42, 0.44, 0.42)) # 空调外机
+	for gy in [-0.16, -0.05, 0.06, 0.17]:
+		_add_box(m, Vector3(0.66, 0.035, 0.03), Vector3(w * 0.40, h * 0.36 + gy, d / 2 + 0.34), Color(0.18, 0.19, 0.18)) # 外机格栅
+	_add_cyl(m, 0.022, 0.022, 0.85, Vector3(w * 0.44, h * 0.84, d / 2 + 0.42), COL.metal.darkened(0.3), 6, Vector3(PI / 2, 0, 0)) # 垂招吊杆
+	_add_box(m, Vector3(0.05, 0.72, 0.52), Vector3(w * 0.44, h * 0.84 - 0.48, d / 2 + 0.72), flag_c.darkened(0.55)) # 垂直垂招牌
+	_add_box(m, Vector3(0.58, 0.58, 0.58), Vector3(w * 0.34, 0.29, d / 2 + 0.55), COL.wood, Vector3(0, 0.3, 0)) # 门边货箱
+	_add_box(m, Vector3(0.44, 0.44, 0.44), Vector3(w * 0.34 + 0.08, 0.80, d / 2 + 0.50), COL.wood_dark, Vector3(0, -0.2, 0))
+	_add_cyl(m, 0.26, 0.26, 0.72, Vector3(-w * 0.44, 0.36, d / 2 + 0.48), Color(0.30, 0.32, 0.30), 12) # 油桶
+	_add_cyl(m, 0.27, 0.27, 0.05, Vector3(-w * 0.44, 0.60, d / 2 + 0.48), Color(0.20, 0.21, 0.20), 12) # 桶箍
 	var house_mat := mat_vc_tex.duplicate() as StandardMaterial3D
 	var inst := m.build(house_mat, true)
 	root.add_child(inst)
 	# 立面贴图轮换（Hao：别同图反复用）：正面四型、侧面四型、屋顶四型+屋顶道具轮换
 	house_idx += 1
-	var front_tex: String = ["fac_clinic.webp", "fac_tavern.webp", "fac_weaponshop.webp", "fac_pawn.webp", "fac_inn.webp", "fac_gang.webp", "fac_home_a.webp", "fac_home_b.webp"][house_idx % 8] # Hao 门面八型轮换
+	# Issue #8: 门面 AI 图整张贴+整图 emission 取消。正面混凝土 PBR 按
+	# 世界尺度平铺 (tile 3.2m), 招牌为独立小面片 (仅招牌区发光),
+	# 侧面 concrete/rusty, 屋顶 rusty/shutter。
 	var facade_mats: Array = [house_mat]
-	var front_mat := _tex_mat(front_tex, false, 0.18).duplicate() # 非alpha：暗底融入夜色，避免透明处露出浅色墙体 as StandardMaterial3D
-	front_mat.albedo_color = Color(0.86, 0.86, 0.88) # 压暗融入夜色，霓虹招牌自发光
-	var fw := minf(w * 1.02, h * 0.98 * 1.18) # 按门面原图比例 fit，底边落地
-	var fh := fw / 1.18
-	var front := mi(_unit_quad(), front_mat, root, Vector3(0, fh * 0.5, d / 2 + 0.07),
-		Vector3.ZERO, Vector3(fw, fh, 1))
+	var front_pbr := "concrete_layers" if house_idx % 2 == 0 else "concrete"
+	var front_mat := _pbr_mat(front_pbr,
+		Vector2(maxf(w / 3.2, 1.0), maxf(h / 3.2, 1.0)),
+		wall_c.lerp(Color(0.80, 0.82, 0.78), 0.38)).duplicate() as StandardMaterial3D
+	var front := mi(_unit_quad(), front_mat, root,
+		Vector3(0, h * 0.47, d / 2 + 0.015), Vector3.ZERO, Vector3(w, h * 0.94, 1))
 	front.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	facade_mats.append(front_mat)
+	# 独立招牌面片 + 霓虹边条 (仅招牌区 emission)
+	var sign_tex: String = ["sign_market.jpg", "stall_food.jpg",
+		"stall_repair.jpg", "stall_weapon.jpg"][house_idx % 4]
+	var sign := _tex_quad(root, sign_tex, Vector2(1.9, 0.48),
+		Vector3(w * 0.08, h * 0.84, d / 2 + 0.14), Vector3.ZERO, false, 0.22) # 招牌低发光防过曝
+	sign.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sign.material_override = (sign.material_override as StandardMaterial3D).duplicate()
+	facade_mats.append(sign.material_override)
+	_add_box(_batch("neon"), Vector3(2.0, 0.045, 0.045),
+		Vector3(w * 0.08, h * 0.84 + 0.28, d / 2 + 0.14),
+		[COL.neon_cyan, COL.neon_red, COL.neon_amber, COL.neon_pink][house_idx % 4].darkened(0.2),
+		Vector3.ZERO, root_xf)
 	for sx2 in [-1.0, 1.0]:
-		var side_tex: String = ["wall_plain.jpg", "roof_corrugated.jpg", "ground_stone.jpg", "wall_plain2.jpg"][(house_idx + (0 if sx2 < 0 else 2)) % 4]
-		var side_mat := _tex_mat(side_tex, false, 0.0, Vector2(maxf(d / 3.2, 1.0), maxf(h / 3.2, 1.0))).duplicate() as StandardMaterial3D
-		side_mat.albedo_color = Color(0.72, 0.72, 0.74)
+		var side_pbr := "concrete" if (house_idx + (0 if sx2 < 0 else 1)) % 2 == 0 else "rusty_metal"
+		var side_mat := _pbr_mat(side_pbr,
+			Vector2(maxf(d / 3.2, 1.0), maxf(h / 3.2, 1.0)),
+			Color(0.92, 0.90, 0.88), 0.9 if side_pbr == "rusty_metal" else 0.0).duplicate() as StandardMaterial3D
 		var side := mi(_unit_quad(), side_mat, root,
 			Vector3(sx2 * (w / 2 + 0.06), h * 0.50, 0), Vector3(0, sx2 * PI / 2, 0),
 			Vector3(d, h * 0.94, 1))
 		side.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		facade_mats.append(side_mat)
-	# 屋顶贴图面（俯视可见）：锈瓦楞/混凝土板/舱门/破洞屋顶轮换 + 屋顶道具立面片
-	var roof_tex: String = ["roof_corrugated.jpg", "roof_concrete.jpg", "roof_hatch.jpg", "roof_broken.webp"][house_idx % 4]
-	_tex_quad(root, roof_tex, Vector2(w * 0.96, d * 0.96), Vector3(0, h + 0.30, 0),
-		Vector3(-PI / 2, 0, 0), roof_tex.ends_with(".webp"), 0.0, Color(0.74, 0.74, 0.76))
+	# 屋顶 PBR 面 (俯视可见): 锈金属/卷帘横条轮换 + 屋顶道具立面片
+	var roof_pbr := "rusty_metal" if house_idx % 2 == 0 else "shutter_rust"
+	var roof_mat := _pbr_mat(roof_pbr,
+		Vector2(maxf(w / 3.2, 1.0), maxf(d / 3.2, 1.0)),
+		Color(0.95, 0.93, 0.90), 0.9).duplicate() as StandardMaterial3D
+	var roof_q := mi(_unit_quad(), roof_mat, root, Vector3(0, h + 0.30, 0),
+		Vector3(-PI / 2, 0, 0), Vector3(w * 0.96, d * 0.96, 1))
+	roof_q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	facade_mats.append(roof_mat)
 	var roof_prop: String = ["roof_ac.webp", "roof_tank.webp", "roof_solar.webp", "roof_duct.webp", "roof_antenna.webp"][house_idx % 5]
 	_tex_quad(root, roof_prop, Vector2(1.35, 1.1), Vector3(w * 0.18, h + 0.85, -d * 0.16),
 		Vector3.ZERO, true)
@@ -8462,7 +8593,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if fencing_demo:
+		if pbr_demo:
+			_pbr_demo(delta)
+		elif fencing_demo:
 			_fencing_demo(delta)
 		elif milestone_demo:
 			_milestone_demo(delta)
@@ -11351,3 +11484,152 @@ func _capture_frame(dir_name: String, idx: int) -> void:
 	var img := get_viewport().get_texture().get_image()
 	img.resize(720, 405, Image.INTERPOLATE_BILINEAR)
 	img.save_png("%s/%s/frame_%03d.png" % [capture_dir, dir_name, idx])
+
+## Issue #8 PBR 验收演示 (--pbr-demo=a|b): 同机位 A/B。
+## 三角色 (player/npc/enemy) 正/侧/背 -> UV checker 正/侧/背 ->
+## 程序化房屋一栋 -> 正式俯视真实自动战斗录帧 (正常 AI, 非摆拍)。
+func _pbr_npc() -> Fighter:
+	return town_npcs[0]["f"] if town_npcs.size() > 0 else player
+
+func _pbr_row(rot_y: float) -> void:
+	var row := [player, _pbr_npc(), enemy]
+	for i in row.size():
+		var f: Fighter = row[i]
+		f.global_position = Vector3(-1.7 + i * 1.7, 0, 2.0)
+		f.rotation = Vector3(0, rot_y, 0)
+		f.state = "idle"
+		f.attack_t = -1.0
+
+func _pbr_checker(on: bool) -> void:
+	if on:
+		var cm := StandardMaterial3D.new()
+		cm.albedo_texture = load("res://assets/pbr/checker.jpg")
+		cm.uv1_scale = Vector3(0.35, 0.35, 1)
+		cm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		cm.roughness = 0.9
+		for f in [player, _pbr_npc(), enemy]:
+			if visual_adapters.has(f):
+				for mi in visual_adapters[f].find_children("*", "MeshInstance3D", true, false):
+					var m2 := mi as MeshInstance3D
+					if m2.visible and not pbr_saved_mats.has(m2):
+						pbr_saved_mats[m2] = m2.material_override
+						m2.material_override = cm
+	else:
+		for m2 in pbr_saved_mats:
+			if is_instance_valid(m2):
+				(m2 as MeshInstance3D).material_override = pbr_saved_mats[m2]
+		pbr_saved_mats.clear()
+
+func _pbr_demo(delta: float) -> void:
+	demo_t += delta
+	pbr_t += delta
+	time_of_day = 0.42
+	tod_target = time_of_day
+	if town_npcs.size() > 0:
+		town_npcs[0]["wait"] = 999.0 # 展示 NPC 不游走
+	if banner_label:
+		banner_label.visible = false
+	if hud_layer and pbr_phase < 8:
+		hud_layer.visible = false
+	if pbr_phase == -1:
+		pbr_phase = 0
+		pbr_t = 0.0
+		_pbr_row(0.0)
+		cam_yaw = 0.0
+		cam_pitch_override = deg_to_rad(16.0)
+		cam_override_dist = 4.6
+		cam_dist_cur = 4.6
+		cam_focus_override = Vector3(0, 0.95, 2.0)
+		cam_target = cam_focus_override
+		for f in [player, enemy]:
+			if f.bar_bg: f.bar_bg.visible = false
+			if f.bar_fg: f.bar_fg.visible = false
+			if f.name_label: f.name_label.visible = false
+		print("[pbr-demo] tag=", pbr_tag, " start")
+	match pbr_phase:
+		0:
+			if pbr_t > 0.9:
+				_shot("pbr_" + pbr_tag + "_front.png")
+				_pbr_row(PI / 2.0)
+				pbr_phase = 1; pbr_t = 0.0
+		1:
+			if pbr_t > 0.8:
+				_shot("pbr_" + pbr_tag + "_side.png")
+				_pbr_row(PI)
+				pbr_phase = 2; pbr_t = 0.0
+		2:
+			if pbr_t > 0.8:
+				_shot("pbr_" + pbr_tag + "_back.png")
+				_pbr_checker(true)
+				_pbr_row(0.0)
+				pbr_phase = 3; pbr_t = 0.0
+		3:
+			if pbr_t > 0.8:
+				_shot("pbr_checker_front.png")
+				_pbr_row(PI / 2.0)
+				pbr_phase = 4; pbr_t = 0.0
+		4:
+			if pbr_t > 0.8:
+				_shot("pbr_checker_side.png")
+				_pbr_row(PI)
+				pbr_phase = 5; pbr_t = 0.0
+		5:
+			if pbr_t > 0.8:
+				_shot("pbr_checker_back.png")
+				_pbr_checker(false)
+				_pbr_row(0.0)
+				cam_focus_override = Vector3(-11.5, 2.1, -5.0)
+				cam_target = cam_focus_override
+				cam_yaw = 0.35
+				cam_pitch_override = deg_to_rad(24.0)
+				cam_override_dist = 10.5
+				cam_dist_cur = 10.5
+				pbr_phase = 6; pbr_t = 0.0
+		6:
+			if pbr_t > 1.0:
+				_shot("pbr_" + pbr_tag + "_building.png")
+				cam_focus_override = Vector3(-6.5, 2.4, -14.6)
+				cam_target = cam_focus_override
+				cam_yaw = 0.25
+				cam_override_dist = 11.0
+				cam_dist_cur = 11.0
+				pbr_phase = 7; pbr_t = 0.0
+		7:
+			if pbr_t > 1.0:
+				_shot("pbr_" + pbr_tag + "_glb_building.png")
+				player.global_position = Vector3(-1.3, 0, 1.8)
+				enemy.global_position = Vector3(1.3, 0, 1.4)
+				player.hp = player.hp_max
+				enemy.hp = enemy.hp_max
+				cam_yaw = 0.4
+				cam_pitch_override = -1.0 # 正式俯视机位
+				cam_override_dist = 7.2
+				cam_dist_cur = 7.2
+				cam_focus_override = Vector3(0, 0.9, 1.6)
+				cam_target = cam_focus_override
+				if hud_layer: hud_layer.visible = true
+				for f in [player, enemy]:
+					if f.bar_bg: f.bar_bg.visible = true
+					if f.bar_fg: f.bar_fg.visible = true
+					if f.name_label: f.name_label.visible = true
+				_engage(enemy)
+				pbr_phase = 8; pbr_t = 0.0
+				print("[pbr-demo] real auto combat")
+		8:
+			cam_focus_override = (player.global_position + enemy.global_position) * 0.5 + Vector3(0, 0.9, 0)
+			if demo_t - demo_last_cap > 0.14 and pbr_frames < 90:
+				demo_last_cap = demo_t
+				_capture_frame("frames_pbr", pbr_frames)
+				pbr_frames += 1
+			if pbr_t > 2.5 and not shot_done.has("pbr_" + pbr_tag + "_combat.png"):
+				_shot("pbr_" + pbr_tag + "_combat.png")
+			if pbr_t > 7.0:
+				var wall_s := (Time.get_ticks_msec() - demo_wall_start) / 1000.0
+				print("[pbr-demo] DONE tag=", pbr_tag, " frames=", pbr_frames,
+					" draw_calls=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+					" objects=", int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+					" prims=", int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+					" wall_fps=", snappedf(frame_count / maxf(wall_s, 0.1), 0.1),
+					" stats=", combat_stats,
+					" player_hp=", int(player.hp), " enemy_hp=", int(enemy.hp))
+				get_tree().quit()
