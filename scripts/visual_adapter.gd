@@ -140,7 +140,7 @@ static func garment_mat(role_name: String) -> StandardMaterial3D:
 		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _tex(PBR_DIR + "fabric_diffuse.jpg")
-	m.albedo_color = ROLE_TINT[role_name].cloth * Color(0.52, 0.54, 0.58)
+	m.albedo_color = ROLE_TINT[role_name].cloth * Color(0.68, 0.70, 0.74) # V3 fix: garment was too dark
 	m.normal_enabled = true
 	m.normal_texture = _tex(PBR_DIR + "fabric_normal.jpg")
 	m.normal_scale = 0.85

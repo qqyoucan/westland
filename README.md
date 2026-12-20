@@ -9,6 +9,49 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.20-charv3fix1 — Character V3 六项定点修复 (Issue #8 审查)
+
+按 Issue #8 最新独立审查修复, 保留 V3 基础不推倒, 总三角 9380 -> 9258
+(不增面): 人体 4796->4390, 服装 1480->1952, 头盔 328->570, 眼
+384->240, 发 430->324, 其余装备微调。main.gd/48 招判定/建筑未动,
+仅 tools/make_character_v3.py + visual_adapter 服装亮度 (0.52->0.68)。
+
+1. UV 接缝: 按 (位置,UV) 拆分面角顶点保留原始 UV 岛, QEM 增加
+   UV 距离惩罚禁止跨岛塌缩, 重合顶点法线焊接; 皮肤贴图降对比/
+   法线强度 (平铺环绕不变)。checker 正侧背/脸连续无拉伸条纹,
+   UV 密度 sqrt(uv/3d) 中位 0.63, p10-p90 0.40-1.14 (MH 原始分布)。
+2. 皮肤穿模: 衣甲/发覆盖区皮肤内缩 20mm (肩/膝/脊柱接缝加深,
+   边界平滑, 生成器内可逆遮罩), 袖口/护臂/裤腿/靴筒覆盖重叠,
+   服装与胸甲权重 head->chest 防姿态分离, 壳减面边界+高曲率保护。
+3. 肩甲轮廓: 偏移 20->17mm, 边缘羽化收边贴合三角肌, 服装偏移
+   23->16mm 去膨。
+4. 脸部精度: 面数从眼球/发/靴挪给脸手重要性减面, 眼窝加深/
+   眉骨/鼻/唇微雕 (不加面), 眼球缩小后移虹膜收小。
+5. 拇指: 基节拉伸 1.94->1.45, 权重平滑旋转对掌 (尖向下前沿
+   食指), 不再横伸/前伸。
+6. 头盔结构: 参数化实体盔取代贴头壳 — 厚穹顶+内衬+盔檐前峰+
+   侧/颈护片+下颌带+中央脊, 绕序向外 (背面剔除正确)。
+
+源数据: MakeHuman CC0 (github makehumancommunity/makehuman master:
+data/3dobjs/base.obj sha256 8e761e66..., data/rigs/default_weights.mhw
+0f3641d6..., data/targets/macrodetails/{asian,caucasian}-male-young.target),
+放 MH_DIR (默认 /tmp/mh) 后 python3 tools/make_character_v3.py;
+改 GLB 后必须 godot --headless --import 再跑 (否则用旧导入缓存)。
+
+验证 (Xvfb 软件渲染, 强制 import 后, 0 脚本错误): --idle-demo
+fail=0; --fencing-demo exit=0; --buildings-demo failures=0;
+--p0-demo 20 次死亡重生 failures=0; --grip-audit-demo failures=2
+(单手剑右掌距 3.9cm/剑盾 2.8cm, 既存; 长矛左手 4.7->0.9cm 转
+pass, 双匕转刀 pass)。截图 screenshots/charv3fix-contact.png
+(正式正侧背俯视+大剑/单手剑/双匕/长矛+脸肩手盔近景+UV checker,
+近景为 bind 软件渲染已标注), GIF screenshots/charv3fix-motion.gif
+(待机呼吸/跑/战斗/击剑/转刀帧)。已知: 极端双匕姿态背/腰仍有
+小块皮肤斑, bind 拇指仍偏突出, 脸仍低模, iPad 真机未测不宣称
+流畅。托管包 export/hosting-charv3fix (pck 36.8MB, 12 分片重组
+校验一致) 待替换 slug kuang-ye-yu-jin-godotxiao-yang, 公开链接
+不重新 share; 二进制增量包 westland-increment-charv3fix.zip
+(<=25MB, 解压到项目根目录) 单独交付并附 SHA256。
+
 ## v2026.12.20-charv3 — Character V3 成年男性样板 (MakeHuman CC0, 未托管)
 
 数据源 MPFB/MakeHuman CC0 (hm08 base.obj + asian/caucasian-male-young
