@@ -84,6 +84,8 @@ var fps_label: Label
 var perf_label: Label
 var quality_btn: Button
 var quality := 0
+var adapt_accum := 0.0
+var adapt_frames := 0
 # 游戏速度：只有 0.5 / 1 / 3 三档（HUD 按钮切换，无其他档位）
 const GAME_SPEEDS := [0.0, 0.5, 1.0] # M2 正式: 仅暂停/0.5/1 (Issue #11)
 const GAME_SPEED_NAMES := ["暂停", "0.5倍", "1倍"]
@@ -612,8 +614,17 @@ class Merger:
 				else:
 					puv = Vector2(wp.x, wp.y)
 				uvs.append(puv / uv_world)
-			else:
-				uvs.append(uv[i] if uv.size() == v.size() else Vector2.ZERO)
+			elif uv.size() == v.size():
+				uvs.append(uv[i])
+			else: # 无 UV 图元: 世界投影补 UV
+				var puv2: Vector2
+				if absf(wn.x) >= absf(wn.y) and absf(wn.x) >= absf(wn.z):
+					puv2 = Vector2(wp.z, wp.y)
+				elif absf(wn.y) >= absf(wn.z):
+					puv2 = Vector2(wp.x, wp.z)
+				else:
+					puv2 = Vector2(wp.x, wp.y)
+				uvs.append(puv2 / 1.6)
 		if idx.size() > 0:
 			for j in idx:
 				indices.append(base + j)
@@ -661,8 +672,12 @@ func _noise_tex() -> ImageTexture:
 	var img := noise.get_seamless_image(128, 128)
 	for y in 128:
 		for x in 128:
-			var v := 0.82 + img.get_pixel(x, y).r * 0.30
-			img.set_pixel(x, y, Color(v, v, v))
+			var v := 0.55 + img.get_pixel(x, y).r * 0.60
+			if y % 32 < 3 or x % 64 < 2: # 板条/接缝线: 无贴图物体也有蒙皮结构
+				v *= 0.45
+			elif (x + y * 3) % 47 < 2: # 划痕
+				v *= 0.7
+			img.set_pixel(x, y, Color(v, v * 0.97, v * 0.92))
 	_noise_tex_cache = ImageTexture.create_from_image(img)
 	return _noise_tex_cache
 
@@ -1070,6 +1085,9 @@ func _uv_disc(parent: Node, front_tex: String, r_front: float, r_back: float,
 func _make_shared_materials() -> void:
 	mat_vc = StandardMaterial3D.new()
 	mat_vc.vertex_color_use_as_albedo = true
+	mat_vc.albedo_texture = _noise_tex() # 无贴图物体补 UV 颗粒蒙皮 (图元自带 UV)
+	mat_vc.uv1_scale = Vector3(3.0, 3.0, 3.0)
+	mat_vc.set("texture_repeat", 1)
 	mat_vc.roughness = 0.95
 	mat_vc_tex = StandardMaterial3D.new()
 	mat_vc_tex.vertex_color_use_as_albedo = true
@@ -1078,6 +1096,9 @@ func _make_shared_materials() -> void:
 	mat_vc_tex.roughness = 0.95
 	mat_vc_metal = StandardMaterial3D.new()
 	mat_vc_metal.vertex_color_use_as_albedo = true
+	mat_vc_metal.albedo_texture = _noise_tex()
+	mat_vc_metal.uv1_scale = Vector3(3.0, 3.0, 3.0)
+	mat_vc_metal.set("texture_repeat", 1)
 	mat_vc_metal.metallic = 0.75
 	mat_vc_metal.roughness = 0.38
 	# 假阴影圆片：径向渐变 alpha、 unshaded、不写深度
@@ -1287,7 +1308,15 @@ func _ready() -> void:
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
-	if ResourceLoader.exists("res://assets/font_subset.ttf"):
+	# 16-bit 像素电子字 (Fusion Pixel 12px OFL 子集含 GB2312 常用字, 修乱码缺字)
+	if ResourceLoader.exists("res://assets/font_pixel.ttf"):
+		font = load("res://assets/font_pixel.ttf")
+		if font is FontFile:
+			(font as FontFile).antialiasing = TextServer.FONT_ANTIALIASING_NONE # 像素字关抗锯齿保锐利
+			(font as FontFile).hinting = TextServer.HINTING_NONE
+			if ResourceLoader.exists("res://assets/font_subset.ttf"):
+				(font as FontFile).fallbacks = [load("res://assets/font_subset.ttf")]
+	elif ResourceLoader.exists("res://assets/font_subset.ttf"):
 		font = load("res://assets/font_subset.ttf")
 	_make_shared_materials()
 	_build_audio()
@@ -1577,11 +1606,29 @@ func _refresh_battle_hud() -> void:
 		(skill_btns[1] as Button).text = "敌·" + ("轮换" if enemy_skill_override < 0
 			else ("高手" if enemy_skill_override == 1 else "新手"))
 
+## 动态分辨率: 帧率低自动降 3D 缩放保流畅, 回升再抬回 (UI 不受影响)
+func _adaptive_res(delta: float) -> void:
+	if demo:
+		return
+	adapt_accum += delta
+	adapt_frames += 1
+	if adapt_accum < 2.0:
+		return
+	var fps := adapt_frames / adapt_accum
+	adapt_accum = 0.0
+	adapt_frames = 0
+	var vp := get_viewport()
+	var cap: float = [0.65, 0.75, 1.0][quality]
+	if fps < 27.0 and vp.scaling_3d_scale > 0.5:
+		vp.scaling_3d_scale = maxf(0.5, vp.scaling_3d_scale - 0.1)
+	elif fps > 55.0 and vp.scaling_3d_scale < cap:
+		vp.scaling_3d_scale = minf(cap, vp.scaling_3d_scale + 0.05)
+
 # ---------------------------------------------------------------- 画质档位
 func _apply_quality(q: int, announce: bool) -> void:
 	quality = clampi(q, 0, 2)
 	var vp := get_viewport()
-	vp.msaa_3d = Viewport.MSAA_2X if quality >= 1 else Viewport.MSAA_DISABLED
+	vp.msaa_3d = Viewport.MSAA_2X if quality >= 2 else Viewport.MSAA_DISABLED # MSAA 只均衡档, 流畅档省带宽
 	vp.use_taa = false
 	match quality:
 		0: # 极速：0.5 缩放、无阴影、无雾、无动态灯、粒子最少
@@ -1597,7 +1644,7 @@ func _apply_quality(q: int, announce: bool) -> void:
 			if fire_particles:
 				fire_particles.amount = 8
 		1: # 流畅：0.65 缩放、512 阴影、雾开、仍无动态灯
-			vp.scaling_3d_scale = 0.85
+			vp.scaling_3d_scale = 0.75
 			sun.shadow_enabled = true
 			sun.directional_shadow_max_distance = 32.0
 			RenderingServer.directional_shadow_atlas_set_size(512, false)
@@ -1626,7 +1673,7 @@ func _apply_quality(q: int, announce: bool) -> void:
 				fire_particles.amount = 16
 	for nl in neon_lights:
 		(nl as OmniLight3D).visible = quality >= 1
-	env.glow_enabled = quality >= 1 # 霓虹辉光（流畅/均衡档；极速靠 unshaded 霓虹本身）
+	env.glow_enabled = quality >= 1 # 霓虹辉光保留; 卡顿靠动态分辨率降缩放兜底
 	# 假阴影只在无阴影档显示，避免与真阴影叠加
 	if blob_node:
 		blob_node.visible = quality == 0
@@ -1668,10 +1715,10 @@ func _build_environment() -> void:
 	env.fog_density = 0.008
 	env.fog_height_density = 0.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.16
+	env.tonemap_exposure = 1.02
 	env.adjustment_enabled = true # 低饱和+微对比：废土夜色不艳俗
-	env.adjustment_saturation = 0.60 # 低饱和灰绿 (Issue #1 氛围)
-	env.adjustment_contrast = 1.14
+	env.adjustment_saturation = 0.82
+	env.adjustment_contrast = 1.22
 	env.adjustment_brightness = 0.97
 	env.glow_enabled = false # 由画质档控制
 	env.glow_intensity = 0.32
@@ -1716,27 +1763,28 @@ func _refresh_sun() -> void:
 	var day := clampf(elev * 2.2 + 0.25, 0.0, 1.0)
 	var dusk: float = clampf(1.0 - absf(elev) * 3.2, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.0)
 	var night := clampf(-elev * 3.0, 0.0, 1.0)
-	sun.light_energy = lerpf(0.95, 2.3, day) # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
+	sun.light_energy = lerpf(0.95, 2.9, day) # 白天强方向光压惨白, 阴影面靠低环境拉开层次 # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
 	sun.light_color = Color(0.55, 0.68, 1.0).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
 	# Hao 追加: 夜晚偏蓝调不死黑 (天空/地平线/环境/雾全蓝移抬亮)
-	sky_mat.sky_top_color = Color(0.045, 0.085, 0.17).lerp(Color(0.16, 0.24, 0.27), day).lerp(Color(0.24, 0.25, 0.34), dusk * 0.7)
-	sky_mat.sky_horizon_color = Color(0.10, 0.16, 0.27).lerp(Color(0.42, 0.46, 0.40), day).lerp(Color(0.72, 0.40, 0.23), dusk)
+	sky_mat.sky_top_color = Color(0.045, 0.085, 0.17).lerp(Color(0.10, 0.22, 0.30), day) # 白天深青灰天, 不惨白.lerp(Color(0.24, 0.25, 0.34), dusk * 0.7)
+	sky_mat.sky_horizon_color = Color(0.10, 0.16, 0.27).lerp(Color(0.30, 0.38, 0.34), day).lerp(Color(0.72, 0.40, 0.23), dusk)
 	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.12).lerp(Color(0.30, 0.24, 0.18), day)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.18)
-	env.ambient_light_color = Color(0.42, 0.54, 0.80).lerp(Color(0.50, 0.53, 0.46), day).lerp(Color(0.66, 0.46, 0.32), dusk * 0.75)
-	env.ambient_light_energy = lerpf(1.65, 0.78, day) # 夜蓝环境光托底, 阴影面不死黑
+	env.ambient_light_color = Color(0.42, 0.54, 0.80).lerp(Color(0.36, 0.44, 0.40), day).lerp(Color(0.66, 0.46, 0.32), dusk * 0.75)
+	env.ambient_light_energy = lerpf(1.65, 0.40, day) # 白天环境光减半: 光影层次出来, 不再惨白平光
 	if env.fog_enabled:
 		# 夜雾蓝调 HAZY: 密度略升+雾光增亮, 霓虹在雾里泛射而不是硬点
-		env.fog_light_color = Color(0.11, 0.17, 0.29).lerp(Color(0.40, 0.44, 0.40), day).lerp(Color(0.60, 0.35, 0.23), dusk)
-		env.fog_density = lerpf(0.0095, 0.004, day)
+		env.fog_light_color = Color(0.11, 0.17, 0.29).lerp(Color(0.26, 0.34, 0.32), day).lerp(Color(0.60, 0.35, 0.23), dusk)
+		env.fog_density = lerpf(0.0095, 0.0028, day)
 		env.fog_light_energy = lerpf(1.05, 0.7, day)
 	# 夜晚辉光增强 (HAZY 泛射), 白天收回防糊
-	env.adjustment_brightness = lerpf(1.14, 0.97, day) # 夜里抬曝光不死黑
-	env.adjustment_contrast = lerpf(0.98, 1.14, day)
-	env.adjustment_saturation = lerpf(0.80, 0.60, day) # 夜霓虹饱和回升
+	env.adjustment_brightness = lerpf(1.14, 0.94, day) # 夜里抬曝光不死黑
+	env.adjustment_contrast = lerpf(0.98, 1.24, day)
+	env.adjustment_saturation = lerpf(0.85, 0.82, day) # 白天饱和回升去惨白, 夜霓虹更艳
 	env.glow_intensity = lerpf(0.62, 0.32, day)
 	env.glow_strength = lerpf(1.05, 0.60, day)
 	env.glow_bloom = lerpf(0.18, 0.08, day)
+	sun.shadow_opacity = lerpf(0.55, 0.92, day) # 白天影子压深, 光影到位
 	lamp_factor = clampf(night + dusk * 0.85, 0.0, 1.0)
 	for nl in neon_lights: # 霓虹动态灯随夜幕增亮, 白天近熄
 		var ol := nl as OmniLight3D
@@ -1839,7 +1887,7 @@ func _build_town() -> void:
 	_campfire(Vector3(7.8, 0, 7.4)) # 火光点缀在交战区东南边缘，不占中央
 	# 树木
 	for p in [Vector3(-14.5, 0, -1.0), Vector3(14.0, 0, -4.0),
-			Vector3(-12.0, 0, 10.5), Vector3(12.5, 0, 11.0), Vector3(3.5, 0, -12.5)]: # 枯树只在外围
+			Vector3(-12.0, 0, 10.5), Vector3(15.8, 0, 13.8), Vector3(5.5, 0, -10.5)]: # 右下树移出家具墙/城门树移出城墙
 		_tree(p, rng.randf_range(0.9, 1.3))
 	# 岩石/草丛/木桶/板条箱（散布批，远距离剔除）
 	var rock_c := Color(0.50, 0.47, 0.43)
@@ -1853,7 +1901,7 @@ func _build_town() -> void:
 	# M2: 随意圆桶已删 (原四只散布木桶), 只留有用途的货箱/摊位道具
 	_nav_solid(5.15, 7.35, 0.85, 0.70, 0.3, 0.0, 1.55) # 货箱堆碰撞 (三箱合并)
 	for p in [Vector3(4.8, 0.4, 7.6), Vector3(5.5, 0.4, 7.1), Vector3(5.15, 1.15, 7.35)]:
-		_add_box(_batch("scatter"), Vector3(0.8, 0.8, 0.8), p, Color(0.55, 0.42, 0.27),
+		_add_box(_batch("scatter"), Vector3(0.8, 0.8, 0.8), p, Color(0.42, 0.30, 0.18),
 			Vector3(0, rng.randf() * 0.6, 0))
 	# 点击标记环
 	var ring := TorusMesh.new()
@@ -1939,6 +1987,10 @@ func _glb_dedup_mats(root: Node3D) -> Array:
 				elif not _glb_mat_cache.has(key):
 					var dup: StandardMaterial3D = src.duplicate()
 					dup.metallic = minf(dup.metallic, 0.45)
+					var nm2 := (src.resource_name + " " + m2.name).to_lower()
+					if not ("glass" in nm2 or "window" in nm2):
+						dup.albedo_color.a = 1.0 # 源材质半透明误带整栋透明, 强制不透明
+						dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 					_glb_mat_cache[key] = dup
 					mats.append(dup)
 				m2.set_surface_override_material(si, _glb_mat_cache[key])
@@ -1969,12 +2021,49 @@ func _merge_static(root: Node3D) -> int:
 		m2.visible = false
 	for matl in groups:
 		var inst := MeshInstance3D.new()
-		inst.mesh = (groups[matl] as SurfaceTool).commit()
+		var committed := (groups[matl] as SurfaceTool).commit()
+		inst.mesh = _ensure_uv(committed) # 无 UV 物体补世界投影 UV 蒙皮
 		inst.material_override = matl
 		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		root.add_child(inst)
 	print("[glb-merge] surfaces=", merged_from, " merged_draw_calls=", groups.size())
 	return groups.size()
+
+## 无 UV / UV 全零网格: 按法线主轴世界投影补 UV (tile 3.2m), PBR 贴图才能上身
+func _ensure_uv(mesh: ArrayMesh) -> ArrayMesh:
+	if mesh == null:
+		return mesh
+	var out := ArrayMesh.new()
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var degenerate := uvs.size() != verts.size()
+		if not degenerate:
+			var mn := Vector2(1e9, 1e9)
+			var mx := Vector2(-1e9, -1e9)
+			for uv in uvs:
+				mn = mn.min(uv)
+				mx = mx.max(uv)
+			degenerate = (mx - mn).length() < 0.001
+		if degenerate:
+			var nuv := PackedVector2Array()
+			for i in verts.size():
+				var wp := verts[i]
+				var wn := norms[i] if i < norms.size() else Vector3.UP
+				var puv: Vector2
+				if absf(wn.x) >= absf(wn.y) and absf(wn.x) >= absf(wn.z):
+					puv = Vector2(wp.z, wp.y)
+				elif absf(wn.y) >= absf(wn.z):
+					puv = Vector2(wp.x, wp.z)
+				else:
+					puv = Vector2(wp.x, wp.y)
+				nuv.append(puv / 3.2)
+			arrays[Mesh.ARRAY_TEX_UV] = nuv
+			print("[uv] generated world-projection UV verts=", verts.size())
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
 
 func _register_glb_occluder(root: Node3D, aabb: AABB) -> void:
 	var mats := _glb_dedup_mats(root)
@@ -2065,6 +2154,18 @@ func _glb_buildings_main() -> void:
 	_kit_module_main(kit, "Outdoor_Table_Benches", Vector3(bx - 3.4, 0.12, bz + 1.9))
 	# Issue #1: 露台->屋顶外挂楼梯 (模块楼梯, 低端东/高端西, 露台南侧) + 天桥
 	_kit_module_main(kit, "Stair_3m_Rise", Vector3(-1.9, 2.64, -9.85), -90)
+	# 两段楼梯衔接平台: 一段顶->露台落点 / 二段低端->露台, 二段顶->天桥
+	var land_c := Color(0.20, 0.22, 0.23)
+	_add_box(_batch("vc_tex"), Vector3(1.5, 0.12, 1.7), Vector3(-2.35, 2.80, -10.15), land_c) # 下平台接露台东口
+	_add_box(_batch("neon"), Vector3(1.5, 0.04, 0.05), Vector3(-2.35, 2.88, -9.32), COL.neon_cyan.darkened(0.35))
+	_add_box(_batch("vc_tex"), Vector3(1.7, 0.12, 1.5), Vector3(-5.55, 5.62, -9.85), land_c) # 上平台接天桥南口
+	_add_box(_batch("neon"), Vector3(0.05, 0.04, 1.5), Vector3(-4.72, 5.70, -9.85), COL.neon_amber.darkened(0.3))
+	for lp in [Vector3(-2.95, 1.4, -9.55), Vector3(-1.75, 1.4, -9.55), Vector3(-5.55, 2.8, -9.35)]:
+		_add_box(_batch("vc"), Vector3(0.12, lp.y * 2.0, 0.12), lp, land_c) # 平台支柱落地
+	# 平台栏杆 (南侧防坠视觉)
+	for rx in [-3.05, -2.35, -1.65]:
+		_add_box(_batch("vc"), Vector3(0.05, 0.85, 0.05), Vector3(rx, 3.28, -9.35), land_c)
+	_add_box(_batch("vc"), Vector3(1.5, 0.05, 0.05), Vector3(-2.35, 3.68, -9.35), land_c)
 	var steel_c := Color(0.23, 0.25, 0.26)
 	_add_box(_batch("vc"), Vector3(1.2, 0.12, 3.05), Vector3(-6.22, 5.64, -10.82), steel_c) # 天桥桥面
 	_add_box(_batch("neon"), Vector3(0.05, 0.04, 3.05), Vector3(-6.8, 5.72, -10.82), COL.neon_amber.darkened(0.3))
@@ -9113,16 +9214,24 @@ func _react_pose(f: Fighter, p: Dictionary, master: bool) -> void:
 			p["hy"] = float(p["hy"]) - 0.06 * k
 
 # ---------------------------------------------------------------- HUD
+# 赛博霓虹 UI: 暗夜绿字 + 荧光蓝边 + 品红/青色差阴影 (关键字色差)
+const NEON_GREEN := Color(0.35, 1.0, 0.55)
+const NEON_CYAN := Color(0.25, 0.95, 1.0)
+const NEON_MAGENTA := Color(1.0, 0.25, 0.75)
+const NEON_AMBER := Color(1.0, 0.75, 0.25)
 func _label(parent: Node, text: String, size: int, pos: Vector2,
-		color := Color(0.95, 0.92, 0.85)) -> Label:
+		color := NEON_GREEN) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.position = pos
-	l.add_theme_font_size_override("font_size", size)
+	# 像素字在 12 的整数倍最锐利, 小字号抬到 12/24
+	l.add_theme_font_size_override("font_size", size if size < 18 else (24 if size < 30 else size))
 	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	l.add_theme_color_override("font_shadow_color", Color(1.0, 0.1, 0.6, 0.55)) # 色差: 品红错位影
 	l.add_theme_constant_override("shadow_offset_x", 1)
-	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_constant_override("shadow_offset_y", 0)
+	l.add_theme_color_override("font_outline_color", Color(0.0, 0.05, 0.08, 0.9))
+	l.add_theme_constant_override("outline_size", 3)
 	if font:
 		l.add_theme_font_override("font", font)
 	parent.add_child(l)
@@ -9131,10 +9240,13 @@ func _label(parent: Node, text: String, size: int, pos: Vector2,
 func _panel(parent: Node) -> Panel:
 	var p := Panel.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.07, 0.07, 0.08, 0.62)
-	sb.set_corner_radius_all(10)
-	sb.border_color = Color(0.85, 0.70, 0.45, 0.35)
+	sb.bg_color = Color(0.01, 0.06, 0.08, 0.82) # 暗夜蓝黑底
+	sb.set_corner_radius_all(2) # 硬边电子感
+	sb.border_color = Color(0.25, 0.95, 1.0, 0.75) # 荧光蓝边
 	sb.set_border_width_all(1)
+	sb.shadow_color = Color(0.1, 0.9, 0.5, 0.35)
+	sb.shadow_size = 6
+	sb.anti_aliasing = false
 	p.add_theme_stylebox_override("panel", sb)
 	parent.add_child(p)
 	return p
@@ -9154,23 +9266,31 @@ func _button(parent: Node, text: String, cb: Callable) -> Button:
 	if font:
 		b.add_theme_font_override("font", font)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.10, 0.10, 0.11, 0.78)
-	sb.set_corner_radius_all(6)
-	sb.border_color = Color(0.85, 0.70, 0.45, 0.5)
+	sb.bg_color = Color(0.01, 0.08, 0.06, 0.85)
+	sb.set_corner_radius_all(2)
+	sb.border_color = Color(0.35, 1.0, 0.55, 0.8) # 暗夜绿边
 	sb.set_border_width_all(1)
+	sb.anti_aliasing = false
 	sb.content_margin_left = 4
 	sb.content_margin_right = 4
 	sb.content_margin_top = 3
 	sb.content_margin_bottom = 3
 	b.add_theme_stylebox_override("normal", sb)
 	var sb2 := sb.duplicate() as StyleBoxFlat
-	sb2.bg_color = Color(0.35, 0.24, 0.13, 0.9)
+	sb2.bg_color = Color(0.0, 0.25, 0.30, 0.95) # hover 荧光蓝
+	sb2.border_color = NEON_CYAN
 	b.add_theme_stylebox_override("hover", sb2)
 	b.add_theme_stylebox_override("pressed", sb2)
 	var sb3 := sb.duplicate() as StyleBoxFlat
 	sb3.bg_color = Color(0.08, 0.08, 0.09, 0.55)
 	b.add_theme_stylebox_override("disabled", sb3)
-	b.add_theme_color_override("font_disabled_color", Color(0.55, 0.53, 0.50))
+	b.add_theme_color_override("font_color", NEON_GREEN)
+	b.add_theme_color_override("font_hover_color", NEON_CYAN)
+	b.add_theme_color_override("font_pressed_color", NEON_MAGENTA) # 按下品红色差
+	b.add_theme_color_override("font_shadow_color", Color(1.0, 0.1, 0.6, 0.5))
+	b.add_theme_constant_override("shadow_offset_x", 1)
+	b.add_theme_constant_override("shadow_offset_y", 0)
+	b.add_theme_color_override("font_disabled_color", Color(0.25, 0.45, 0.40))
 	b.clip_text = true
 	b.pressed.connect(cb)
 	parent.add_child(b)
@@ -9186,7 +9306,7 @@ func _build_hud() -> void:
 	# 左上：标题+生命
 	var title_panel := _panel(layer)
 	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 360, 118)
-	_label(title_panel, "旷野余烬 · Godot 小样", 15, Vector2(10, 5), Color(0.98, 0.86, 0.60))
+	_label(title_panel, "旷野余烬 · Godot 小样", 15, Vector2(10, 5), NEON_CYAN)
 	hp_label = _label(title_panel, "", 13, Vector2(10, 27))
 	opp_label = _label(title_panel, "", 13, Vector2(10, 47), Color(1.0, 0.78, 0.55))
 	prof_label = _label(title_panel, "", 12, Vector2(10, 67), Color(0.80, 0.92, 1.0))
@@ -9211,7 +9331,7 @@ func _build_hud() -> void:
 	perf_label.offset_bottom = 46
 	perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# 右上：时钟
-	clock_label = _label(layer, "", 15, Vector2.ZERO, Color(0.98, 0.86, 0.60))
+	clock_label = _label(layer, "", 15, Vector2.ZERO, NEON_CYAN)
 	_anchor(clock_label, Control.PRESET_TOP_RIGHT, -70, 8, -10, 30)
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	# 右上时钟下：游戏速度三档（只有 0.5/1/3 倍，当前档金色）
@@ -9261,7 +9381,7 @@ func _build_hud() -> void:
 		style_btns.append(stb)
 	_refresh_weapon_hud()
 	# 横幅
-	banner_label = _label(layer, "", 30, Vector2.ZERO, Color(0.99, 0.88, 0.62))
+	banner_label = _label(layer, "", 30, Vector2.ZERO, NEON_CYAN)
 	_anchor(banner_label, Control.PRESET_CENTER_TOP, -320, 150, 320, 196)
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# 右下：画质 + 昼夜按钮
@@ -11272,6 +11392,7 @@ func _process(delta: float) -> void:
 		fps_accum += 1.0 / maxf(delta, 0.0001)
 		fps_samples += 1
 	_update_fps_hud()
+	_adaptive_res(delta)
 	_advance_tod(delta)
 	sun_accum += delta
 	if sun_accum >= 0.12:
@@ -11377,14 +11498,12 @@ func _process(delta: float) -> void:
 	if occl_accum >= 0.05:
 		var dt := occl_accum
 		occl_accum = 0.0
+		# 只查玩家+近身小队: 旧版查全部 NPC, 屋里/楼后 NPC 让建筑常年透明 (Hao 判)
 		var chars: Array = []
 		for f in fighters:
-			if f and is_instance_valid(f) and f.state != "dead":
+			if f and is_instance_valid(f) and f.state != "dead" and f.team == 0 \
+					and f.global_position.distance_to(player.global_position) < 14.0:
 				chars.append(f.global_position + Vector3(0, 1.05, 0))
-		for n in town_npcs:
-			var nf: Fighter = n["f"]
-			if is_instance_valid(nf):
-				chars.append(nf.global_position + Vector3(0, 1.05, 0))
 		var cam_p := camera.global_position
 		for o in occluders:
 			var pos: Vector3 = o["pos"]
@@ -15667,7 +15786,7 @@ func _m1_init() -> void:
 
 func _m1_build_ui() -> void:
 	# 左上标题面板下: 生存状态一行
-	m1_label = _label(hud_layer, "", 13, Vector2.ZERO, Color(1.0, 0.88, 0.62))
+	m1_label = _label(hud_layer, "", 13, Vector2.ZERO, NEON_AMBER)
 	_anchor(m1_label, Control.PRESET_TOP_LEFT, 18, 92, 360, 114)
 	if formal:
 		# M2 右下: 互动(上下文)/背包/队伍/菜单; 吃与包扎在背包内
@@ -15684,7 +15803,7 @@ func _m1_build_ui() -> void:
 		m1_panel = _panel(hud_layer)
 		_anchor(m1_panel, Control.PRESET_CENTER, -270, -230, 270, 230)
 		m1_panel.visible = false
-		m1_panel_title = _label(m1_panel, "", 20, Vector2(18, 12), Color(0.98, 0.86, 0.60))
+		m1_panel_title = _label(m1_panel, "", 20, Vector2(18, 12), NEON_CYAN)
 		m1_panel_body = _label(m1_panel, "", 14, Vector2(18, 46))
 		m1_panel_body.size = Vector2(504, 150)
 		m1_panel_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -15704,7 +15823,7 @@ func _m1_build_ui() -> void:
 	m1_panel = _panel(hud_layer)
 	_anchor(m1_panel, Control.PRESET_CENTER, -270, -210, 270, 210)
 	m1_panel.visible = false
-	m1_panel_title = _label(m1_panel, "", 20, Vector2(18, 12), Color(0.98, 0.86, 0.60))
+	m1_panel_title = _label(m1_panel, "", 20, Vector2(18, 12), NEON_CYAN)
 	m1_panel_body = _label(m1_panel, "", 14, Vector2(18, 46))
 	m1_panel_body.size = Vector2(504, 150)
 	m1_panel_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -16422,11 +16541,11 @@ func _m2_companions() -> Array:
 func _m2_build_hud(layer: CanvasLayer) -> void:
 	var title_panel := _panel(layer)
 	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 360, 118)
-	_label(title_panel, "旷野余烬", 15, Vector2(10, 5), Color(0.98, 0.86, 0.60))
+	_label(title_panel, "旷野余烬", 15, Vector2(10, 5), NEON_CYAN)
 	hp_label = _label(title_panel, "", 13, Vector2(10, 27))
 	opp_label = _label(title_panel, "", 13, Vector2(10, 47), Color(1.0, 0.78, 0.55))
 	prof_label = _label(title_panel, "", 12, Vector2(10, 67), Color(0.80, 0.92, 1.0))
-	clock_label = _label(layer, "", 15, Vector2.ZERO, Color(0.98, 0.86, 0.60))
+	clock_label = _label(layer, "", 15, Vector2.ZERO, NEON_CYAN)
 	_anchor(clock_label, Control.PRESET_TOP_RIGHT, -110, 8, -10, 30)
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for i in 3:
@@ -16440,7 +16559,7 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 	var hint_panel := _panel(layer)
 	_anchor(hint_panel, Control.PRESET_BOTTOM_LEFT, 8, -34, 380, -8)
 	_label(hint_panel, "点头像选人 · 点地面移动 · 点红名战斗", 12, Vector2(10, 6))
-	banner_label = _label(layer, "", 26, Vector2.ZERO, Color(0.99, 0.88, 0.62))
+	banner_label = _label(layer, "", 26, Vector2.ZERO, NEON_CYAN)
 	_anchor(banner_label, Control.PRESET_CENTER_TOP, -340, 120, 340, 168)
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_m2b_build_squad_hud(layer) # M2A 头像/指令条
@@ -16495,11 +16614,11 @@ func _m2_show_title() -> void:
 	m2_title_layer.add_child(dim)
 	var panel := _panel(m2_title_layer)
 	_anchor(panel, Control.PRESET_CENTER, -210, -240, 210, 240)
-	var t := _label(panel, "旷野余烬", 40, Vector2(0, 34), Color(0.98, 0.86, 0.60))
+	var t := _label(panel, "旷野余烬", 40, Vector2(0, 34), NEON_CYAN)
 	t.size = Vector2(420, 58)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var sub := _label(panel, "边缘聚落 · 第一天清晨", 14, Vector2(0, 96),
-		Color(0.80, 0.84, 0.80))
+		NEON_GREEN)
 	sub.size = Vector2(420, 24)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var has_save := _m2_any_save()
