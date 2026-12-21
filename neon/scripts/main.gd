@@ -9,6 +9,7 @@ const LowPoly := preload("res://scripts/lowpoly_actor.gd")
 var font: FontFile
 var rng := RandomNumberGenerator.new()
 var cam: Camera3D
+var clinic_close := false
 var rigs: Array = [] # {rig, actor}
 
 # ---------- 材质 / 几何小工具 ----------
@@ -310,13 +311,13 @@ func build_ground() -> void:
 	cyl(self, Vector3(3.8, 0.033, 2.6), 0.34, 0.012, M(Color("#33353b"), 0.5, 0.6))
 	# 路沿: 北侧摊前与西侧两条, 打断广场边缘
 	var curb := M(Color("#55504a"), 0.95, 0.0, Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(8, 0.4))
-	box(self, Vector3(-1.2, 0.055, -3.82), Vector3(15.5, 0.11, 0.34), curb, Vector3.ZERO, false)
+	box(self, Vector3(-2.45, 0.055, -3.82), Vector3(13.0, 0.11, 0.34), curb, Vector3.ZERO, false)
 	box(self, Vector3(-7.55, 0.055, 0.4), Vector3(0.34, 0.11, 9.5), curb, Vector3.ZERO, false)
-	for i in range(16):
+	for i in range(13):
 		box(self, Vector3(-8.6 + i * 0.98, 0.115, -3.82), Vector3(0.05, 0.012, 0.30), M(Color("#38342f"), 0.95), Vector3.ZERO, false)
 	# 北侧排水沟 (摊前) + 格栅
-	box(self, Vector3(-1.2, 0.014, -3.38), Vector3(15.0, 0.028, 0.34), dark, Vector3.ZERO, false)
-	for i in range(20):
+	box(self, Vector3(-2.33, 0.014, -3.38), Vector3(12.75, 0.028, 0.34), dark, Vector3.ZERO, false)
+	for i in range(17):
 		box(self, Vector3(-8.4 + i * 0.76, 0.032, -3.38), Vector3(0.08, 0.012, 0.28), M(Color("#3c3e44"), 0.5, 0.6), Vector3.ZERO, false)
 	# 破损地面: 翘起/缺角石板 + 裂缝线 + 污渍, 打散方砖网格 (全平贴, 中央空地不堆道具)
 	for i in range(13):
@@ -488,26 +489,148 @@ func neon_vertical(pos: Vector3, rot_y: float, text: String, c: Color) -> void:
 	glow_bill(n, Vector3(0, 0, 0.22), h * 0.95, c, 0.15)
 	omni(n, Vector3(0, 0, 0.55), c, 0.55, 3.6)
 
-## 黑诊所门面 (北侧右段): 磨砂玻璃暖光 + 青色十字 + 卷帘半开
+## 夜诊所门面 + 门前路面 (art3: 只做这一角)
+## 门面做店面凸窗进深: 半透脏橱窗后隐约货架/诊疗椅/半拉帘/时钟,
+## 门凹进门框带半开卷帘; 门前大砖整片换破沥青 (不规则破损边缘) + 窄路沿。
 func build_clinic() -> void:
 	var c := Node3D.new()
 	c.position = Vector3(6.4, 0, -6.9)
 	add_child(c)
-	box(c, Vector3(0, 1.55, 0), Vector3(4.4, 3.1, 0.5), M(Color(0.42, 0.46, 0.48), 0.9, 0.0,
+	# ---- 门前路面: 破沥青整片替换大砖 (底层网格消失, 边缘破损过渡) ----
+	var asph := M(Color(1.14, 1.03, 0.86), 0.97, 0.0, Color(0, 0, 0), 0.0,
+		"clinic_asphalt.png", Vector2.ONE, 0.99)
+	asph.render_priority = -2
+	quad(c, Vector3(0.3, 0.02, 1.85), Vector2(5.9, 3.35), asph, Vector3(-PI / 2.0, 0, 0.028))
+	# 交界破损: 半埋的碎石板边 + 漫过界的沥青碎块 (平贴, 不撒碎片)
+	var slab_m := M(Color(0.80, 0.74, 0.64), 0.95, 0.0, Color(0, 0, 0), 0.0, "slabs.png", Vector2(0.6, 0.6))
+	for spec in [[-2.45, 3.38, 0.5], [0.62, 3.44, 0.9], [2.85, 2.35, 1.2]]:
+		box(c, Vector3(spec[0], 0.014, spec[1]), Vector3(0.58, 0.024, 0.40), slab_m,
+			Vector3(0.01, spec[2], -0.008), false)
+	# 窄路沿 (0.16 宽, 分段带缝/破损高低, 门口留坡道口) + 东侧回边
+	var curb_m := M(Color("#5a554d"), 0.95, 0.0, Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(1.2, 0.3))
+	for spec in [[-2.05, 0.82, 0.09, 0.0], [-1.18, 0.86, 0.085, 0.01], [-0.30, 0.84, 0.09, -0.008],
+			[0.42, 0.55, 0.07, 0.03], [2.02, 0.62, 0.085, -0.01], [2.68, 0.66, 0.09, 0.0]]:
+		box(c, Vector3(spec[0], spec[2] * 0.5, 3.18), Vector3(spec[1], spec[2], 0.16), curb_m,
+			Vector3(0, spec[3], 0), false)
+	box(c, Vector3(1.25, 0.035, 3.22), Vector3(0.95, 0.05, 0.36), curb_m, Vector3(0.16, 0, 0), false) # 门口坡道
+	for spec in [[2.55, 0.09], [1.85, 0.08]]:
+		box(c, Vector3(2.98, spec[1] * 0.5, spec[0]), Vector3(0.16, spec[1], 0.68), curb_m, Vector3.ZERO, false)
+	# ---- 门面主体: 墙体压暗, 店面凸窗框出进深 ----
+	box(c, Vector3(0, 1.55, 0), Vector3(4.4, 3.1, 0.5), M(Color(0.36, 0.40, 0.42), 0.92, 0.0,
 		Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(1.6, 1.1)))
-	# 磨砂玻璃橱窗 (暖白透光, 内影剪影块)
-	box(c, Vector3(-0.95, 1.35, 0.28), Vector3(2.1, 2.1, 0.06),
-		M(Color("#3e3830"), 0.35, 0.0, Color(1.0, 0.80, 0.55), 0.55), Vector3.ZERO, false)
-	box(c, Vector3(-1.35, 1.05, 0.33), Vector3(0.55, 1.5, 0.03), M(Color("#2c2620"), 0.9), Vector3.ZERO, false)
-	box(c, Vector3(-0.45, 0.8, 0.33), Vector3(0.8, 0.95, 0.03), M(Color("#38302a"), 0.9), Vector3.ZERO, false)
-	for i in range(4):
-		box(c, Vector3(-1.95 + i * 0.68, 1.35, 0.33), Vector3(0.06, 2.1, 0.03), M(Color("#23211e"), 0.8), Vector3.ZERO, false)
-	# 门 + 半开卷帘
-	box(c, Vector3(1.25, 1.15, 0.27), Vector3(1.15, 2.3, 0.07), M(Color("#10161a"), 0.5), Vector3.ZERO, false)
-	box(c, Vector3(1.25, 2.02, 0.32), Vector3(1.2, 0.85, 0.05),
-		M(Color(0.8, 0.8, 0.78), 0.6, 0.5, Color(0, 0, 0), 0.0, "shutter.png", Vector2(1, 0.7)), Vector3.ZERO, false)
-	glow_flat(c, Vector3(0.6, 0.04, 1.15), Vector2(4.2, 2.6), Color(0.35, 0.92, 0.86), 0.30)
-	# 招牌: 青十字 + 字
+	var frame_m := M(Color("#2b2f31"), 0.62, 0.45)
+	var pil_m := M(Color(0.30, 0.34, 0.35), 0.9, 0.0, Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(0.4, 1.2))
+	for px in [-2.04, 2.04]:
+		box(c, Vector3(px, 1.55, 0.42), Vector3(0.34, 3.1, 0.66), pil_m)
+		box(c, Vector3(px, 2.92, 0.46), Vector3(0.44, 0.16, 0.74), frame_m, Vector3.ZERO, false)
+	box(c, Vector3(0, 2.80, 0.42), Vector3(4.4, 0.30, 0.66), pil_m) # 横梁
+	box(c, Vector3(0, 0.15, 0.42), Vector3(4.4, 0.30, 0.66), M(Color("#33302c"), 0.95)) # 勒脚
+	box(c, Vector3(0.30, 1.55, 0.42), Vector3(0.30, 3.1, 0.66), pil_m) # 窗门之间中柱
+	# ---- 橱窗室内 (弱暖光, 剪影可辨不抢眼) ----
+	var back_m := M(Color("#57493a"), 0.95, 0.0, Color(1.0, 0.76, 0.50), 0.26,
+		"embers_concrete.jpg", Vector2(1.0, 1.0))
+	box(c, Vector3(-0.95, 1.48, 0.30), Vector3(1.98, 2.30, 0.06), back_m, Vector3.ZERO, false)
+	box(c, Vector3(-0.95, 0.345, 0.50), Vector3(1.98, 0.05, 0.46), M(Color("#3c3833"), 0.9), Vector3.ZERO, false) # 室内地台
+	box(c, Vector3(-0.95, 0.68, 0.335), Vector3(1.98, 0.62, 0.02), M(Color("#3e5a56"), 0.45), Vector3.ZERO, false) # 墙裙瓷砖
+	box(c, Vector3(-0.95, 1.005, 0.34), Vector3(1.98, 0.035, 0.025), M(Color("#2c423e"), 0.6), Vector3.ZERO, false)
+	# 货架: 三层 + 瓶罐 (有空缺, 一瓶倒放 = 有人用过)
+	var shelf_m := M(Color("#4c4238"), 0.85)
+	for sx in [-1.78, -0.62]:
+		box(c, Vector3(sx, 1.42, 0.42), Vector3(0.05, 1.85, 0.20), shelf_m, Vector3.ZERO, false)
+	var bottle_c := [Color("#5f7268"), Color("#8a6f4a"), Color("#a89f8c"), Color("#4a6264"), Color("#7c4f3e")]
+	for lvl in range(3):
+		var sy := 0.82 + lvl * 0.52
+		box(c, Vector3(-1.20, sy, 0.42), Vector3(1.22, 0.045, 0.22), shelf_m, Vector3.ZERO, false)
+		for i in range(7):
+			if (lvl * 7 + i) % 5 == 3:
+				continue # 空缺
+			var bx := -1.72 + i * 0.175
+			var bh := 0.20 + ((lvl + i) % 3) * 0.055
+			if lvl == 1 and i == 5:
+				cyl(c, Vector3(bx, sy + 0.07, 0.44), 0.045, 0.24, M(bottle_c[i % 5], 0.4),
+					Vector3(0, 0, PI / 2.0)) # 倒放的瓶
+			else:
+				cyl(c, Vector3(bx, sy + 0.025 + bh * 0.5, 0.42), 0.042, bh, M(bottle_c[(lvl + i) % 5], 0.4))
+				box(c, Vector3(bx, sy + 0.09, 0.462), Vector3(0.045, 0.07, 0.012),
+					M(Color("#8f8878"), 0.9), Vector3.ZERO, false) # 瓶贴
+	# 诊疗椅: 侧面轮廓 (靠背/座面/腿托/头枕/底座), 座面铺一次性纸
+	var chair_m := M(Color("#4d7a70"), 0.55)
+	var chair_d := M(Color("#2e4a46"), 0.6)
+	box(c, Vector3(-0.34, 0.86, 0.50), Vector3(0.60, 0.13, 0.36), chair_m, Vector3(0, 0, -0.06), false)
+	box(c, Vector3(-0.08, 1.26, 0.50), Vector3(0.17, 0.84, 0.36), chair_m, Vector3(0, 0, -0.42), false) # 靠背
+	box(c, Vector3(0.09, 1.66, 0.50), Vector3(0.20, 0.16, 0.24), chair_d, Vector3(0, 0, -0.42), false) # 头枕
+	box(c, Vector3(-0.70, 0.68, 0.50), Vector3(0.34, 0.10, 0.32), chair_m, Vector3(0, 0, 0.38), false) # 腿托
+	box(c, Vector3(-0.34, 0.945, 0.50), Vector3(0.52, 0.018, 0.30), M(Color("#8f8a76"), 0.95),
+		Vector3(0, 0.06, -0.06), false) # 一次性垫纸
+	box(c, Vector3(-0.23, 1.02, 0.70), Vector3(0.44, 0.06, 0.08), chair_d, Vector3.ZERO, false) # 扶手
+	cyl(c, Vector3(-0.32, 0.55, 0.50), 0.07, 0.55, M(Color("#3a3e42"), 0.45, 0.7))
+	cyl(c, Vector3(-0.32, 0.39, 0.50), 0.24, 0.06, M(Color("#2c2f33"), 0.5, 0.6))
+	# 输液架 + 半拉帘 + 时钟 + 小海报 + 吊灯
+	tube(c, Vector3(-0.52, 0.37, 0.58), Vector3(-0.52, 1.98, 0.58), 0.016, M(Color("#565c60"), 0.4, 0.8))
+	tube(c, Vector3(-0.66, 1.98, 0.58), Vector3(-0.38, 1.98, 0.58), 0.012, M(Color("#565c60"), 0.4, 0.8))
+	box(c, Vector3(-0.42, 1.78, 0.58), Vector3(0.11, 0.26, 0.045),
+		M(Color(0.82, 0.88, 0.84), 0.35, 0.0, Color(0, 0, 0), 0.0, "", Vector2.ONE, 0.55), Vector3.ZERO, false)
+	var curtain_m := M(Color(0.40, 0.47, 0.43), 0.95, 0.0, Color(0, 0, 0), 0.0, "", Vector2.ONE, 0.92)
+	for i in range(5):
+		box(c, Vector3(-1.88 + i * 0.085, 1.52, 0.60 + (i % 2) * 0.045),
+			Vector3(0.075, 2.02 - (i % 3) * 0.07, 0.03), curtain_m, Vector3(0, 0, 0.015 * i), false)
+	cyl(c, Vector3(-0.58, 2.18, 0.35), 0.155, 0.035, M(Color("#c9c2ae"), 0.7, 0.0, Color(0.9, 0.85, 0.7), 0.18), Vector3(PI / 2.0, 0, 0))
+	cyl(c, Vector3(-0.58, 2.18, 0.345), 0.17, 0.025, M(Color("#2c2c2e"), 0.6), Vector3(PI / 2.0, 0, 0))
+	box(c, Vector3(-0.58, 2.23, 0.375), Vector3(0.018, 0.10, 0.012), M(Color("#222222"), 0.8), Vector3(0, 0, -0.7), false)
+	box(c, Vector3(-0.545, 2.195, 0.375), Vector3(0.085, 0.016, 0.012), M(Color("#222222"), 0.8), Vector3(0, 0, 0.25), false)
+	quad(c, Vector3(-1.02, 2.24, 0.345), Vector2(0.32, 0.44),
+		M(Color(0.72, 0.70, 0.66), 0.95, 0.0, Color(0, 0, 0), 0.0, "poster_b.png"), Vector3(0, 0, 0.03))
+	tube(c, Vector3(-1.05, 2.62, 0.52), Vector3(-1.05, 2.34, 0.52), 0.01, M(Color("#1c1c1e"), 0.8))
+	cyl(c, Vector3(-1.05, 2.28, 0.52), 0.16, 0.13, M(Color("#3f4a48"), 0.5, 0.5), Vector3.ZERO, 0.055)
+	sph(c, Vector3(-1.05, 2.20, 0.52), 0.045, M(Color("#3a2a14"), 0.4, 0.0, Color(1.0, 0.78, 0.48), 2.2))
+	omni(c, Vector3(-0.95, 1.85, 0.85), Color(1.0, 0.76, 0.50), 0.45, 2.6) # 室内弱暖光
+	# 橱窗框 + 半透脏玻璃 + 贴在玻璃内侧的告示
+	for fx in [-1.93, -0.95, 0.03]:
+		box(c, Vector3(fx, 1.48, 0.70), Vector3(0.07, 2.32, 0.07), frame_m, Vector3.ZERO, false)
+	box(c, Vector3(-0.95, 2.62, 0.70), Vector3(2.03, 0.07, 0.07), frame_m, Vector3.ZERO, false)
+	box(c, Vector3(-0.95, 1.72, 0.70), Vector3(2.03, 0.055, 0.06), frame_m, Vector3.ZERO, false)
+	box(c, Vector3(-0.95, 0.34, 0.72), Vector3(2.10, 0.09, 0.16), frame_m, Vector3.ZERO, false) # 窗台
+	var glass_m := M(Color(0.78, 0.90, 0.88), 0.22, 0.1, Color(0.35, 0.75, 0.72), 0.10,
+		"clinic_glass_dirt.png", Vector2.ONE, 0.95)
+	glass_m.render_priority = 3
+	quad(c, Vector3(-0.95, 1.48, 0.695), Vector2(1.96, 2.28), glass_m)
+	var refl := M(Color(0.65, 0.90, 0.88), 1.0, 0.0, Color(0, 0, 0), 0.0, "glow.png", Vector2.ONE, 0.10, true, true)
+	refl.render_priority = 4
+	quad(c, Vector3(-1.25, 1.85, 0.705), Vector2(0.55, 1.9), refl, Vector3(0, 0, 0.5))
+	quad(c, Vector3(-1.62, 0.78, 0.685), Vector2(0.36, 0.48),
+		M(Color(0.80, 0.78, 0.72), 0.95, 0.0, Color(0, 0, 0), 0.0, "menu.png"), Vector3(0, 0, -0.05))
+	# 窗台下水渍
+	quad(c, Vector3(-0.95, 0.16, 0.76), Vector2(1.9, 0.26),
+		M(Color(0.10, 0.11, 0.10), 1.0, 0.0, Color(0, 0, 0), 0.0, "graffiti.png", Vector2(1, 0.4), 0.35))
+	# ---- 门: 凹进门框, 门扇带磨砂小窗/推杆/踢脚板, 上方半开卷帘 ----
+	box(c, Vector3(0.52, 1.48, 0.50), Vector3(0.14, 2.32, 0.52), pil_m, Vector3.ZERO, false) # 门洞侧壁
+	box(c, Vector3(1.98, 1.48, 0.50), Vector3(0.14, 2.32, 0.52), pil_m, Vector3.ZERO, false)
+	box(c, Vector3(1.25, 1.32, 0.30), Vector3(1.32, 2.36, 0.06), M(Color("#1a2226"), 0.7), Vector3.ZERO, false) # 门洞背
+	var door_m := M(Color("#27444a"), 0.55, 0.35)
+	box(c, Vector3(1.25, 1.30, 0.36), Vector3(1.08, 2.28, 0.07), door_m, Vector3.ZERO, false)
+	box(c, Vector3(1.25, 1.86, 0.405), Vector3(0.64, 0.82, 0.03),
+		M(Color("#4c4a3e"), 0.35, 0.0, Color(0.85, 0.82, 0.62), 0.42), Vector3.ZERO, false) # 磨砂门窗透光
+	var dglass := M(Color(0.80, 0.90, 0.88), 0.25, 0.1, Color(0, 0, 0), 0.0,
+		"clinic_glass_dirt.png", Vector2.ONE, 0.5)
+	dglass.render_priority = 3
+	quad(c, Vector3(1.25, 1.86, 0.425), Vector2(0.64, 0.82), dglass)
+	label3d(c, "24H", Vector3(1.25, 1.86, 0.46), 0.26, Color(0.50, 0.95, 0.90))
+	tube(c, Vector3(0.82, 1.08, 0.46), Vector3(1.68, 1.08, 0.46), 0.026, M(Color("#8a8f92"), 0.35, 0.85)) # 推杆
+	box(c, Vector3(1.25, 0.34, 0.405), Vector3(1.02, 0.34, 0.025), M(Color("#5c6063"), 0.45, 0.7), Vector3.ZERO, false) # 踢脚板
+	for hy in [0.62, 1.30, 1.98]:
+		box(c, Vector3(0.735, hy, 0.40), Vector3(0.06, 0.16, 0.05), frame_m, Vector3.ZERO, false) # 合页
+	box(c, Vector3(1.25, 2.50, 0.60), Vector3(1.34, 0.42, 0.06),
+		M(Color(0.72, 0.72, 0.70), 0.6, 0.5, Color(0, 0, 0), 0.0, "shutter.png", Vector2(1, 0.5)), Vector3.ZERO, false)
+	box(c, Vector3(1.25, 2.27, 0.62), Vector3(1.38, 0.07, 0.08), frame_m, Vector3.ZERO, false) # 卷帘底杆
+	# 门口两级台阶 (磨损混凝土) + 门侧对讲/线管
+	box(c, Vector3(1.25, 0.11, 0.86), Vector3(1.55, 0.22, 0.62), curb_m)
+	box(c, Vector3(1.25, 0.045, 1.28), Vector3(1.70, 0.09, 0.42), curb_m)
+	box(c, Vector3(2.04, 1.42, 0.78), Vector3(0.16, 0.30, 0.06), frame_m, Vector3.ZERO, false)
+	sph(c, Vector3(2.04, 1.50, 0.82), 0.022, M(Color("#330d0a"), 0.4, 0.0, Color(1.0, 0.25, 0.18), 1.8))
+	tube(c, Vector3(2.18, 0.3, 0.62), Vector3(2.18, 2.9, 0.62), 0.035, M(Color("#43484a"), 0.6, 0.5))
+	box(c, Vector3(2.35, 0.3, 0.55), Vector3(0.55, 0.6, 0.45),
+		M(Color(0.9, 0.86, 0.8), 0.85, 0.0, Color(0, 0, 0), 0.0, "crate_wood.png"))
+	# ---- 招牌 (保留青十字+字, 光收一点, 不再整面发光) ----
 	box(c, Vector3(0, 3.42, 0.18), Vector3(3.5, 0.62, 0.14), M(Color("#12181c"), 0.65))
 	var cyan := Color(0.35, 0.95, 0.90)
 	box(c, Vector3(-1.35, 3.42, 0.28), Vector3(0.13, 0.42, 0.04),
@@ -515,15 +638,10 @@ func build_clinic() -> void:
 	box(c, Vector3(-1.35, 3.42, 0.28), Vector3(0.42, 0.13, 0.04),
 		M(Color("#062a28"), 0.4, 0.0, cyan, 2.4), Vector3.ZERO, false)
 	label3d(c, "夜诊所", Vector3(0.35, 3.42, 0.30), 0.46, Color(0.75, 1.0, 0.97))
-	glow_bill(c, Vector3(-0.4, 3.42, 0.45), 2.6, cyan, 0.18)
-	omni(c, Vector3(0, 2.2, 1.2), Color(0.45, 0.95, 0.88), 1.35, 6.0)
-	omni(c, Vector3(-0.95, 1.6, 0.9), Color(1.0, 0.78, 0.52), 0.45, 3.6)
-	box(c, Vector3(0, 3.02, 0.30), Vector3(3.5, 0.055, 0.04), M(Color("#062a28"), 0.4, 0.0, cyan, 2.2), Vector3.ZERO, false)
-	# 门口台阶/药箱/输液架剪影
-	box(c, Vector3(1.25, 0.07, 0.62), Vector3(1.5, 0.14, 0.7), M(Color("#4a4640"), 0.95))
-	box(c, Vector3(2.35, 0.3, 0.55), Vector3(0.55, 0.6, 0.45),
-		M(Color(0.9, 0.86, 0.8), 0.85, 0.0, Color(0, 0, 0), 0.0, "crate_wood.png"))
-	label3d(c, "24H", Vector3(1.25, 1.32, 0.36), 0.30, Color(0.45, 0.95, 0.9))
+	glow_bill(c, Vector3(-0.4, 3.42, 0.45), 2.6, cyan, 0.15)
+	omni(c, Vector3(0, 2.4, 1.5), Color(0.45, 0.95, 0.88), 0.88, 5.6)
+	box(c, Vector3(0, 3.02, 0.62), Vector3(3.5, 0.055, 0.04), M(Color("#062a28"), 0.4, 0.0, cyan, 2.0), Vector3.ZERO, false)
+	glow_flat(c, Vector3(0.4, 0.045, 1.55), Vector2(4.4, 2.9), Color(0.35, 0.92, 0.86), 0.13)
 
 func build_stalls_and_signs() -> void:
 	# 北侧三家摊 (左侧): 高低/进深/前后错位 + 不同高台座, 不一字同高
@@ -927,6 +1045,7 @@ func build_hud() -> void:
 
 func _ready() -> void:
 	rng.seed = 20261221
+	clinic_close = "--clinic" in OS.get_cmdline_user_args()
 	font = load("res://assets/font_sc.otf") as FontFile
 	build_environment()
 	build_ground()
@@ -936,7 +1055,8 @@ func _ready() -> void:
 	build_props()
 	omni(self, Vector3(0.4, 3.4, 0.6), Color(1.0, 0.72, 0.46), 0.75, 10.0)
 	build_actors()
-	build_hud()
+	if not clinic_close:
+		build_hud()
 	var args := OS.get_cmdline_user_args()
 	var shot := ""
 	var closeup := false
@@ -945,7 +1065,9 @@ func _ready() -> void:
 			shot = a.trim_prefix("--shot=")
 		elif a == "--closeup":
 			closeup = true
-	if closeup:
+	if clinic_close:
+		set_camera(Vector3(6.15, 1.05, -5.55), 5.4)
+	elif closeup:
 		set_camera(Vector3(0.2, 0.9, 0.6), 6.4)
 	else:
 		set_camera(Vector3(0.1, 0.6, -1.15), 11.9)
