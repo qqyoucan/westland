@@ -18581,7 +18581,9 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 		e["memory"] = nd.get("memory", [])
 		e["companion"] = bool(nd.get("companion", false))
 		e["looted"] = bool(nd.get("looted", false))
-		e["order"] = str(nd.get("order", "follow"))
+		var _ord := str(nd.get("order", "follow"))
+		# M2P: 防守/救援指令已取消, 旧存档迁移(防守->待命, 救援->跟随自动包扎搬运仍在)
+		e["order"] = "wait" if _ord == "defend" else ("follow" if _ord == "rescue" else _ord)
 		e["aggro"] = false
 		f.team = int(nd.get("team", f.team))
 		f.hp = clampf(float(nd.get("hp", f.hp_max)), 0.0, f.hp_max)
@@ -19198,22 +19200,22 @@ func _m2j_demo(delta: float) -> void:
 		1:
 			if t > m2j_wait + 0.6:
 				_m2j_assert(not m1_panel.visible, "mara no dialogue through wall")
-				# 防守/救援指令按钮真实存在并生效
+				# M2P: 防守/救援指令按钮已取消
 				_gb_key(KEY_TAB)
-				_m2j_assert(_gb_press("防守"), "press defend order")
+				_m2j_assert(not _gb_press("防守"), "defend order button removed")
 				m2j_phase = 2
 				m2j_wait = t
 		2:
 			if t > m2j_wait + 0.5:
-				_m2j_assert(str(fabio.get("order", "")) == "defend",
-					"defend order applied", str(fabio.get("order", "")))
-				_gb_press("救援")
+				_m2j_assert(str(fabio.get("order", "")) != "defend",
+					"defend order not applied", str(fabio.get("order", "")))
+				_m2j_assert(not _gb_press("救援"), "rescue order button removed")
 				m2j_phase = 3
 				m2j_wait = t
 		3:
 			if t > m2j_wait + 0.5:
 				_m2j_assert(str(fabio.get("order", "")) in ["rescue", "follow"],
-					"rescue order applied (none downed->follow)",
+					"rescue order not applied",
 					str(fabio.get("order", "")))
 				_gb_press("跟随")
 				m2j_phase = 4
@@ -20800,10 +20802,10 @@ func _m2b_init() -> void:
 func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
 	m2b_squad_layer = layer
 	# 底部精简: 跟随/待命/撤退/跟随撤退(全队) + 己方打法 进攻/防反/死守
-	var orders := [["跟随", "follow"], ["待命", "wait"], ["防守", "defend"],
-		["救援", "rescue"], ["撤退", "retreat"], ["跟随撤退", "flee"]]
-	var order_x := [-236, -178, -120, -62, -4, 54]
-	var order_w := [54, 54, 54, 54, 54, 72]
+	var orders := [["跟随", "follow"], ["待命", "wait"],
+		["撤退", "retreat"], ["跟随撤退", "flee"]]
+	var order_x := [-123, -65, -7, 51]
+	var order_w := [54, 54, 54, 72]
 	for i in orders.size():
 		var oid: String = orders[i][1]
 		var b := _button(layer, str(orders[i][0]),
@@ -23001,10 +23003,10 @@ func _rpg_team_tab() -> void:
 	_label(rpg_content, "队伍管理（%d人）" % _m2b_squad_ids().size(), 18,
 		Vector2(16, 56), NEON_CYAN)
 	var all_ids := _m2b_squad_ids()
-	for i in 6:
-		var ord: String = ["follow", "wait", "defend", "rescue", "retreat", "flee"][i]
+	for i in 4:
+		var ord: String = ["follow", "wait", "retreat", "flee"][i]
 		_rpg_btn(rpg_content, "全队" + str(M2B_ORDER_NAMES[ord]),
-			Vector2(330 + i * 98, 50), Vector2(92, 40),
+			Vector2(500 + i * 98, 50), Vector2(92, 40),
 			func() -> void:
 				if ord == "flee":
 					_m2b_flee_all()
@@ -23069,10 +23071,10 @@ func _rpg_team_tab() -> void:
 				rpg_tab = "equip"
 				_rpg_rebuild(), 13)
 		if cid != "player":
-			for i in 5:
-				var ord2: String = ["follow", "wait", "defend", "rescue", "retreat"][i]
+			for i in 3:
+				var ord2: String = ["follow", "wait", "retreat"][i]
 				_rpg_btn(row, str(M2B_ORDER_NAMES[ord2]),
-					Vector2(676 + i * 44, 52), Vector2(42, 36),
+					Vector2(676 + i * 72, 52), Vector2(68, 36),
 					func() -> void: _rpg_team_order([cid], ord2), 11)
 		# 搬运/放下: 倒地成员由玩家背, 搬运者可放下
 		if f.state == "dead" and not bool(c.get("permadead", false)) and cid != "player":
@@ -23091,7 +23093,7 @@ func _rpg_team_tab() -> void:
 					_m2b_leave_team(c)
 					_rpg_rebuild(), 11)
 		y += 112.0
-	_label(rpg_content, "指令: 跟随/待命/防守/救援/撤退/跟随撤退(死守在底栏打法)。包扎读条3-5秒; 倒地可搬运撤离。",
+	_label(rpg_content, "指令: 跟随/待命/撤退/跟随撤退(死守在底栏打法)。包扎读条3-5秒; 倒地可搬运撤离。",
 		12, Vector2(16, y + 2), Color(0.68, 0.75, 0.78))
 
 func _rpg_quest_target() -> Vector3:
