@@ -466,6 +466,7 @@ class Fighter:
 	var trail_speed := 0.0
 	var accent_col := Color(0.15, 0.95, 1.0) # 势力荧光色：武器刃线与挥砍轨迹同色
 	var dead_t := 0.0
+	var last_overkill := 0.0 # 致倒一击超出生命量, 判定昏迷/重创
 	var is_player := false
 	var team := 1 # 0=我方（玩家+队友）1=敌方
 	var feint_flee_t := -1.0 # 回马枪佯逃阶段计时（转身跑诱追）
@@ -1325,7 +1326,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_town()
 	_nav_build() # Issue #1 分层 navmesh + 物理 raycast 碰撞体 (城镇建成后)
-	player = _make_fighter(true, "你", Color(0.15, 0.23, 0.30), Color(0.16, 0.14, 0.12), COL.skin)
+	player = _make_fighter(true, "YH", Color(0.15, 0.23, 0.30), Color(0.16, 0.14, 0.12), COL.skin)
 	player.team = 0
 	player.skill = player_skill
 	player.position = Vector3(-4.5, 0, 6.5)
@@ -10581,6 +10582,7 @@ func _dagger_pressure(attacker: Fighter, defender: Fighter) -> void:
 
 ## 死亡结算（多人）：敌人全灭才重刷一波；还有敌人则继续打并重选目标
 func _on_fighter_dead(defender: Fighter, bleed := false) -> void:
+	defender.last_overkill = maxf(-defender.hp, 0.0)
 	defender.hp = 0.0
 	defender.state = "dead"
 	defender.dead_t = 0.0
@@ -16570,7 +16572,8 @@ func _m1_update(delta: float) -> void:
 		p_base *= 0.83 # 受伤减速
 	player.speed = p_base
 	# 死亡惩罚一次: 丢部分金币/干粮, 诊所醒来(见 _revive_player 钩子)
-	if player.state == "dead" and not m1_dead_seen:
+	if player.state == "dead" and not m1_dead_seen \
+			and float(m2b_player.get("downed_t", -1.0)) <= 0.0: # 昏迷中先等自醒/包扎
 		m1_dead_seen = true
 		m1_wake_clinic = true
 		m1.gold = maxi(0, int(m1.gold) - 10)
@@ -16615,7 +16618,7 @@ func _m1_update(delta: float) -> void:
 	var near_name := ""
 	if rescue_id != "":
 		near = "rescue"
-		near_name = "包扎救起%s（人没死）" % rescue_name
+		near_name = "包扎救起%s（昏迷中，立即醒）" % rescue_name
 		m2_corpse_id = rescue_id
 	elif m1_corpse != Vector3.INF and player.global_position.distance_to(m1_corpse) < 2.6:
 		near = "corpse"
@@ -16819,7 +16822,10 @@ const M2_SPAWN := Vector3(0, 0, 24)
 const M2_WEAPON_PRICE := {0: 45, 1: 80, 3: 70, 4: 40, 5: 50}
 
 func _m2_setup_player() -> void:
-	player.display_name = "你"
+	player.display_name = "YH"
+	if player.name_label:
+		player.name_label.text = "YH"
+		player.name_label.modulate = Color(0.55, 0.95, 1.0) # 与队友统一青色
 	player.hp_max = 80.0 # 普通弱小人物
 	player.hp = 80.0
 	player.skill = 0
@@ -17126,7 +17132,7 @@ func _m2_quest_check() -> void:
 		var mi2 := _m2_npc("milo")
 		if (z["f"] as Fighter).state == "dead" and (mi2["f"] as Fighter).state == "dead":
 			# 目标归属: 玩家/同伴参与才算亲手清剿, 否则已被清剿分支(减额)
-			m2_quest["stage"] = 2 if quest_killer in ["你", "FABIO"] else 3
+			m2_quest["stage"] = 2 if quest_killer in ["YH", "你", "FABIO"] else 3
 			_banner("营地匪徒已清剿 · 回酒馆找玛拉")
 	if str(m2_quest["id"]) == "roamer" and int(m2_quest["stage"]) == 1:
 		var r := _m2_npc("ren")
@@ -17223,12 +17229,53 @@ func _m2_is_companion_fighter(o: Fighter) -> bool:
 			return bool(e.get("companion", false))
 	return false
 
+## Kenshi式倒地昏迷: 普通倒地昏迷20-45秒后自醒(低血+腿臂伤),
+## 绷带立即救醒35%更快更好; 重创(超出生命>=35%上限, 玩家60%)
+## 不会自醒, 90秒内没包扎则死亡(队友永久死亡/玩家诊所醒来惩罚)。
+func _coma_setup(c: Dictionary, f: Fighter) -> void:
+	var thresh := f.hp_max * (0.60 if f.is_player else 0.35)
+	var severe := f.last_overkill >= thresh
+	c["downed_t"] = 90.0
+	c["coma_severe"] = severe
+	c["coma_t"] = -1.0 if severe else clampf(20.0 + f.last_overkill * 0.8, 20.0, 45.0)
+
+func _coma_clear(c: Dictionary) -> void:
+	c["downed_t"] = -1.0
+	c["coma_t"] = -1.0
+	c["coma_severe"] = false
+
+func _coma_wake(c: Dictionary, f: Fighter) -> void:
+	_coma_clear(c)
+	f.hp = maxf(8.0, f.hp_max * 0.12)
+	f.state = "idle"
+	f.opponent = null
+	f.dead_t = 0.0
+	f.pose_cur.clear()
+	c["wound_leg"] = true
+	c["wound_arm"] = true
+	c["stam"] = _m2b_stam_max(c) * 0.2
+	c["exhausted"] = true
+	if not f.is_player:
+		c["order"] = "follow" # 醒来先跟随撤离, 不自动回头迎敌送死
+	_banner("%s昏迷后醒来了，生命%d/%d，腿臂都伤了，先撤退包扎" % [
+		"你" if f.is_player else str(c.get("name", "")), int(f.hp), int(f.hp_max)])
+	_m2b_refresh_portraits(true)
+
+func _downed_text(c: Dictionary) -> String:
+	if float(c.get("coma_t", -1.0)) > 0.0:
+		return "昏迷%ds后醒" % int(ceil(float(c["coma_t"])))
+	return "重伤待救%ds!" % int(maxf(float(c.get("downed_t", 0.0)), 0.0))
+
 func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 	if defender.team == 1:
 		quest_killer = defender.opponent.display_name if defender.opponent else "未知"
 		quest_death_cause = "失血" if bleed else "战斗"
 	if defender.is_player:
-		_banner("你倒下了")
+		_coma_setup(m2b_player, defender)
+		if bool(m2b_player.get("coma_severe", false)):
+			_banner("你重伤倒地! 不会自己醒, 90秒内点头像「绷」让队友包扎, 否则诊所醒来")
+		else:
+			_banner("你昏迷倒地了…约%d秒后醒来, 点头像「绷」可立即救醒" % int(ceil(float(m2b_player["coma_t"]))))
 		for e in m2_npcs:
 			if (e["f"] as Fighter).team == 1:
 				_m2_leave_combat(e)
@@ -17246,8 +17293,11 @@ func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 				if str(w["faction"]) == "聚落":
 					_m2_memory(w, "听说匪徒被解决了")
 		elif bool(e["companion"]):
-			e["downed_t"] = 90.0 # 救援窗口, 超时永久死亡
-			_banner("%s倒地! 90秒内用绷带救起, 否则会死" % defender.display_name)
+			_coma_setup(e, defender)
+			if bool(e.get("coma_severe", false)):
+				_banner("%s重伤倒地! 不会自己醒, 90秒内用绷带救起, 否则会死" % defender.display_name)
+			else:
+				_banner("%s昏迷倒地! 约%d秒后自醒(低血), 绷带可立即救醒" % [defender.display_name, int(ceil(float(e["coma_t"])))])
 		else:
 			_banner("%s倒下了" % defender.display_name)
 			for w in m2_npcs:
@@ -17357,7 +17407,7 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 				_bandage_target(str(best["id"]))
 			else:
 				_click_ground(f2.global_position, NAV_GROUND)
-				_banner("走过去救起%s（人没死，不能搜刮）" % f2.display_name)
+				_banner("走过去救起%s（昏迷中不能搜刮，绷带立即救醒）" % f2.display_name)
 			return true
 		# 真死者: 走近后打开搜刮界面自选, 不一键全拿
 		if player.global_position.distance_to(f2.global_position) < 2.6:
@@ -17608,12 +17658,17 @@ func _m2_brain_civilian(e: Dictionary, phase: String) -> void:
 			f.state = "idle"
 
 func _m2_after_fighters(_delta: float) -> void:
-	# 名字颜色: 敌对红名, 同伴青, 中立暖白
+	# 仅敌人血条+名字红色; 主角YH与队友统一青色; 中立暖白+绿血条
+	if player and player.name_label:
+		player.name_label.text = "YH"
+		player.name_label.modulate = Color(0.55, 0.95, 1.0)
 	for e in m2_npcs:
 		var f: Fighter = e["f"]
 		if f.name_label:
 			f.name_label.modulate = Color(1.0, 0.42, 0.36) if f.team == 1 else \
 				(Color(0.55, 0.95, 1.0) if bool(e["companion"]) else Color(0.96, 0.92, 0.84))
+		if f.bar_fg:
+			f.bar_fg.material_override = bar_fg_mats["enemy" if f.team == 1 else "player"]
 
 # ---------------------------------------------------------------- 对话/服务
 func _m2_talk_line(e: Dictionary) -> String:
@@ -17895,7 +17950,7 @@ func _m2_rest_companions() -> void:
 			f.state = "idle"
 			f.hp = f.hp_max * 0.5
 			f.pose_cur.clear()
-			e["downed_t"] = -1.0
+			_coma_clear(e)
 		else:
 			f.hp = f.hp_max
 		e["hunger"] = maxf(20.0, float(e["hunger"]) - 20.0)
@@ -17906,6 +17961,8 @@ func _m2_rest_companions() -> void:
 func _m2_wake_clinic() -> void:
 	m1_panel.visible = false
 	m1_wake_clinic = false
+	m2b_player["permadead"] = false
+	_coma_clear(m2b_player)
 	_reset_player_fighter()
 	player.hp_max = 80.0
 	player.hp = 44.0
@@ -17922,7 +17979,7 @@ func _m2_wake_clinic() -> void:
 			f.state = "idle"
 			f.hp = f.hp_max * 0.4
 			f.pose_cur.clear()
-			e["downed_t"] = -1.0
+			_coma_clear(e)
 		f.global_position = player.global_position + Vector3(1.4, 0, 0.8)
 		f.move_target = f.global_position
 		_m2_leave_combat(e)
@@ -19188,9 +19245,10 @@ func _m2b_reset_world(new_salt: bool) -> void:
 		m2b_salt = int(Time.get_unix_time_from_system()) % 100000
 	m2b_uid_counter = 0
 	m2b_stats_cache.clear()
-	m2b_player = {"id": "player", "name": "你", "f": player,
+	m2b_player = {"id": "player", "name": "YH", "f": player,
 		"attrs": [5, 5, 5, 5], "bag": [], "equip": {},
-		"stam": 100.0, "wound_leg": false, "wound_arm": false, "queue": []}
+		"stam": 100.0, "wound_leg": false, "wound_arm": false, "queue": [],
+		"downed_t": -1.0, "coma_t": -1.0, "coma_severe": false, "permadead": false}
 	var sword := _m2b_make_item("wpn2", 0) # 简陋单手剑 (灰)
 	_m2b_bag(m2b_player).append(sword)
 	_m2b_bag(m2b_player).append(_m2b_make_item("chest0", 0))
@@ -19217,7 +19275,7 @@ func _m2b_init_npc_gear(e: Dictionary) -> void:
 	e["wound_arm"] = false
 	e["queue"] = []
 	e["anchor"] = f.global_position
-	e["downed_t"] = -1.0
+	_coma_clear(e)
 	e["permadead"] = false
 	e["shop"] = []
 	var id := str(e["id"])
@@ -19417,9 +19475,11 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			if not q.is_empty():
 				order_txt += " 队列%d" % q.size()
 			if float(c.get("downed_t", -1.0)) > 0.0:
-				order_txt += " 倒地%ds!" % int(float(c["downed_t"]))
+				order_txt = " · " + _downed_text(c)
 		else:
 			order_txt = " · " + ("跑" if m2b_run_mode else "走")
+			if float(c.get("downed_t", -1.0)) > 0.0:
+				order_txt += " " + _downed_text(c)
 		var bars: Dictionary = m2b_portrait_bars.get(id, {})
 		if not bars.is_empty():
 			var nm_txt := "%s%s  %d/%d" % [
@@ -19807,19 +19867,27 @@ func _m2b_tick(sim_dt: float, real_dt: float) -> void:
 			var f := _m2b_fighter_of(c)
 			if f == null:
 				continue
-			# 倒地救援窗口: 同伴倒地90秒内包扎救起, 否则永久死亡持久
+			# 倒地昏迷: 普通昏迷计时自醒; 重创不自醒, 90秒超时死亡
 			if float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead" \
 					and not bool(c.get("permadead", false)):
 				c["downed_t"] = float(c["downed_t"]) - sim_dt
-				if float(c["downed_t"]) <= 0.0:
+				if float(c.get("coma_t", -1.0)) > 0.0:
+					c["coma_t"] = float(c["coma_t"]) - sim_dt
+					if float(c["coma_t"]) <= 0.0:
+						_coma_wake(c, f)
+				elif float(c["downed_t"]) <= 0.0:
 					c["permadead"] = true
-					c["companion"] = false
-					c["order"] = "wait"
-					m2b_sel.erase(str(c.get("id", "")))
-					if m2b_sel.is_empty():
-						m2b_sel = ["player"]
-					_banner("%s没能救回来……他死了" % str(c.get("name", "")))
-					_m2_memory(c, "死亡")
+					_coma_clear(c)
+					if str(c.get("id", "")) == "player":
+						_banner("你没能醒过来……")
+					else:
+						c["companion"] = false
+						c["order"] = "wait"
+						m2b_sel.erase(str(c.get("id", "")))
+						if m2b_sel.is_empty():
+							m2b_sel = ["player"]
+						_banner("%s没能救回来……他死了" % str(c.get("name", "")))
+						_m2_memory(c, "死亡")
 					_m2b_refresh_portraits(true)
 			if f.state == "dead":
 				continue
@@ -19945,7 +20013,7 @@ func _m2b_open_team() -> void:
 			int(maxf(f.hp, 0.0)), int(f.hp_max), int(float(c.get("stam", 0.0))),
 			_m2b_gold_of(c), _m2b_weight(c), _m2b_carry_cap(c),
 			int(prof[f.weapon]),
-			"倒地待救!" if float(c.get("downed_t", -1.0)) > 0.0 else
+			_downed_text(c) if float(c.get("downed_t", -1.0)) > 0.0 else
 				(str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), "")) if id != "player" else ""),
 			" 腿伤" if bool(c.get("wound_leg", false)) else ""])
 	actions.append(["全队跟随", func() -> void:
@@ -19992,7 +20060,7 @@ func _m2b_open_exchange(comp_id: String) -> void:
 	if c.is_empty():
 		return
 	if _is_downed(c):
-		_m1_msg("%s倒地了，人没死：先包扎救起，不能拿他的东西" % str(c["name"]))
+		_m1_msg("%s昏迷倒地，人没死：包扎立即救醒或等他自醒，不能拿他的东西" % str(c["name"]))
 		return
 	if _is_truly_dead(c):
 		m2_corpse_id = comp_id
@@ -20140,7 +20208,7 @@ func _wound_text(c: Dictionary) -> String:
 	var f := _m2b_fighter_of(c)
 	var parts: Array = []
 	if f != null and float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead":
-		parts.append("倒地待救：90秒内用绷带救起，否则永久死亡")
+		parts.append("昏迷倒地：%s（绷带立即救醒35%%生命；自醒只剩12%%且腿臂伤）" % _downed_text(c) if float(c.get("coma_t", -1.0)) > 0.0 else "重伤倒地：不会自醒，90秒内用绷带救起，否则死亡")
 	if bool(c.get("wound_leg", false)):
 		parts.append("腿伤：移动速度-22%（生命<45%时出现，恢复到70%以上解除）")
 	if bool(c.get("wound_arm", false)):
@@ -20189,7 +20257,7 @@ func _bandage_target(cid: String) -> bool:
 		return false
 	var hp0 := int(maxf(f.hp, 0.0))
 	if downed:
-		c["downed_t"] = -1.0
+		_coma_clear(c)
 		f.hp = f.hp_max * 0.35
 		f.state = "idle"
 		f.opponent = null
@@ -20344,7 +20412,7 @@ func _rpg_char_selector(y: float) -> void:
 				rpg_sel_item = ""
 				_rpg_rebuild())
 		b.tooltip_text = str(c.get("name", cid))
-		var hp_txt := "倒地待救!" if f != null and f.state == "dead" else \
+		var hp_txt := _downed_text(c) if f != null and f.state == "dead" and float(c.get("downed_t", -1.0)) > 0.0 else \
 			("生命 %d/%d" % [int(maxf(f.hp, 0.0)), int(f.hp_max)] if f != null else "")
 		var lb := _label(b, "%s  %s" % [str(c.get("name", cid)), hp_txt],
 			14, Vector2(10, 2), _hp_color(f))
@@ -20529,7 +20597,7 @@ func _rpg_equip_tab() -> void:
 		var kind2 := rpg_sel_item.substr(5)
 		var cname: String = {"food": "干粮", "bandage": "绷带", "scrap": "废铁"}.get(kind2, kind2)
 		var cdesc: String = {"food": "吃下：饱腹+45（吃饱时不能用）",
-			"bandage": "包扎：生命+32；倒地同伴可救醒（35%生命）。战斗中不能包扎",
+			"bandage": "包扎：生命+32；昏迷倒地立即救醒（35%生命，自醒要20-45秒且只剩12%）。战斗中不能包扎",
 			"scrap": "材料：卖给商人或交收集委托，不能直接使用"}.get(kind2, "")
 		var ccount := 0
 		if rpg_char == "player":
@@ -20631,7 +20699,7 @@ func _rpg_team_tab() -> void:
 			int(maxf(f.hp, 0.0)), int(f.hp_max), int(float(c.get("stam", 0.0))),
 			int(_m2b_stam_max(c)), _m2b_gold_of(c), _m2b_weight(c),
 			_m2b_carry_cap(c),
-			"倒地待救!" if float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead"
+			_downed_text(c) if float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead"
 				else (str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), "")) if cid != "player" else "你来操控")],
 			13, Vector2(14, 36))
 		var hp_bar := _bar(row, Vector2(14, 60), Vector2(300, 10), Color(0.51, 0.68, 0.50))
@@ -21308,7 +21376,7 @@ func _m2b_loot_corpse() -> void:
 		return
 	if _is_downed(e):
 		# 队友倒地没死: 禁止搜刮, 只能救
-		_m1_msg("%s倒地了，人没死：包扎救起他，不能搜刮队友" % str(e["name"]))
+		_m1_msg("%s昏迷倒地，人没死：包扎救起他，不能搜刮队友" % str(e["name"]))
 		return
 	if not _is_truly_dead(e):
 		_m1_msg("%s还活着，不能搜刮活人" % str(e["name"]))
@@ -21399,7 +21467,7 @@ func _m2b_heal_squad(e: Dictionary) -> void:
 		if f.state == "dead" and not bool(c.get("permadead", false)):
 			f.state = "idle"
 			f.pose_cur.clear()
-			c["downed_t"] = -1.0
+			_coma_clear(c)
 		f.hp = f.hp_max
 		c["wound_leg"] = false
 		c["wound_arm"] = false
@@ -21417,6 +21485,8 @@ func _m2b_char_save(c: Dictionary) -> Dictionary:
 		"shop": (c.get("shop", []) as Array).duplicate(true),
 		"permadead": bool(c.get("permadead", false)),
 		"downed_t": float(c.get("downed_t", -1.0)),
+		"coma_t": float(c.get("coma_t", -1.0)),
+		"coma_severe": bool(c.get("coma_severe", false)),
 		"queue": (c.get("queue", []) as Array).duplicate(true)}
 
 func _m2b_char_load(c: Dictionary, d: Dictionary) -> void:
@@ -21435,6 +21505,8 @@ func _m2b_char_load(c: Dictionary, d: Dictionary) -> void:
 	c["shop"] = (d.get("shop", []) as Array).duplicate(true)
 	c["permadead"] = bool(d.get("permadead", false))
 	c["downed_t"] = float(d.get("downed_t", -1.0))
+	c["coma_t"] = float(d.get("coma_t", -1.0))
+	c["coma_severe"] = bool(d.get("coma_severe", false))
 	c["queue"] = (d.get("queue", []) as Array).duplicate(true)
 	c["cur_cmd"] = {}
 	_m2b_dirty(str(c.get("id", "")))
@@ -21861,8 +21933,10 @@ func _m2b_demo(delta: float) -> void:
 			var ff: Fighter = fabio4["f"]
 			ff.hp = 0.0
 			_on_fighter_dead(ff)
-			_m2b_assert(float(fabio4.get("downed_t", -1.0)) > 0.0,
-				"companion downed rescue window")
+			_m2b_assert(float(fabio4.get("downed_t", -1.0)) > 0.0
+				and float(fabio4.get("coma_t", -1.0)) > 0.0,
+				"companion coma timer self-wake")
+			_shot("m2i-coma.png")
 			# 倒地队友没死: 搜刮必须拒绝, 东西一件不动
 			var fabio_bag0 := _m2b_bag(fabio4).size()
 			m2_corpse_id = "fabio"
@@ -21870,6 +21944,16 @@ func _m2b_demo(delta: float) -> void:
 			_m2b_assert(not (loot_panel != null and loot_panel.visible)
 				and _m2b_bag(fabio4).size() == fabio_bag0,
 				"downed teammate cannot be looted")
+			fabio4["coma_t"] = 0.01
+			_m2b_tick(0.1, 0.016)
+			_m2b_assert(ff.state != "dead" and ff.hp > 0.0
+				and ff.hp <= ff.hp_max * 0.15
+				and bool(fabio4.get("wound_leg", false))
+				and bool(fabio4.get("wound_arm", false)),
+				"coma self-wake low hp wounds", str(ff.hp))
+			_shot("m2i-woke.png")
+			ff.hp = 0.0
+			_on_fighter_dead(ff)
 			m1.bandage = int(m1.bandage) + 2
 			_m2_bandage_npc(fabio4)
 			_m2b_assert(ff.state != "dead" and ff.hp > 0.0, "bandage rescue FABIO")
@@ -21920,11 +22004,24 @@ func _m2b_demo(delta: float) -> void:
 		_m2b_assert(not dup2, "save/load dedupe anti-copy", str(seen.size()))
 		_m2b_assert(int(_m2_npc("fabio")["gold"]) == fabio_gold,
 			"FABIO gold persist", str(_m2_npc("fabio")["gold"]))
-		# 永久死亡持久: 倒地超时 -> permadead, 存读档仍死
+		player.hp = 0.0
+		_on_fighter_dead(player)
+		_m2b_assert(float(m2b_player.get("coma_t", -1.0)) > 0.0,
+			"player coma timer")
+		m2b_player["coma_t"] = 0.01
+		_m2b_tick(0.1, 0.016)
+		_m2b_assert(player.state != "dead" and player.hp > 0.0
+			and player.hp <= player.hp_max * 0.15,
+			"player coma self-wake low hp", str(player.hp))
+		player.hp = player.hp_max
+		# 永久死亡持久: 重创不自醒, 90秒超时 -> permadead, 存读档仍死
 		var fabio6 := _m2_npc("fabio")
 		var ff2: Fighter = fabio6["f"]
-		ff2.hp = 0.0
+		ff2.hp = -999.0
 		_on_fighter_dead(ff2)
+		_m2b_assert(bool(fabio6.get("coma_severe", false))
+			and float(fabio6.get("coma_t", -1.0)) < 0.0,
+			"severe down no self-wake")
 		fabio6["downed_t"] = 0.01
 		_m2b_tick(0.1, 0.016)
 		_m2b_assert(bool(fabio6.get("permadead", false))
