@@ -92,6 +92,7 @@ const GAME_SPEED_NAMES := ["暂停", "0.5倍", "1倍"]
 var game_speed_idx := 2 # 默认1倍
 var formal := true # M2: 非 demo 即正式游戏; 调试仅 --*-demo 开发构建可达
 var fighter_role_override := "" # M2: NPC 视觉角色 player/npc/enemy 覆盖
+var fighter_cloth_tint := Color(0, 0, 0, 0) # 职业服装色, 建人时消费
 var speed_btns: Array = []
 # 战斗走位审计（--repos-demo）：走位时朝敌 dot / 速度 / 状态
 var repos_audit_samples := 0
@@ -2776,13 +2777,14 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 		var wp: Vector3 = pos + sb * spec[0]
 		_nav_solid(wp.x, wp.z, spec[1], spec[1], yaw, 0.0, spec[2]) # 摊侧货箱/油桶碰撞
 	var xf := _xf(pos, Vector3(0, yaw, 0))
-	var m := Merger.new() # 独立合并: 遮挡时整摊渐隐不掩盖角色 (Hao 追加)
+	var m := Merger.new() # 柜台/货物: 永不渐隐
+	var canopy := Merger.new() # 篷布+立柱: 遮挡时仅此组渐隐
 	_add_box(m, Vector3(2.6, 0.95, 1.0), Vector3(0, 0.48, 0.35), Color(0.20, 0.17, 0.14)) # 柜台
 	_add_box(m, Vector3(2.7, 0.08, 1.15), Vector3(0, 0.99, 0.35), COL.wood_dark)
 	for sx in [-1.0, 1.0]:
-		_add_cyl(m, 0.045, 0.045, 2.5, Vector3(sx * 1.35, 1.25, 0.75), COL.metal.darkened(0.35), 8)
-		_add_cyl(m, 0.045, 0.045, 2.2, Vector3(sx * 1.35, 1.1, -0.55), COL.metal.darkened(0.35), 8)
-	_add_box(m, Vector3(3.1, 0.07, 1.9), Vector3(0, 2.42, 0.1), Color(0.24, 0.20, 0.18), Vector3(0.16, 0, 0)) # 篷布斜顶
+		_add_cyl(canopy, 0.045, 0.045, 2.5, Vector3(sx * 1.35, 1.25, 0.75), COL.metal.darkened(0.35), 8)
+		_add_cyl(canopy, 0.045, 0.045, 2.2, Vector3(sx * 1.35, 1.1, -0.55), COL.metal.darkened(0.35), 8)
+	_add_box(canopy, Vector3(3.1, 0.07, 1.9), Vector3(0, 2.42, 0.1), Color(0.24, 0.20, 0.18), Vector3(0.16, 0, 0)) # 篷布斜顶
 	_add_box(_batch("neon"), Vector3(3.12, 0.05, 0.05), Vector3(0, 2.28, 1.02), neon_c.darkened(0.15), Vector3.ZERO, xf) # 篷沿灯带
 	for i in 5: # 柜台货物：罐/箱/发光小件
 		var gx := -1.0 + i * 0.5
@@ -2808,6 +2810,8 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	stall_root.rotation.y = yaw
 	var stall_mat := mat_vc.duplicate() as StandardMaterial3D
 	stall_root.add_child(m.build(stall_mat, true))
+	var canopy_mat := mat_vc.duplicate() as StandardMaterial3D
+	stall_root.add_child(canopy.build(canopy_mat, true))
 	var sign := Label3D.new()
 	sign.text = sign_text
 	sign.font_size = 128
@@ -2826,7 +2830,7 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	_neon_light(pos + Basis(Vector3.UP, yaw) * Vector3(0, 2.2, 1.3), neon_c, 0.40)
 	occluders.append({"pos": pos + Vector3(0, 1.25, 0), "radius": 2.1,
 		"half": Vector3(1.65, 1.30, 1.05), "yaw": yaw,
-		"mats": [stall_mat], "labels": [sign],
+		"mats": [canopy_mat], "labels": [sign], # 仅篷布渐隐, 柜台货物不透明
 		"target_a": 1.0, "cur_a": 1.0})
 
 ## 战术地形（Hao 示意）：只贴中央开放交战区（半径约 9m）边缘——
@@ -3091,7 +3095,8 @@ func _bpipe(b: Dictionary, a: Vector3, c: Vector3, r: float,
 		xf * Transform3D(Basis.from_scale(Vector3(1, d.length(), 1)), Vector3.ZERO),
 		color, _b_uv(cat))
 
-func _b_finish(b: Dictionary, half: Vector3, center_y: float) -> void:
+func _b_finish(b: Dictionary, half: Vector3, center_y: float,
+		register_occluder := true, add_blob := true) -> void:
 	var root: Node3D = b["root"]
 	var insts: Array = []
 	var tris := 0
@@ -3106,12 +3111,14 @@ func _b_finish(b: Dictionary, half: Vector3, center_y: float) -> void:
 	var mats: Array = []
 	for cat in (b["mats"] as Dictionary):
 		mats.append(b["mats"][cat])
-	occluders.append({"pos": (b["pos"] as Vector3) + Vector3(0, center_y, 0),
-		"radius": maxf(half.x, half.z) * 1.25, "half": half,
-		"yaw": float(b["yaw"]), "mats": mats, "labels": b["labels"],
-		"target_a": 1.0, "cur_a": 1.0})
-	_add_blob(_batch("blob"), Vector3(0, 0.055, 0), half.x * 1.05, half.z * 1.05,
-		0.30, _xf(b["pos"], Vector3(0, float(b["yaw"]), 0)))
+	if register_occluder:
+		occluders.append({"pos": (b["pos"] as Vector3) + Vector3(0, center_y, 0),
+			"radius": maxf(half.x, half.z) * 1.25, "half": half,
+			"yaw": float(b["yaw"]), "mats": mats, "labels": b["labels"],
+			"target_a": 1.0, "cur_a": 1.0})
+	if add_blob:
+		_add_blob(_batch("blob"), Vector3(0, 0.055, 0), half.x * 1.05, half.z * 1.05,
+			0.30, _xf(b["pos"], Vector3(0, float(b["yaw"]), 0)))
 	b["insts"] = insts
 	b["tris"] = tris
 	building_registry.append(b)
@@ -4026,67 +4033,114 @@ var quest_killer := ""
 func _grey_local(center: Vector3, yaw: float, local: Vector3) -> Vector3:
 	return center + Basis(Vector3.UP, yaw) * local
 
+## 灰盒建筑分组: 地板/家具(keep) 与四面墙各自独立节点+独立材质副本,
+## 进屋只隐藏屋顶+朝镜头墙面, 禁整栋/家具统一降透明 (Hao 2026-12-21)
+func _grey_group(b: Dictionary, gname: String) -> Dictionary:
+	var node := Node3D.new()
+	node.name = str(b["name"]) + "_" + gname
+	(b["root"] as Node3D).add_child(node)
+	var mats := {}
+	for cat in (b["mats"] as Dictionary):
+		mats[cat] = (b["mats"][cat] as Material).duplicate()
+	return {"name": str(b["name"]) + "_" + gname, "root": node,
+		"pos": b["pos"], "yaw": b["yaw"], "mats": mats,
+		"mergers": {}, "labels": []}
+
 func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 		neon: Color, wall_c: Color, kind: String) -> void:
 	var hx := 6.0
 	var hz := 4.5
 	var h := 3.4
 	var b := _b_begin(id, center, yaw, {"wall": wall_c})
-	# 地面/台基
-	_bx(b, "concrete", Vector3(hx * 2 + 0.6, 0.12, hz * 2 + 0.6), Vector3(0, 0.06, 0), Color(0.62, 0.60, 0.56))
-	_bx(b, "wood", Vector3(hx * 2 - 0.3, 0.06, hz * 2 - 0.3), Vector3(0, 0.13, 0), Color(0.85, 0.78, 0.68))
-	# 后墙/侧墙 (真墙+碰撞同源)
-	_bx(b, "concrete", Vector3(hx * 2, h, 0.3), Vector3(0, h / 2, -hz), wall_c)
+	var keep := _grey_group(b, "keep") # 地板/家具/柜台: 永不渐隐
+	var walls := {}
+	for wn in ["back", "front", "left", "right"]:
+		walls[wn] = _grey_group(b, "wall_" + wn)
+	# 室内外材质区分: 外墙混凝土 PBR; 室内地板按场所分色
+	# (酒馆暖木/诊所冷青地砖/居民楼灰褐木+地毯), 内墙衬板随墙分组
+	var floor_c := Color(0.92, 0.76, 0.58) if kind == "tavern" else \
+		(Color(0.46, 0.62, 0.62) if kind == "clinic" else Color(0.78, 0.70, 0.62))
+	var lining_c := Color(0.55, 0.38, 0.26) if kind == "tavern" else \
+		(Color(0.72, 0.82, 0.82) if kind == "clinic" else Color(0.62, 0.56, 0.50))
+	_bx(keep, "concrete", Vector3(hx * 2 + 0.6, 0.12, hz * 2 + 0.6), Vector3(0, 0.06, 0), Color(0.62, 0.60, 0.56))
+	_bx(keep, "wood" if kind != "clinic" else "vc", Vector3(hx * 2 - 0.3, 0.06, hz * 2 - 0.3), Vector3(0, 0.13, 0), floor_c)
+	if kind == "home": # 地毯与室内区隔
+		_bx(keep, "fabric", Vector3(5.4, 0.03, 3.6), Vector3(0, 0.17, 0.3), Color(0.48, 0.30, 0.28))
+	if kind == "clinic": # 地砖拼缝线
+		for gx in range(-2, 3):
+			_bx(keep, "vc", Vector3(0.05, 0.02, hz * 2 - 0.5), Vector3(gx * 2.2, 0.17, 0), Color(0.38, 0.52, 0.52))
+	# 后墙/侧墙 (真墙+碰撞同源) + 内衬板(随墙隐藏, 不悬空)
+	_bx(walls["back"], "concrete", Vector3(hx * 2, h, 0.3), Vector3(0, h / 2, -hz), wall_c)
+	_bx(walls["back"], "wood" if kind == "tavern" else "vc", Vector3(hx * 2 - 0.4, h - 0.5, 0.06), Vector3(0, h / 2, -hz + 0.19), lining_c)
 	_b_solid(b, Vector3(0, 0, -hz), Vector2(hx, 0.18), 0, h)
 	for sx in [-1.0, 1.0]:
-		_bx(b, "concrete", Vector3(0.3, h, hz * 2), Vector3(sx * hx, h / 2, 0), wall_c.darkened(0.06))
+		var wn := "left" if sx < 0.0 else "right"
+		_bx(walls[wn], "concrete", Vector3(0.3, h, hz * 2), Vector3(sx * hx, h / 2, 0), wall_c.darkened(0.06))
+		_bx(walls[wn], "wood" if kind == "tavern" else "vc", Vector3(0.06, h - 0.5, hz * 2 - 0.4), Vector3(sx * (hx - 0.19), h / 2, 0), lining_c.darkened(0.05))
 		_b_solid(b, Vector3(sx * hx, 0, 0), Vector2(0.18, hz), 0, h)
-	# 前墙: 门洞净宽1.8m居中, 两侧墙段+门楣
+	# 前墙: 门洞净宽1.8m居中, 两侧墙段+门楣+窗+招牌同组
 	for seg in [[-hx, -0.9], [0.9, hx]]:
 		var w := float(seg[1]) - float(seg[0])
 		var cx := (float(seg[0]) + float(seg[1])) * 0.5
-		_bx(b, "concrete", Vector3(w, h, 0.3), Vector3(cx, h / 2, hz), wall_c)
+		_bx(walls["front"], "concrete", Vector3(w, h, 0.3), Vector3(cx, h / 2, hz), wall_c)
+		_bx(walls["front"], "wood" if kind == "tavern" else "vc", Vector3(w - 0.2, h - 0.5, 0.06), Vector3(cx, h / 2, hz - 0.19), lining_c)
 		_b_solid(b, Vector3(cx, 0, hz), Vector2(w * 0.5, 0.18), 0, h)
-		# 窗 (发光面+框, 不开洞保碰撞一致)
 		for wx in [cx - w * 0.22, cx + w * 0.22]:
-			_bx(b, "vc", Vector3(1.15, 1.25, 0.08), Vector3(wx, 1.85, hz + 0.17), Color(0.10, 0.12, 0.14))
-			_bx(b, "neon_cyan", Vector3(0.95, 1.05, 0.04), Vector3(wx, 1.85, hz + 0.22), Color(0.55, 0.75, 0.80))
-	_bx(b, "concrete", Vector3(1.8, h - 2.4, 0.3), Vector3(0, 2.4 + (h - 2.4) / 2, hz), wall_c)
-	_b_solid(b, Vector3(0, 0, hz), Vector2(0.9, 0.18), 2.4, h) # 门楣碰撞(头顶, 不挡通行)
-	# 门框+敞开门扇靠墙
+			_bx(walls["front"], "vc", Vector3(1.15, 1.25, 0.08), Vector3(wx, 1.85, hz + 0.17), Color(0.10, 0.12, 0.14))
+			_bx(walls["front"], "neon_cyan", Vector3(0.95, 1.05, 0.04), Vector3(wx, 1.85, hz + 0.22), Color(0.55, 0.75, 0.80))
+	_bx(walls["front"], "concrete", Vector3(1.8, h - 2.4, 0.3), Vector3(0, 2.4 + (h - 2.4) / 2, hz), wall_c)
+	_b_solid(b, Vector3(0, 0, hz), Vector2(0.9, 0.18), 2.4, h)
 	for sx in [-1.0, 1.0]:
-		_bx(b, "wood", Vector3(0.14, 2.4, 0.36), Vector3(sx * 0.97, 1.2, hz), Color(0.9, 0.85, 0.8))
-	_bx(b, "wood", Vector3(0.85, 2.25, 0.07), Vector3(1.35, 1.13, hz - 0.25), Color(0.8, 0.75, 0.7), Vector3(0, 0.5, 0))
-	_b_sign(b, sign_text, Vector3(0, 3.05, hz + 0.28), 3.4, 0.62, neon, "neon_cyan")
-	# 室内: 服务柜台靠后墙, 中部宽走道(>=3m), 家具贴边不堵门路
+		_bx(walls["front"], "wood", Vector3(0.14, 2.4, 0.36), Vector3(sx * 0.97, 1.2, hz), Color(0.9, 0.85, 0.8))
+	_bx(walls["front"], "wood", Vector3(0.85, 2.25, 0.07), Vector3(1.35, 1.13, hz - 0.25), Color(0.8, 0.75, 0.7), Vector3(0, 0.5, 0))
+	_b_sign(walls["front"], sign_text, Vector3(0, 3.05, hz + 0.28), 3.4, 0.62, neon, "neon_cyan")
+	# 室内家具(keep, 永不透明): 服务柜台靠后墙, 中部宽走道
 	if kind in ["tavern", "clinic"]:
-		_bx(b, "wood", Vector3(7.2, 1.08, 0.8), Vector3(0, 0.54, -hz + 1.35), Color(0.9, 0.85, 0.8))
-		_bx(b, "wood", Vector3(7.4, 0.08, 1.0), Vector3(0, 1.12, -hz + 1.35), Color(1.0, 0.95, 0.9))
+		_bx(keep, "wood", Vector3(7.2, 1.08, 0.8), Vector3(0, 0.54, -hz + 1.35), Color(0.9, 0.85, 0.8))
+		_bx(keep, "wood", Vector3(7.4, 0.08, 1.0), Vector3(0, 1.12, -hz + 1.35), Color(1.0, 0.95, 0.9))
 		_b_solid(b, Vector3(0, 0, -hz + 1.35), Vector2(3.6, 0.45), 0, 1.16)
 		for i in 5:
-			_bcyl(b, "vc", 0.16, 0.62, Vector3(-2.8 + i * 1.4, 0.31, -hz + 2.25), Color(0.30, 0.24, 0.18), Vector3.ZERO, 10)
+			_bcyl(keep, "vc", 0.16, 0.62, Vector3(-2.8 + i * 1.4, 0.31, -hz + 2.25), Color(0.30, 0.24, 0.18), Vector3.ZERO, 10)
 	if kind == "tavern":
 		for tp in [Vector3(-3.8, 0, 0.6), Vector3(3.8, 0, 0.6), Vector3(-3.8, 0, 2.8), Vector3(3.8, 0, 2.8)]:
-			_bx(b, "wood", Vector3(1.7, 0.09, 1.1), tp + Vector3(0, 0.78, 0), Color(0.9, 0.85, 0.8))
-			_bx(b, "wood", Vector3(0.16, 0.78, 0.16), tp + Vector3(0, 0.39, 0), Color(0.8, 0.75, 0.7))
+			_bx(keep, "wood", Vector3(1.7, 0.09, 1.1), tp + Vector3(0, 0.78, 0), Color(0.95, 0.80, 0.62))
+			_bx(keep, "wood", Vector3(0.16, 0.78, 0.16), tp + Vector3(0, 0.39, 0), Color(0.8, 0.75, 0.7))
+			_bcyl(keep, "neon_cyan", 0.07, 0.16, tp + Vector3(0.4, 0.91, 0), Color(1.0, 0.72, 0.38), Vector3.ZERO, 8) # 桌灯
 			_b_solid(b, Vector3(tp.x, 0, tp.z), Vector2(0.85, 0.55), 0, 0.85)
 	elif kind == "clinic":
+		# 后墙青十字标识(随 back 墙组)
+		_bx(walls["back"], "neon_cyan", Vector3(0.22, 0.9, 0.06), Vector3(0, 2.45, -hz + 0.24), Color(0.45, 0.9, 0.95))
+		_bx(walls["back"], "neon_cyan", Vector3(0.7, 0.22, 0.06), Vector3(0, 2.45, -hz + 0.24), Color(0.45, 0.9, 0.95))
 		for tp in [Vector3(-3.9, 0, 0.4), Vector3(3.9, 0, 0.4), Vector3(-3.9, 0, 2.7), Vector3(3.9, 0, 2.7)]:
-			_bx(b, "vc", Vector3(1.0, 0.55, 2.1), tp + Vector3(0, 0.42, 0), Color(0.72, 0.74, 0.72))
-			_bx(b, "vc", Vector3(0.9, 0.14, 0.5), tp + Vector3(0, 0.76, -0.7), Color(0.88, 0.88, 0.86))
+			_bx(keep, "vc", Vector3(1.0, 0.55, 2.1), tp + Vector3(0, 0.42, 0), Color(0.72, 0.80, 0.80))
+			_bx(keep, "vc", Vector3(0.9, 0.14, 0.5), tp + Vector3(0, 0.76, -0.7), Color(0.92, 0.95, 0.94))
+			_bx(keep, "fabric", Vector3(0.92, 0.08, 1.1), tp + Vector3(0, 0.72, 0.35), Color(0.40, 0.62, 0.64)) # 青色被褥
 			_b_solid(b, Vector3(tp.x, 0, tp.z), Vector2(0.55, 1.05), 0, 0.8)
-	else: # residential
+	else:
 		for tp in [Vector3(-3.9, 0, -2.6), Vector3(3.9, 0, -2.6), Vector3(-3.9, 0, 2.6), Vector3(3.9, 0, 2.6)]:
-			_bx(b, "vc", Vector3(1.1, 0.5, 2.2), tp + Vector3(0, 0.4, 0), Color(0.45, 0.40, 0.38))
-			_bx(b, "vc", Vector3(1.0, 0.16, 0.55), tp + Vector3(0, 0.72, -0.75), Color(0.80, 0.78, 0.74))
+			_bx(keep, "vc", Vector3(1.1, 0.5, 2.2), tp + Vector3(0, 0.4, 0), Color(0.45, 0.40, 0.38))
+			_bx(keep, "vc", Vector3(1.0, 0.16, 0.55), tp + Vector3(0, 0.72, -0.75), Color(0.80, 0.78, 0.74))
+			_bx(keep, "fabric", Vector3(1.0, 0.08, 1.2), tp + Vector3(0, 0.68, 0.3), Color(0.52, 0.34, 0.30))
 			_b_solid(b, Vector3(tp.x, 0, tp.z), Vector2(0.6, 1.1), 0, 0.75)
-		_bx(b, "wood", Vector3(2.2, 0.09, 1.3), Vector3(0, 0.78, 0.4), Color(0.9, 0.85, 0.8))
+		_bx(keep, "wood", Vector3(2.2, 0.09, 1.3), Vector3(0, 0.78, 0.4), Color(0.9, 0.85, 0.8))
 		_b_solid(b, Vector3(0, 0, 0.4), Vector2(1.1, 0.65), 0, 0.85)
-	# 货架贴侧墙
 	for sx in [-1.0, 1.0]:
-		_bx(b, "wood", Vector3(0.5, 2.0, 3.2), Vector3(sx * (hx - 0.55), 1.0, -0.6), Color(0.75, 0.7, 0.65))
+		_bx(keep, "wood", Vector3(0.5, 2.0, 3.2), Vector3(sx * (hx - 0.55), 1.0, -0.6), Color(0.75, 0.7, 0.65))
 		_b_solid(b, Vector3(sx * (hx - 0.55), 0, -0.6), Vector2(0.3, 1.6), 0, 2.0)
-	_b_finish(b, Vector3(hx, 1.7, hz), 1.7)
+	# 分组收尾: 全部不注册整栋 occluder; keep 带地面阴影 blob
+	_b_finish(keep, Vector3(hx, 1.7, hz), 1.7, false, true)
+	var wall_nodes := {}
+	for wn in walls:
+		_b_finish(walls[wn], Vector3(hx, 1.7, hz), 1.7, false, false)
+		wall_nodes[wn] = walls[wn]["root"]
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 2.9, 0)
+	lamp.light_color = Color(1.0, 0.82, 0.62) if kind == "tavern" else Color(0.85, 0.95, 0.98)
+	lamp.light_energy = 0.55 if kind == "clinic" else 0.85
+	lamp.visible = false
+	lamp.omni_range = 10.0
+	lamp.shadow_enabled = false
+	(keep["root"] as Node3D).add_child(lamp)
 	# 屋顶独立节点: 进入/查看时切除渲染, 碰撞保留
 	var roof_root := node3d(self, center)
 	roof_root.rotation.y = yaw
@@ -4098,7 +4152,7 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 	grey_buildings.append({"id": id, "center": center, "yaw": yaw, "hx": hx, "hz": hz,
 		"door_out": _grey_local(center, yaw, Vector3(0, 0, hz + 1.6)),
 		"door_in": _grey_local(center, yaw, Vector3(0, 0, hz - 1.8)),
-		"roof": roof_root})
+		"roof": roof_root, "walls": wall_nodes, "keep": keep["root"], "lamp": lamp})
 
 func _grey_inside(pos: Vector3) -> String:
 	for g in grey_buildings:
@@ -4123,7 +4177,20 @@ func _grey_update() -> void:
 	if grey_peek_id != "":
 		focus_ids[grey_peek_id] = true
 	for g in grey_buildings:
-		(g["roof"] as Node3D).visible = not focus_ids.has(str(g["id"]))
+		var focused := focus_ids.has(str(g["id"]))
+		(g["roof"] as Node3D).visible = not focused
+		if g.has("lamp"):
+			(g["lamp"] as OmniLight3D).visible = focused
+		# 只隐藏朝镜头墙面(外法线朝相机), 地板/家具/其余墙完整保留
+		var to_cam: Vector3 = camera.global_position - (g["center"] as Vector3)
+		to_cam.y = 0.0
+		to_cam = to_cam.normalized() if to_cam.length() > 0.01 else Vector3(0, 0, 1)
+		var normals := {"back": Vector3(0, 0, -1), "front": Vector3(0, 0, 1),
+			"left": Vector3(-1, 0, 0), "right": Vector3(1, 0, 0)}
+		for wn in (g.get("walls", {}) as Dictionary):
+			var n_world: Vector3 = Basis(Vector3.UP, float(g["yaw"])) * normals[wn]
+			((g["walls"] as Dictionary)[wn] as Node3D).visible = \
+				not focused or n_world.dot(to_cam) <= 0.25
 	# 选中队员/玩家墙后剪影: 名牌穿墙可见(不显示敌对信息)
 	if player.name_label:
 		player.name_label.no_depth_test = true
@@ -5628,7 +5695,9 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 		var is_ally2: bool = nm == "队友" or fighter_role_override == "ally"
 		va.setup(f, "player" if is_p else ("npc" if is_ally2 or town_npc else "enemy"),
 			"v3male", # Hao 取消宇航员, 保持现有人物全员 V3 (本地未上传)
-			"legion" if (is_p or is_ally2) else ("town" if town_npc else "barbarian"))
+			"legion" if (is_p or is_ally2) else ("town" if town_npc else "barbarian"),
+			fighter_cloth_tint)
+		fighter_cloth_tint = Color(0, 0, 0, 0)
 		fighter_role_override = ""
 		visual_adapters[f] = va
 	return f
@@ -9639,6 +9708,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if ke.keycode == KEY_B:
 				_m2_open_backpack()
+				return
+			if ke.keycode == KEY_C:
+				_rpg_open("char")
+				return
+			if ke.keycode == KEY_J:
+				_rpg_open("quest")
+				return
+			if ke.keycode == KEY_M:
+				_rpg_open("map")
 				return
 			if ke.keycode == KEY_SPACE:
 				_set_game_speed(2 if game_speed_idx == 0 else 0, true)
@@ -16065,17 +16143,21 @@ func _m1_init() -> void:
 func _m1_build_ui() -> void:
 	# 左上标题面板下: 生存状态一行
 	m1_label = _label(hud_layer, "", 13, Vector2.ZERO, NEON_AMBER)
-	_anchor(m1_label, Control.PRESET_TOP_LEFT, 18, 112, 360, 134)
+	_anchor(m1_label, Control.PRESET_TOP_LEFT, 14, 96, 380, 118)
 	if formal:
 		# M2 右下: 互动(上下文)/背包/队伍/菜单; 吃与包扎在背包内
 		m1_ctx_btn = _button(hud_layer, "互动", func() -> void: _m1_open_near())
 		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -168, -150, -8, -112)
 		m1_ctx_btn.add_theme_font_size_override("font_size", 16)
 		m1_ctx_btn.visible = false
-		var bag_btn := _button(hud_layer, "背包", func() -> void: _m2_open_backpack())
-		_anchor(bag_btn, Control.PRESET_BOTTOM_RIGHT, -168, -108, -88, -76)
-		var team_btn := _button(hud_layer, "队伍", func() -> void: _m2_open_team())
-		_anchor(team_btn, Control.PRESET_BOTTOM_RIGHT, -84, -108, -8, -76)
+		var char_btn := _button(hud_layer, "角色", func() -> void: _rpg_open("char"))
+		_anchor(char_btn, Control.PRESET_BOTTOM_RIGHT, -168, -146, -88, -114)
+		var bag_btn := _button(hud_layer, "装备", func() -> void: _rpg_open("equip"))
+		_anchor(bag_btn, Control.PRESET_BOTTOM_RIGHT, -84, -146, -8, -114)
+		var quest_btn := _button(hud_layer, "任务", func() -> void: _rpg_open("quest"))
+		_anchor(quest_btn, Control.PRESET_BOTTOM_RIGHT, -168, -110, -88, -78)
+		var map_btn := _button(hud_layer, "地图", func() -> void: _rpg_open("map"))
+		_anchor(map_btn, Control.PRESET_BOTTOM_RIGHT, -84, -110, -8, -78)
 		var menu_btn2 := _button(hud_layer, "菜单", func() -> void: _m2_open_menu())
 		_anchor(menu_btn2, Control.PRESET_BOTTOM_RIGHT, -168, -72, -8, -40)
 		m1_panel = _panel(hud_layer)
@@ -16764,8 +16846,17 @@ func _m2_specs() -> Array:
 	]
 
 func _m2_build_npcs() -> void:
+	var job_cloth := {"酒馆老板": Color(0.72, 0.34, 0.30), "医生": Color(0.78, 0.88, 0.86),
+		"守卫队长": Color(0.34, 0.48, 0.66), "守卫": Color(0.38, 0.54, 0.60),
+		"商人": Color(0.78, 0.60, 0.30), "同伴": Color(0.36, 0.58, 0.42),
+		"老兵": Color(0.52, 0.52, 0.44), "农夫": Color(0.58, 0.54, 0.34),
+		"织工": Color(0.64, 0.44, 0.56), "工人": Color(0.48, 0.44, 0.40),
+		"居民": Color(0.62, 0.56, 0.50), "厨师": Color(0.76, 0.66, 0.50),
+		"拾荒者": Color(0.42, 0.54, 0.44), "匪徒": Color(0.66, 0.32, 0.28),
+		"流浪匪徒": Color(0.56, 0.36, 0.36)}
 	for spec in _m2_specs():
 		fighter_role_override = str(spec[5])
+		fighter_cloth_tint = job_cloth.get(str(spec[2]), Color(0, 0, 0, 0))
 		var f := _make_fighter(false, str(spec[1]), spec[6],
 			Color(0.14, 0.12, 0.10), COL.skin, int(spec[8]))
 		f.team = int(spec[4])
@@ -16817,12 +16908,14 @@ func _m2_companions() -> Array:
 
 # ---------------------------------------------------------------- 正式 HUD
 func _m2_build_hud(layer: CanvasLayer) -> void:
+	# 左上精简: 只留区域/当前目标+武器熟练一行, 生命耐力移头像条
 	var title_panel := _panel(layer)
-	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 360, 140)
-	_label(title_panel, "旷野余烬", 15, Vector2(10, 5), NEON_CYAN)
+	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 328, 92)
+	_label(title_panel, "旷野余烬 · 聚落", 14, Vector2(10, 4), NEON_CYAN)
 	hp_label = _label(title_panel, "", 13, Vector2(10, 30))
-	opp_label = _label(title_panel, "", 13, Vector2(10, 58), Color(1.0, 0.78, 0.55))
-	prof_label = _label(title_panel, "", 12, Vector2(10, 86), Color(0.80, 0.92, 1.0))
+	hp_label.visible = false
+	opp_label = _label(title_panel, "", 13, Vector2(10, 28), Color(1.0, 0.78, 0.55))
+	prof_label = _label(title_panel, "", 12, Vector2(10, 54), Color(0.80, 0.92, 1.0))
 	clock_label = _label(layer, "", 15, Vector2.ZERO, NEON_CYAN)
 	_anchor(clock_label, Control.PRESET_TOP_RIGHT, -110, 8, -10, 30)
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -16834,9 +16927,6 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 		_anchor(gb, Control.PRESET_TOP_RIGHT, -8 - (3 - i) * 56, 32, -8 - (2 - i) * 56 + 2, 58)
 		speed_btns.append(gb)
 	_refresh_speed_hud()
-	var hint_panel := _panel(layer)
-	_anchor(hint_panel, Control.PRESET_BOTTOM_LEFT, 8, -34, 380, -8)
-	_label(hint_panel, "点头像选人 · 点地面移动 · 点红名战斗", 12, Vector2(10, 6))
 	banner_label = _label(layer, "", 26, Vector2.ZERO, NEON_CYAN)
 	_anchor(banner_label, Control.PRESET_CENTER_TOP, -340, 120, 340, 168)
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -17736,10 +17826,10 @@ func _m2_quest_roamer(e: Dictionary) -> void:
 
 # ---------------------------------------------------------------- 背包/队伍/菜单
 func _m2_open_backpack() -> void:
-	_m2b_open_backpack() # M2B 实例背包
+	_rpg_open("equip") # M2E 装备网格/背包对比
 
 func _m2_open_team() -> void:
-	_m2b_open_team() # M2A 小队面板
+	_rpg_open("char") # M2E 角色详情
 
 func _m2_open_menu() -> void:
 	var frag_lines := "碎片日志: 尚未找到" if (m1.fragments as Array).is_empty() else \
@@ -18103,7 +18193,7 @@ func _gb_tap_world(pos: Vector3) -> void:
 	_gb_tap_screen(camera.unproject_position(pos + Vector3(0, 1.0, 0)))
 
 func _gb_press(text: String) -> bool:
-	for b in m2_title_btns + m1_panel_btns + m2b_order_btns:
+	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns:
 		if is_instance_valid(b) and (b as Button).visible and (b as Button).text.contains(text):
 			(b as Button).pressed.emit()
 			return true
@@ -18120,6 +18210,18 @@ func _gb_roof_visible(id: String) -> bool:
 		if str(g["id"]) == id:
 			return (g["roof"] as Node3D).visible
 	return true
+
+func _gb_wall_visible(id: String, wn: String) -> bool:
+	for g in grey_buildings:
+		if str(g["id"]) == id:
+			return ((g["walls"] as Dictionary)[wn] as Node3D).visible
+	return true
+
+func _gb_keep_visible(id: String) -> bool:
+	for g in grey_buildings:
+		if str(g["id"]) == id:
+			return (g["keep"] as Node3D).visible
+	return false
 
 func _greybox_demo(delta: float) -> void:
 	gb_t += maxf(delta, m2_real_dt)
@@ -18145,6 +18247,7 @@ func _greybox_demo(delta: float) -> void:
 				gb_phase = 1
 				gb_wait = t
 				_shot("greybox-spawn.png")
+				_shot("m2e-hud-spawn.png")
 				_gb_assert(player.global_position.distance_to(M2_SPAWN) < 2.0, "spawn south plaza", str(player.global_position))
 				_gb_assert(zak_f.state != "dead", "camp alive at start")
 				var luka_f: Fighter = _m2_npc("luka")["f"]
@@ -18162,7 +18265,11 @@ func _greybox_demo(delta: float) -> void:
 				gb_phase = 3
 				gb_wait = t
 				_gb_assert(not _gb_roof_visible("tavern"), "tavern roof cut on enter")
+				_gb_assert(not _gb_wall_visible("tavern", "right"), "tavern camera wall hidden")
+				_gb_assert(_gb_wall_visible("tavern", "left"), "tavern far wall kept")
+				_gb_assert(_gb_keep_visible("tavern"), "tavern floor/furniture kept opaque")
 				_shot("greybox-tavern-inside.png")
+				_shot("m2e-tavern-inside.png")
 			elif t - gb_wait > 45.0:
 				_gb_assert(false, "enter tavern timeout", str(player.global_position))
 				gb_phase = 3
@@ -18222,7 +18329,11 @@ func _greybox_demo(delta: float) -> void:
 				gb_phase = 9
 				gb_wait = t
 				_gb_assert(not _gb_roof_visible("clinic"), "clinic roof cut")
+				_gb_assert(not _gb_wall_visible("clinic", "left"), "clinic camera wall hidden")
+				_gb_assert(_gb_wall_visible("clinic", "right"), "clinic far wall kept")
+				_gb_assert(_gb_keep_visible("clinic"), "clinic floor/furniture kept opaque")
 				_shot("greybox-clinic-inside.png")
+				_shot("m2e-clinic-inside.png")
 			elif t - gb_wait > 50.0:
 				_gb_assert(false, "enter clinic timeout", str(player.global_position))
 				gb_phase = 9
@@ -18314,8 +18425,28 @@ func _greybox_demo(delta: float) -> void:
 					_gb_tap_world(Vector3(0, 0, -20))
 		14: # 背包
 			if t > gb_wait + 1.0:
-				_gb_assert(m1_panel.visible, "backpack opens")
+				_gb_assert(rpg_panel != null and rpg_panel.visible, "rpg equip opens")
 				_shot("greybox-backpack.png")
+				_shot("m2e-equip.png")
+				_gb_press("角色")
+				gb_phase = 18
+				gb_wait = t
+				gb_wait = t
+		18:
+			if t > gb_wait + 0.5:
+				_shot("m2e-char.png")
+				_gb_press("任务")
+				gb_phase = 19
+				gb_wait = t
+		19:
+			if t > gb_wait + 0.5:
+				_shot("m2e-quest.png")
+				_gb_press("地图")
+				gb_phase = 20
+				gb_wait = t
+		20:
+			if t > gb_wait + 0.5:
+				_shot("m2e-map.png")
 				_gb_press("关闭")
 				gb_phase = 15
 				gb_wait = t
@@ -19070,6 +19201,29 @@ func _m2b_portrait_click(id: String) -> void:
 	_banner("选中 %s" % str(c.get("name", id)))
 	_m2b_refresh_portraits(true)
 
+var m2b_portrait_bars := {} # id -> {hp:ProgressBar, stam:ProgressBar, name:Label}
+func _bar(parent: Control, pos: Vector2, size: Vector2, fill: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.position = pos
+	bar.size = size
+	bar.min_value = 0.0
+	bar.max_value = 1.0
+	bar.value = 1.0
+	bar.show_percentage = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.custom_minimum_size = size
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.05, 0.06, 0.07, 0.9)
+	bg.set_corner_radius_all(2)
+	bar.add_theme_stylebox_override("background", bg)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = fill
+	fg.set_corner_radius_all(2)
+	bar.add_theme_stylebox_override("fill", fg)
+	parent.add_child(bar)
+	bar.set_deferred("size", size)
+	return bar
+
 func _m2b_refresh_portraits(rebuild := false) -> void:
 	if not formal or m2b_squad_layer == null:
 		return
@@ -19078,48 +19232,73 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 		for id in m2b_portrait_btns:
 			(m2b_portrait_btns[id] as Button).queue_free()
 		m2b_portrait_btns.clear()
+		m2b_portrait_bars.clear()
 		m2b_portrait_ids = ids.duplicate()
 		for i in ids.size():
 			var cid: String = ids[i]
-			var b := _button(m2b_squad_layer, cid,
+			var c0 := _m2b_char(cid)
+			var b := _button(m2b_squad_layer, "",
 				func() -> void: _m2b_portrait_click(cid))
-			b.add_theme_font_size_override("font_size", 12)
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_anchor(b, Control.PRESET_TOP_LEFT, 8, 148 + i * 48, 196, 192 + i * 48)
+			# 左下头像卡 (Issue #11 UI 规范), 触控高 54
+			_anchor(b, Control.PRESET_BOTTOM_LEFT, 8, -66 - i * 58, 232, -12 - i * 58)
+			# 头像: 职业色块+首字 (与服装同色辨识)
+			var av := Panel.new()
+			av.position = Vector2(5, 5)
+			av.size = Vector2(44, 44)
+			av.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var av_sb := StyleBoxFlat.new()
+			var av_c := Color(0.30, 0.42, 0.62) if cid == "player" else Color(0.36, 0.58, 0.42)
+			av_sb.bg_color = av_c.darkened(0.35)
+			av_sb.border_color = av_c.lightened(0.25)
+			av_sb.set_border_width_all(2)
+			av_sb.set_corner_radius_all(4)
+			av.add_theme_stylebox_override("panel", av_sb)
+			b.add_child(av)
+			var nm0 := str(c0.get("name", cid))
+			var ini := _label(av, nm0.substr(0, 1), 20, Vector2(11, 8), Color(0.95, 0.96, 0.97))
+			ini.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var name_l := _label(b, nm0, 13, Vector2(56, 3))
+			name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var hp_bar := _bar(b, Vector2(56, 24), Vector2(160, 9), Color(0.51, 0.68, 0.50))
+			var stam_bar := _bar(b, Vector2(56, 37), Vector2(160, 7), NEON_CYAN)
 			m2b_portrait_btns[cid] = b
-	# 更新文本/高亮/脚环
+			m2b_portrait_bars[cid] = {"hp": hp_bar, "stam": stam_bar, "name": name_l}
 	for id in m2b_portrait_btns:
 		var c := _m2b_char(id)
 		var f := _m2b_fighter_of(c)
 		if f == null:
 			continue
-		var sel_mark := "▶" if m2b_sel.has(id) else "  "
 		var order_txt := ""
 		if id != "player":
-			order_txt = " " + str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), ""))
+			order_txt = " · " + str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), ""))
 			var q: Array = c.get("queue", [])
 			if not q.is_empty():
 				order_txt += " 队列%d" % q.size()
 			if float(c.get("downed_t", -1.0)) > 0.0:
 				order_txt += " 倒地%ds!" % int(float(c["downed_t"]))
 		else:
-			order_txt = " " + ("跑" if m2b_run_mode else "走")
-		(m2b_portrait_btns[id] as Button).text = "%s%s 生命%d/%d 耐力%d%s" % [
-			sel_mark, str(c.get("name", id)), int(maxf(f.hp, 0.0)), int(f.hp_max),
-			int(float(c.get("stam", 0.0))), order_txt]
+			order_txt = " · " + ("跑" if m2b_run_mode else "走")
+		var bars: Dictionary = m2b_portrait_bars.get(id, {})
+		if not bars.is_empty():
+			(bars["name"] as Label).text = "%s%s  %d/%d" % [
+				"▶" if m2b_sel.has(id) else "", str(c.get("name", id)),
+				int(maxf(f.hp, 0.0)), int(f.hp_max)] + order_txt
+			(bars["hp"] as ProgressBar).value = clampf(f.hp / maxf(f.hp_max, 1.0), 0.0, 1.0)
+			(bars["stam"] as ProgressBar).value = clampf(
+				float(c.get("stam", 0.0)) / maxf(_m2b_stam_max(c), 1.0), 0.0, 1.0)
 		(m2b_portrait_btns[id] as Button).modulate = \
-			Color(1.25, 1.1, 0.75) if m2b_sel.has(id) else Color(0.85, 0.85, 0.85)
+			Color(1.25, 1.1, 0.75) if m2b_sel.has(id) else Color(0.9, 0.9, 0.9)
 		if f.ring_inst:
 			f.ring_inst.scale = Vector3(1.35, 1, 1.35) if m2b_sel.has(id) else Vector3.ONE
 	var run_btn := m2b_squad_layer.get_node_or_null("m2b_run_btn") as Button
 	if run_btn:
 		run_btn.text = "跑" if m2b_run_mode else "走"
 
-
 # ---------------------------------------------------------------- 小队指令
 func _m2b_paused() -> bool:
 	return game_speed_idx == 0 or m2_title_open \
-		or (m1_panel != null and m1_panel.visible)
+		or (m1_panel != null and m1_panel.visible) \
+		or (rpg_panel != null and rpg_panel.visible)
 
 func _m2b_enqueue(c: Dictionary, cmd: Dictionary) -> void:
 	if not c.has("queue") or not (c["queue"] is Array):
@@ -19788,6 +19967,417 @@ func _m2b_open_trade(e: Dictionary) -> void:
 			int(m1.gold), _m2b_weight(m2b_player), _m2b_carry_cap(m2b_player),
 			str(e["name"]), int(e["gold"])], actions)
 
+
+
+# ---------------------------------------------------------------- M2E RPG 界面
+## 独立角色详情/属性说明/武器熟练度技能解锁可视化/装备栏网格/
+## 背包图标对比/任务日志/地图追踪。复用真数据模型, 无大段文字分页。
+var rpg_panel: Panel
+var rpg_content: Control
+var rpg_tab := "char"
+var rpg_char := "player"
+var rpg_sel_item := ""
+var rpg_btns: Array = []
+var rpg_track := true
+const RPG_SLOT_ICON := {"weapon": "剑", "offhand": "盾", "head": "盔", "chest": "甲",
+	"hands": "手", "legs": "腿", "feet": "靴", "cloak": "披", "backpack": "包",
+	"trinket": "饰"}
+const RPG_ATTR_INFO := [
+	["力量", "负重上限与近战压迫", 0], ["敏捷", "移动与出手节奏", 1],
+	["体质", "生命与耐力上限", 2], ["智力", "交易、学习与识破", 3]]
+
+func _rpg_open(tab: String) -> void:
+	rpg_tab = tab
+	if rpg_panel == null:
+		rpg_panel = _panel(hud_layer)
+		_anchor(rpg_panel, Control.PRESET_CENTER, -464, -262, 464, 262)
+		rpg_content = Control.new()
+		rpg_content.set_anchors_preset(Control.PRESET_FULL_RECT)
+		rpg_panel.add_child(rpg_content)
+	rpg_panel.visible = true
+	if m1_panel:
+		m1_panel.visible = false
+	_rpg_rebuild()
+
+func _rpg_close() -> void:
+	if rpg_panel:
+		rpg_panel.visible = false
+
+func _rpg_clear() -> void:
+	for ch in rpg_content.get_children():
+		ch.queue_free()
+	rpg_btns.clear()
+
+func _rpg_btn(parent: Node, text: String, pos: Vector2, size: Vector2,
+		cb: Callable, font_size := 14) -> Button:
+	var b := _button(parent, text, cb)
+	b.position = pos
+	b.size = size
+	b.add_theme_font_size_override("font_size", font_size)
+	rpg_btns.append(b)
+	return b
+
+func _rpg_tile(parent: Node, pos: Vector2, size: Vector2, icon: String,
+		title: String, sub: String, accent: Color, cb: Callable,
+		selected := false) -> Button:
+	var b := _rpg_btn(parent, "", pos, size, cb)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.16, 0.20, 0.23, 0.97) if selected else Color(0.11, 0.13, 0.15, 0.95)
+	sb.border_color = NEON_CYAN if selected else accent
+	sb.set_border_width_all(2 if selected else 1)
+	sb.set_corner_radius_all(5)
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", sb)
+	b.add_theme_stylebox_override("pressed", sb)
+	var ic := _label(b, icon, 22, Vector2(8, 4), accent)
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var t := _label(b, title, 13, Vector2(40, 4))
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s2 := _label(b, sub, 11, Vector2(40, 26), Color(0.65, 0.72, 0.75))
+	s2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return b
+
+func _rpg_rebuild() -> void:
+	_rpg_clear()
+	var tabs := [["char", "角色"], ["equip", "装备"], ["quest", "任务"], ["map", "地图"]]
+	for i in tabs.size():
+		var tid: String = tabs[i][0]
+		var tb := _rpg_btn(rpg_content, str(tabs[i][1]),
+			Vector2(16 + i * 104, 8), Vector2(96, 40),
+			func() -> void:
+				rpg_tab = tid
+				_rpg_rebuild(), 16)
+		if tid == rpg_tab:
+			tb.modulate = Color(1.3, 1.15, 0.8)
+	_rpg_btn(rpg_content, "关闭", Vector2(816, 8), Vector2(96, 40),
+		func() -> void: _rpg_close(), 16)
+	match rpg_tab:
+		"char":
+			_rpg_char_tab()
+		"equip":
+			_rpg_equip_tab()
+		"quest":
+			_rpg_quest_tab()
+		"map":
+			_rpg_map_tab()
+
+func _rpg_char_selector(y: float) -> void:
+	var ids := _m2b_squad_ids()
+	for i in ids.size():
+		var cid: String = ids[i]
+		var c := _m2b_char(cid)
+		var b := _rpg_btn(rpg_content, str(c.get("name", cid)),
+			Vector2(16 + i * 130, y), Vector2(122, 36),
+			func() -> void:
+				rpg_char = cid
+				rpg_sel_item = ""
+				_rpg_rebuild())
+		if cid == rpg_char:
+			b.modulate = Color(1.3, 1.15, 0.8)
+
+func _rpg_char_tab() -> void:
+	_rpg_char_selector(54)
+	var c := _m2b_char(rpg_char)
+	if c.is_empty():
+		rpg_char = "player"
+		c = m2b_player
+	var f := _m2b_fighter_of(c)
+	var st := _m2b_stats(rpg_char)
+	# 头像卡
+	var av := Panel.new()
+	av.position = Vector2(16, 98)
+	av.size = Vector2(104, 118)
+	var av_sb := StyleBoxFlat.new()
+	var av_c := Color(0.30, 0.42, 0.62) if rpg_char == "player" else Color(0.36, 0.58, 0.42)
+	av_sb.bg_color = av_c.darkened(0.45)
+	av_sb.border_color = av_c.lightened(0.3)
+	av_sb.set_border_width_all(2)
+	av_sb.set_corner_radius_all(6)
+	av.add_theme_stylebox_override("panel", av_sb)
+	rpg_content.add_child(av)
+	_label(av, str(c.get("name", "")).substr(0, 1), 44, Vector2(34, 14))
+	_label(av, str(c.get("name", "")), 15, Vector2(10, 72))
+	_label(av, str(c.get("job", "流浪者")), 12, Vector2(10, 94), Color(0.75, 0.82, 0.85))
+	# 生命/耐力/负重条
+	var bars := [["生命", f.hp, f.hp_max, Color(0.51, 0.68, 0.50)],
+		["耐力", float(c.get("stam", 0.0)), _m2b_stam_max(c), NEON_CYAN],
+		["负重", _m2b_weight(c), _m2b_carry_cap(c), NEON_AMBER]]
+	for i in bars.size():
+		_label(rpg_content, "%s %d/%d" % [bars[i][0], int(bars[i][1]), int(bars[i][2])],
+			13, Vector2(136, 98 + i * 32))
+		var bar := _bar(rpg_content, Vector2(136, 118 + i * 32), Vector2(260, 10), bars[i][3])
+		bar.value = clampf(float(bars[i][1]) / maxf(float(bars[i][2]), 1.0), 0.0, 1.0)
+	_label(rpg_content, "金币 %d · %s%s" % [_m2b_gold_of(c),
+		"腿伤 " if bool(c.get("wound_leg", false)) else "",
+		"臂伤" if bool(c.get("wound_arm", false)) else ""],
+		13, Vector2(136, 198), NEON_AMBER)
+	# 属性 + 说明
+	_label(rpg_content, "属性", 16, Vector2(448, 94), NEON_CYAN)
+	var attrs: Array = c.get("attrs", [5, 5, 5, 5])
+	for i in RPG_ATTR_INFO.size():
+		var info: Array = RPG_ATTR_INFO[i]
+		var v := int(attrs[int(info[2])])
+		_label(rpg_content, str(info[0]), 14, Vector2(448, 120 + i * 34))
+		for pip in 10:
+			var dot := ColorRect.new()
+			dot.position = Vector2(500 + pip * 16, 124 + i * 34)
+			dot.size = Vector2(12, 12)
+			dot.color = NEON_CYAN if pip < v else Color(0.22, 0.26, 0.29)
+			dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			rpg_content.add_child(dot)
+		_label(rpg_content, "%d · %s" % [v, str(info[1])], 12,
+			Vector2(668, 120 + i * 34), Color(0.68, 0.75, 0.78))
+	# 派生战斗属性
+	_label(rpg_content, "战斗派生（装备词条实际计算）", 16, Vector2(448, 262), NEON_CYAN)
+	var derived := [["攻击", st["atk"]], ["防御", st["def"]], ["格挡", st["block"]],
+		["反击", st["counter"]], ["移速%", st["speed"]], ["负重+", st["carry"]]]
+	for i in derived.size():
+		_rpg_tile(rpg_content, Vector2(448 + (i % 3) * 158, 288 + (i / 3) * 60),
+			Vector2(150, 54), str(derived[i][0]).substr(0, 1),
+			str(derived[i][0]), "%+.0f" % float(derived[i][1]),
+			NEON_CYAN, func() -> void: pass)
+	# 武器熟练度 + 技能解锁节点
+	_label(rpg_content, "武器熟练度 · 技能解锁（48招）", 16, Vector2(16, 228), NEON_CYAN)
+	var prof := _m2b_prof_of(c)
+	for w in 6:
+		var xp := int(prof[w])
+		var tier := _tier_of(xp)
+		var y := 256 + w * 42
+		_label(rpg_content, WEAPON_NAMES[w], 13, Vector2(16, y),
+			NEON_AMBER if w == f.weapon else NEON_GREEN)
+		var bar2 := _bar(rpg_content, Vector2(76, y + 3), Vector2(150, 10),
+			NEON_AMBER if w == f.weapon else Color(0.45, 0.55, 0.60))
+		var lo: int = TIER_XP[tier]
+		var hi: int = TIER_XP[tier + 1] if tier < 3 else TIER_XP[3]
+		bar2.value = 1.0 if tier >= 3 else clampf(float(xp - lo) / maxf(float(hi - lo), 1.0), 0.0, 1.0)
+		_label(rpg_content, "%s %d" % [TIER_NAMES[tier], xp], 12, Vector2(232, y))
+		# 解锁节点横排在熟练条右侧区域下方用小方块+技能名
+		for u in 3:
+			var unlocked2 := tier > u
+			var dot2 := ColorRect.new()
+			dot2.position = Vector2(300 + u * 14, y + 3)
+			dot2.size = Vector2(10, 10)
+			dot2.color = NEON_AMBER if unlocked2 else Color(0.22, 0.26, 0.29)
+			dot2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			rpg_content.add_child(dot2)
+		var nxt := "已大师" if tier >= 3 else "「%s」%d/%d" % [UNLOCKS[w][tier], xp, TIER_XP[tier + 1]]
+		_label(rpg_content, nxt, 11, Vector2(348, y), Color(0.68, 0.75, 0.78))
+
+func _rpg_quality_color(q: int) -> Color:
+	return Color.html(M2B_QUALITY_COLORS[clampi(q, 0, 5)])
+
+func _rpg_equip_tab() -> void:
+	_rpg_char_selector(54)
+	var c := _m2b_char(rpg_char)
+	var eq := _m2b_equip_map(c)
+	_label(rpg_content, "装备栏", 16, Vector2(16, 94), NEON_CYAN)
+	for i in M2B_SLOTS.size():
+		var slot: String = M2B_SLOTS[i]
+		var it := _m2b_find_item(c, str(eq.get(slot, "")))
+		var pos := Vector2(16 + (i % 2) * 196, 120 + (i / 2) * 56)
+		if it.is_empty():
+			_rpg_tile(rpg_content, pos, Vector2(188, 54), RPG_SLOT_ICON[slot],
+				M2B_SLOT_NAMES[slot], "空", Color(0.35, 0.40, 0.44),
+				func() -> void: pass)
+		else:
+			var uid := str(it["uid"])
+			_rpg_tile(rpg_content, pos, Vector2(188, 54), RPG_SLOT_ICON[slot],
+				str(it["name"]), "%s · 耐久%d/%d" % [M2B_QUALITY_NAMES[int(it["quality"])],
+					int(float(it["dur"])), int(float(it["dur_max"]))],
+				_rpg_quality_color(int(it["quality"])),
+				func() -> void:
+					rpg_sel_item = uid
+					_rpg_rebuild(), rpg_sel_item == uid)
+	_label(rpg_content, "背包（点选查看对比）", 16, Vector2(424, 94), NEON_CYAN)
+	var bag := _m2b_bag(c)
+	for i in bag.size():
+		var it2: Dictionary = bag[i]
+		var uid2 := str(it2["uid"])
+		var equipped := eq.values().has(uid2)
+		_rpg_tile(rpg_content, Vector2(424 + (i % 3) * 164, 120 + (i / 3) * 56),
+			Vector2(156, 54), RPG_SLOT_ICON.get(str(it2["slot"]), "物"),
+			str(it2["name"]), "%s%s · %.1fkg" % [M2B_QUALITY_NAMES[int(it2["quality"])],
+				" · 已装备" if equipped else "", float(it2["weight"])],
+			_rpg_quality_color(int(it2["quality"])),
+			func() -> void:
+				rpg_sel_item = uid2
+				_rpg_rebuild(), rpg_sel_item == uid2)
+	# 消耗品格
+	var cons := []
+	if rpg_char == "player":
+		cons = [["粮", "干粮", int(m1.food)], ["绷", "绷带", int(m1.bandage)],
+			["铁", "废铁", int(m1.scrap)]]
+	else:
+		var inv: Dictionary = c.get("inv", {})
+		cons = [["粮", "干粮", int(inv.get("food", 0))],
+			["绷", "绷带", int(inv.get("bandage", 0))],
+			["铁", "废铁", int(inv.get("scrap", 0))]]
+	var cy := 120 + int(ceil(float(maxi(bag.size(), 1)) / 3.0)) * 56 + 6
+	for i in cons.size():
+		_rpg_tile(rpg_content, Vector2(424 + i * 164, cy), Vector2(156, 54),
+			str(cons[i][0]), str(cons[i][1]), "×%d" % int(cons[i][2]),
+			NEON_AMBER, func() -> void: pass)
+	# 详情/对比区
+	var sel := _m2b_find_item(c, rpg_sel_item)
+	var dy := 404
+	var detail := _panel(rpg_content)
+	detail.position = Vector2(16, dy)
+	detail.size = Vector2(896, 108)
+	if sel.is_empty():
+		_label(detail, "点选装备查看属性与对比", 14, Vector2(16, 12), Color(0.68, 0.75, 0.78))
+		return
+	var slot2 := str(sel["slot"])
+	var cur := _m2b_find_item(c, str(eq.get(slot2, "")))
+	var sel_st := _m2b_item_stats(sel)
+	var cur_st := _m2b_item_stats(cur) if not cur.is_empty() else {}
+	_label(detail, str(sel["name"]), 18, Vector2(16, 8),
+		_rpg_quality_color(int(sel["quality"])))
+	_label(detail, "%s · %s · %.1fkg · 价%d金" % [M2B_QUALITY_NAMES[int(sel["quality"])],
+		M2B_SLOT_NAMES.get(slot2, slot2), float(sel["weight"]), int(sel["price"])],
+		12, Vector2(16, 36), Color(0.68, 0.75, 0.78))
+	var dur_bar := _bar(detail, Vector2(16, 62), Vector2(240, 10), NEON_AMBER)
+	dur_bar.value = clampf(float(sel["dur"]) / maxf(float(sel["dur_max"]), 1.0), 0.0, 1.0)
+	_label(detail, "耐久 %d/%d" % [int(float(sel["dur"])), int(float(sel["dur_max"]))],
+		12, Vector2(16, 76))
+	var keys := ["atk", "def", "block", "counter", "stam", "carry", "speed"]
+	for i in keys.size():
+		var k: String = keys[i]
+		var v := float(sel_st.get(k, 0.0))
+		var delta := v - float(cur_st.get(k, 0.0)) if not cur.is_empty() \
+			and str(cur.get("uid", "")) != str(sel["uid"]) else 0.0
+		var col := Color(0.55, 0.85, 0.55) if delta > 0.05 else \
+			(Color(0.90, 0.45, 0.40) if delta < -0.05 else NEON_GREEN)
+		_label(detail, "%s %+.0f%s" % [M2B_STAT_NAMES[k], v,
+			" (%+.0f)" % delta if absf(delta) > 0.05 else ""],
+			13, Vector2(300 + (i % 4) * 150, 14 + (i / 4) * 34), col)
+	if not cur.is_empty() and str(cur.get("uid", "")) != str(sel["uid"]):
+		_label(detail, "对比已装备：%s" % str(cur["name"]), 12,
+			Vector2(300, 86), Color(0.68, 0.75, 0.78))
+	var equipped2 := eq.values().has(str(sel["uid"]))
+	if equipped2 and slot2 != "weapon":
+		_rpg_btn(detail, "卸下", Vector2(760, 70), Vector2(128, 48),
+			func() -> void:
+				_m2b_unequip(rpg_char, slot2)
+				_rpg_rebuild(), 16)
+	elif not equipped2:
+		_rpg_btn(detail, "装备", Vector2(760, 70), Vector2(128, 48),
+			func() -> void:
+				_m2b_equip_item(rpg_char, str(sel["uid"]))
+				_rpg_rebuild(), 16)
+	else:
+		_label(detail, "已装备", 14, Vector2(780, 82), NEON_CYAN)
+
+func _rpg_quest_target() -> Vector3:
+	var qid := str(m2_quest.get("id", "none"))
+	var stage := int(m2_quest.get("stage", 0))
+	if qid == "bandits":
+		if stage == 1:
+			return Vector3(24, 0, -38)
+		return Vector3(17, 0, -8)
+	if qid == "roamer":
+		if stage == 1:
+			return Vector3(-24, 0, -36)
+		return Vector3(2.2, 0, -23.6)
+	return Vector3(17, 0, -8) # 默认去酒馆找玛拉
+
+func _rpg_quest_tab() -> void:
+	_label(rpg_content, "任务日志", 18, Vector2(16, 56), NEON_CYAN)
+	var target := _rpg_quest_target()
+	var dist := player.global_position.distance_to(target)
+	var entries: Array = []
+	entries.append(["主线 · 活下去", _m2_quest_text(), true])
+	if str(m2_quest.get("id", "")) == "bandits":
+		entries.append(["委托 · 清剿营地匪徒",
+			"阶段%d · 目标距离 %.0fm" % [int(m2_quest["stage"]), dist], rpg_track])
+	elif str(m2_quest.get("id", "")) == "roamer":
+		entries.append(["委托 · 流浪匪徒雷恩",
+			"阶段%d · 目标距离 %.0fm" % [int(m2_quest["stage"]), dist], rpg_track])
+	else:
+		entries.append(["委托", "去酒馆找玛拉问活计 · 距离 %.0fm" % dist, rpg_track])
+	entries.append(["碎片线索", "已收集 %d/3（环境探索发现，不标具体位置）" % (m1.fragments as Array).size(), false])
+	entries.append(["生存", "第%d天 · 金%d · 干粮%d · 绷带%d · 饱腹%d" % [
+		int(m1.day), int(m1.gold), int(m1.food), int(m1.bandage), int(float(m1.hunger))], false])
+	for i in entries.size():
+		var e: Array = entries[i]
+		_rpg_tile(rpg_content, Vector2(16, 92 + i * 72), Vector2(620, 64),
+			"任" if i < 2 else "记", str(e[0]), str(e[1]),
+			NEON_AMBER if bool(e[2]) else Color(0.40, 0.46, 0.50),
+			func() -> void: pass, bool(e[2]))
+	_rpg_btn(rpg_content, "追踪：开" if rpg_track else "追踪：关",
+		Vector2(660, 92), Vector2(160, 50),
+		func() -> void:
+			rpg_track = not rpg_track
+			_rpg_rebuild(), 15)
+	_rpg_btn(rpg_content, "在地图查看", Vector2(660, 154), Vector2(160, 50),
+		func() -> void:
+			rpg_tab = "map"
+			_rpg_rebuild(), 15)
+	_label(rpg_content, "追踪目标在地图以琥珀标记显示，\n距离随移动实时更新（重开面板刷新）。",
+		13, Vector2(660, 220), Color(0.68, 0.75, 0.78))
+
+func _rpg_map_tab() -> void:
+	_label(rpg_content, "聚落地图（北在上）", 18, Vector2(16, 56), NEON_CYAN)
+	var map_panel := _panel(rpg_content)
+	map_panel.position = Vector2(120, 88)
+	map_panel.size = Vector2(700, 408)
+	# 世界 x[-40,40] z[-45,37] -> 地图坐标
+	var to_map := func(p: Vector3) -> Vector2:
+		return Vector2((p.x + 40.0) / 80.0 * 700.0, (p.z + 45.0) / 82.0 * 408.0)
+	var places := [["酒馆", Vector3(13, 0, -8), Color(0.55, 0.38, 0.26)],
+		["诊所", Vector3(-13, 0, -8), Color(0.40, 0.62, 0.64)],
+		["居民楼", Vector3(13, 0, 14), Color(0.52, 0.44, 0.40)],
+		["市场", Vector3(-9.5, 0, 14), Color(0.62, 0.52, 0.30)],
+		["北门", Vector3(0, 0, -26), Color(0.45, 0.48, 0.52)],
+		["匪徒营地", Vector3(24, 0, -38), Color(0.66, 0.32, 0.28)],
+		["雷恩", Vector3(-24, 0, -36), Color(0.56, 0.36, 0.36)]]
+	for pl in places:
+		var mp: Vector2 = to_map.call(pl[1])
+		var rect := ColorRect.new()
+		rect.position = mp - Vector2(26, 14)
+		rect.size = Vector2(52, 28)
+		rect.color = (pl[2] as Color).darkened(0.25)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map_panel.add_child(rect)
+		var lb := _label(map_panel, str(pl[0]), 11, mp - Vector2(24, 8))
+		lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 城墙线
+	var wall := ColorRect.new()
+	wall.position = Vector2(0, to_map.call(Vector3(0, 0, -26)).y)
+	wall.size = Vector2(700, 3)
+	wall.color = Color(0.45, 0.48, 0.52)
+	wall.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_panel.add_child(wall)
+	# NPC 点
+	for e in m2_npcs:
+		var f2: Fighter = e["f"]
+		if f2 == null or f2.state == "dead":
+			continue
+		var dot := ColorRect.new()
+		dot.position = to_map.call(f2.global_position) - Vector2(3, 3)
+		dot.size = Vector2(6, 6)
+		dot.color = Color(0.90, 0.35, 0.30) if f2.team == 1 else Color(0.75, 0.78, 0.80)
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map_panel.add_child(dot)
+	# 小队点
+	for id in _m2b_squad_ids():
+		var f3 := _m2b_fighter_of(_m2b_char(id))
+		if f3 == null:
+			continue
+		var dot2 := ColorRect.new()
+		dot2.position = to_map.call(f3.global_position) - Vector2(5, 5)
+		dot2.size = Vector2(10, 10)
+		dot2.color = NEON_CYAN
+		dot2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		map_panel.add_child(dot2)
+	# 追踪标记
+	if rpg_track:
+		var tp: Vector2 = to_map.call(_rpg_quest_target())
+		var mk := _label(map_panel, "◆", 26, tp - Vector2(11, 16), NEON_AMBER)
+		mk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_label(rpg_content, "◆ 追踪目标 · 距离 %.0fm" % player.global_position.distance_to(_rpg_quest_target()),
+			14, Vector2(660, 56), NEON_AMBER)
+	_label(rpg_content, "青点小队 · 红点敌对 · 灰点居民", 12,
+		Vector2(120, 502), Color(0.68, 0.75, 0.78))
 
 # ---------------------------------------------------------------- 音乐 (M2D)
 ## Scott Buckley CC BY 4.0 四首本地 Ogg (作者页源音频转码 103-111kbps)。

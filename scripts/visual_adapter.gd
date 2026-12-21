@@ -139,6 +139,7 @@ var role_head_nodes: Array = []
 var finger_idx := {} # Issue #10: "index1-1" 等 -> bone idx
 var finger_axis := {} # Issue #10: bone idx -> rest 局部 flex_axis (逐关节缓存)
 var faction := "town" # legion/barbarian/town, 由 team 派发不按 body_type
+var cloth_tint := Color(0, 0, 0, 0) # 职业服装色 (alpha0=按势力默认), NPC 辨识度
 var grip_cur := Vector2(1.0, 1.0) # 左右手当前握紧度: Hao 定版全时握拳 (待机/战斗) # 兜帽/宽檐等势力头饰, 轻装露发型时隐藏
 var blend_mesh: MeshInstance3D # grab2 手部开合 morph 所在网格 (无则 null)
 var grip_blend_idx := {} # "Grip_L"/"Grip_R" -> blend shape 索引 (遍历名字找, 不写死)
@@ -379,7 +380,7 @@ func _equip_material(mesh_name: String) -> Material:
 	if mesh_name.begins_with("V4 "):
 		return vc_mat("hair") # v4 现成人物: 顶点色即材质 (rig.mjs)
 	if mesh_name == "Garment suit":
-		var suit_tint := Color(0.80, 0.82, 0.84) if faction == "legion" else (Color(0.86, 0.78, 0.72) if faction == "barbarian" else Color(0.84, 0.81, 0.74)) # lowfix1 低饱和废土
+		var suit_tint := cloth_tint if cloth_tint.a > 0.0 else (Color(0.80, 0.82, 0.84) if faction == "legion" else (Color(0.86, 0.78, 0.72) if faction == "barbarian" else Color(0.84, 0.81, 0.74)))
 		return cloth_rebuild_mat("suit", suit_tint)
 	if mesh_name == "Boots":
 		return cloth_rebuild_mat("boots")
@@ -412,8 +413,10 @@ func _equip_material(mesh_name: String) -> Material:
 
 ## f: main.gd Fighter (旧关节代理); role_name: player/npc/enemy
 ## body: male 标准男 / female 标准女 / strong 强壮男 (空=按 role 默认)
-func setup(f: Node3D, role_name: String, body := "", faction_name := "") -> void:
+func setup(f: Node3D, role_name: String, body := "", faction_name := "",
+		cloth := Color(0, 0, 0, 0)) -> void:
 	role = role_name
+	cloth_tint = cloth
 	faction = faction_name if faction_name != "" else ("legion" if role == "player" else ("barbarian" if role == "enemy" else "town"))
 	body_type = body if body != "" else "v3male"
 	# Hao 选历届排列#4: 全员 V3 人体 Body_v3male.glb 真实加载,
@@ -847,11 +850,11 @@ func _add_lowfix_covers() -> void:
 			Vector3.ZERO, Vector3(0.135, 0.095, 0.135))
 	# 深蓝兜帽 + 深蓝破旧披风 (软布褶皱网格, 破边下摆) + 绑腿
 	var deep_blue: StandardMaterial3D = detail_mat("wrap").duplicate()
-	deep_blue.albedo_color = Color(0.16, 0.26, 0.58) # 深蓝做旧布纹
+	deep_blue.albedo_color = cloth_tint.darkened(0.25) if cloth_tint.a > 0.0 else Color(0.16, 0.26, 0.58)
 	deep_blue.roughness = 0.98
 	deep_blue.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var deep_blue2: StandardMaterial3D = detail_mat("wrap").duplicate()
-	deep_blue2.albedo_color = Color(0.22, 0.34, 0.68)
+	deep_blue2.albedo_color = cloth_tint.lightened(0.08) if cloth_tint.a > 0.0 else Color(0.22, 0.34, 0.68)
 	deep_blue2.roughness = 0.98
 	deep_blue2.cull_mode = BaseMaterial3D.CULL_DISABLED
 	# 兜帽前移: 帽壳覆盖头顶/额头, 帽峰压至眼罩上方, 仅眼罩露出
