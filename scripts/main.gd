@@ -2835,7 +2835,11 @@ func _ruin_wall_geo(pos: Vector3, yaw: float, length: float, h: float) -> void:
 	for sx in [-0.42, 0.42]:
 		_add_box(_batch("vc"), Vector3(0.42, h * 0.82, 0.78),
 			Vector3(sx * length, h * 0.41, -0.18), COL.stone, Vector3.ZERO, xf)
-	_nav_solid(pos.x, pos.z, length * 0.5, 0.35, yaw, 0.0, h)
+	# 洞口(i=3)必须真可通行: 碰撞分两段, 不整段封死 (寻路卡墙根因)
+	var seg_len := length * 3.0 / 7.0
+	for sx2 in [-1.0, 1.0]:
+		var c_off := Basis(Vector3.UP, yaw) * Vector3(sx2 * (length * 0.5 - seg_len * 0.5), 0, 0)
+		_nav_solid(pos.x + c_off.x, pos.z + c_off.z, seg_len * 0.5, 0.35, yaw, 0.0, h)
 
 func _tactical_terrain() -> void:
 	var m := _batch("vc_tex")
@@ -9702,7 +9706,11 @@ func _click_ground(p: Vector3, layer := NAV_GROUND) -> void:
 	player.opponent = null
 	player.move_target = p
 	if not _nav_set_path(player, p, layer):
-		player.nav_path = PackedVector3Array() # 不可达: 退回直行+碰撞推挤
+		var snap2 := _nav_nearest_free_point(layer, p)
+		player.move_target = snap2
+		marker.position = snap2 + Vector3(0, 0.06, 0)
+		if not _nav_set_path(player, snap2, layer):
+			player.nav_path = PackedVector3Array()
 
 func _engage(clicked: Fighter = null) -> void:
 	if formal:
@@ -11879,6 +11887,17 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 				f.face_towards(goal, delta, 9.0)
 				var spd := f.speed * (0.52 if _nav_is_ramp(f.nav_layer) else 1.0) * _m2b_speed_mult(f)
 				f.global_position += d.normalized() * minf(spd * delta, d.length())
+			# 防卡死: 无路径直行被墙挡住 -> 重新寻路绕行
+			if f.nav_path.is_empty() and final_d.length() > 0.8:
+				if f.global_position.distance_to(f.nav_last_pos) < 0.02:
+					f.nav_stuck_t += delta
+					if f.nav_stuck_t > 0.8:
+						f.nav_stuck_t = 0.0
+						var snap3 := _nav_nearest_free_point(f.nav_target_layer, f.move_target)
+						_nav_set_path(f, snap3, f.nav_target_layer)
+				else:
+					f.nav_stuck_t = 0.0
+					f.nav_last_pos = f.global_position
 			# 防卡死: 有路径却几乎不动 (贴角推挤平衡) -> 跳过当前路点
 			if not f.nav_path.is_empty():
 				if f.global_position.distance_to(f.nav_last_pos) < 0.02:
@@ -12229,7 +12248,21 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 								var chase_spd := 2.3 if _nav_is_ramp(f.nav_layer) else 3.4
 								vel = to_wp.normalized() * chase_spd
 					if formal and not f.reposition and dist > 4.5 and f.retreat_t <= 0.0:
-						vel = d.normalized() * 3.6 # 远距接战跑步逼近, 进间合回原立回
+						# 远距逼近走 nav 绕建筑/残墙, 直线被挡时不贴墙卡死
+						if _nav_segment_clear(f.global_position, opp.global_position):
+							vel = d.normalized() * 3.6
+						else:
+							f.nav_repath_t -= delta
+							var nwp := _nav_waypoint(f)
+							if nwp == Vector3.INF or f.nav_repath_t <= 0.0:
+								f.nav_repath_t = 1.2
+								_nav_set_path(f, opp.global_position, opp.nav_layer)
+								nwp = _nav_waypoint(f)
+							if nwp != Vector3.INF:
+								var to_nwp := nwp - f.global_position
+								to_nwp.y = 0.0
+								if to_nwp.length() > 0.05:
+									vel = to_nwp.normalized() * 3.6
 					# 多人防重叠：与同队/敌方保持最小间距，混战不叠人
 					for o in fighters:
 						if o != f and o.state != "dead":
@@ -12253,7 +12286,7 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 						_stat("dagger_flourish")
 				if f.nav_y < 0.4: # Issue #1 地面层边界 (北界放宽到城墙前)
 					f.global_position.x = clampf(f.global_position.x, -19.0, 19.0)
-					f.global_position.z = clampf(f.global_position.z, -11.9, 15.0)
+					f.global_position.z = clampf(f.global_position.z, -19.4 if formal else -11.9, 15.0)
 				else: # 高层边界 (露台/屋顶范围, 防战斗滑出地图)
 					f.global_position.x = clampf(f.global_position.x, -11.2, -1.7)
 					f.global_position.z = clampf(f.global_position.z, -17.6, -8.7)
@@ -16440,7 +16473,7 @@ func _m2_specs() -> Array:
 			"跟着你活下去", V.call(7.4, 5.7), V.call(7.4, 5.7), V.call(7.4, 5.7), V.call(7.4, 5.7)],
 		["mara", "玛拉", "酒馆老板", "聚落", 2, "npc", Color(0.42, 0.26, 0.20), 4, 0, 0, 1,
 			[4, 5, 5, 7], 120, {"food": 6, "bandage": 1, "scrap": 0, "weapons": []}, 5,
-			"让酒馆撑过冬天", V.call(10.1, -7.3), V.call(10.1, -7.3), V.call(10.0, -7.1), V.call(10.1, -7.3)],
+			"让酒馆撑过冬天", V.call(12.14, -8.55), V.call(12.14, -8.55), V.call(12.14, -8.55), V.call(12.14, -8.55)],
 		["kahn", "卡恩", "老兵", "聚落", 2, "npc", Color(0.30, 0.30, 0.26), 0, 1, 2, 1,
 			[6, 5, 6, 5], 35, {"food": 1, "bandage": 1, "scrap": 1, "weapons": []}, 0,
 			"找个能教的人", V.call(8.6, -3.2), V.call(9.4, -3.6), V.call(10.8, 4.8), V.call(8.6, -3.2)],
@@ -16476,13 +16509,13 @@ func _m2_specs() -> Array:
 			"找个靠得住的队伍", V.call(-9.4, -6.8), V.call(-6.6, -6.0), V.call(-7.5, 7.8), V.call(-9.4, -6.8)],
 		["zak", "扎克", "匪徒", "匪徒", 1, "enemy", Color(0.34, 0.16, 0.14), 3, 1, 1, 0,
 			[6, 5, 6, 3], 26, {"food": 2, "bandage": 1, "scrap": 2, "weapons": []}, -40,
-			"抢补给", V.call(13.8, -16.2), V.call(13.8, -16.2), V.call(14.4, -16.8), V.call(13.8, -16.2)],
+			"抢补给", V.call(6.8, -15.6), V.call(6.8, -15.6), V.call(7.4, -16.2), V.call(6.8, -15.6)],
 		["milo", "米洛", "匪徒", "匪徒", 1, "enemy", Color(0.38, 0.22, 0.16), 0, 0, 0, 0,
 			[5, 6, 4, 2], 14, {"food": 1, "bandage": 0, "scrap": 1, "weapons": []}, -40,
-			"跟着扎克混口饭", V.call(15.4, -15.0), V.call(15.4, -15.0), V.call(14.8, -15.6), V.call(15.4, -15.0)],
+			"跟着扎克混口饭", V.call(8.6, -14.4), V.call(8.6, -14.4), V.call(8.0, -15.0), V.call(8.6, -14.4)],
 		["ren", "雷恩", "流浪匪徒", "匪徒", 1, "enemy", Color(0.30, 0.20, 0.20), 5, 0, 1, 1,
 			[5, 6, 5, 4], 19, {"food": 1, "bandage": 1, "scrap": 2, "weapons": []}, -30,
-			"在路上等落单的人", V.call(-13.5, -15.5), V.call(-10.5, -13.8), V.call(-13.5, -15.5), V.call(-13.5, -15.5)],
+			"在路上等落单的人", V.call(-10.8, -15.2), V.call(-9.2, -14.2), V.call(-10.8, -15.2), V.call(-10.8, -15.2)],
 	]
 
 func _m2_build_npcs() -> void:
@@ -16833,16 +16866,48 @@ func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 		return
 
 # ---------------------------------------------------------------- 点击人物
+## 点击可见性: 相机->人物射线被墙体/建筑碰撞盒挡住则不可点 (隔墙对话根因)
+func _m2_click_visible(f: Fighter) -> bool:
+	var target := f.global_position + Vector3(0, 1.0, 0)
+	var origin := camera.global_position
+	var query := PhysicsRayQueryParameters3D.create(origin, target, 2)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return true
+	var body := hit["collider"] as StaticBody3D
+	if int(body.get_meta("nav_surface", -1)) >= 0:
+		return true # 地面/楼梯面不算遮挡
+	return (hit["position"] as Vector3).distance_to(target) < 0.9
+
+## 对话可达: 距离近且中间无墙 (墙外隔墙不开对话, 先寻路进门)
+func _m2_talk_reachable(f: Fighter) -> bool:
+	if player.global_position.distance_to(f.global_position) >= 2.6:
+		return false
+	# 只挡高墙 (建筑墙 y1>1.6), 吧台/柜台低障碍可隔着说话
+	var a := player.global_position
+	var b := f.global_position
+	for i in range(1, 12):
+		var pt := a.lerp(b, float(i) / 12.0)
+		for solid in nav_solids:
+			if float(solid["y1"]) > 1.6 and _nav_solid_blocks(solid,
+					Vector2(pt.x, pt.z), 0.0, 0.05, NAV_GROUND):
+				return false
+	return true
+
 func _m2_click_npc(screen_pos: Vector2) -> bool:
 	_refresh_fighters()
 	var best: Dictionary = {}
 	var best_d := 1e9
 	for e in m2_npcs:
 		var f: Fighter = e["f"]
+		if camera.is_position_behind(f.global_position + Vector3(0, 1.0, 0)):
+			continue
 		var ep := camera.unproject_position(f.global_position + Vector3(0, 1.0, 0))
-		var radius := 80.0 * clampf(get_viewport().get_visible_rect().size.x / 960.0, 0.7, 1.6)
+		# 半径收紧防误触 (门卫更小, 出城点地面不被对话吞); 隔墙不可点
+		var radius := (34.0 if str(e["job"]).contains("守卫") else 46.0) \
+			* clampf(get_viewport().get_visible_rect().size.x / 960.0, 0.7, 1.6)
 		var d := screen_pos.distance_to(ep)
-		if d < radius and d < best_d:
+		if d < radius and d < best_d and _m2_click_visible(f):
 			best_d = d
 			best = e
 	if best.is_empty():
@@ -16866,7 +16931,7 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 		if m2b_sel != [str(best["id"])]:
 			_m2b_portrait_click(str(best["id"]))
 			return true
-		if player.global_position.distance_to(f2.global_position) < 2.6:
+		if _m2_talk_reachable(f2):
 			_m2_open_dialogue(best)
 		else:
 			m2_pending_talk = str(best["id"])
@@ -16880,7 +16945,7 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 	if player.state == "combat":
 		_banner("战斗中没法交谈")
 		return true
-	if player.global_position.distance_to(f2.global_position) < 2.6:
+	if _m2_talk_reachable(f2):
 		_m2_open_dialogue(best)
 	else:
 		m2_pending_talk = str(best["id"])
@@ -16921,7 +16986,12 @@ func _m2_go(e: Dictionary, pos: Vector3, speed: float) -> void:
 	f.speed = speed
 	f.move_target = pos
 	if not _nav_set_path(f, pos, NAV_GROUND):
-		f.nav_path = PackedVector3Array()
+		# 目标在障碍内/不可达: 吸附最近可达点再寻路, 不直行贴墙
+		var snap := _nav_nearest_free_point(NAV_GROUND, pos)
+		f.move_target = snap
+		e["target_pos"] = snap
+		if not _nav_set_path(f, snap, NAV_GROUND):
+			f.nav_path = PackedVector3Array()
 
 func _m2_brain(delta: float) -> void:
 	# 待交谈到达
@@ -16929,10 +16999,15 @@ func _m2_brain(delta: float) -> void:
 		var pe := _m2_npc(m2_pending_talk)
 		if not pe.is_empty():
 			var pf: Fighter = pe["f"]
-			if pf.state != "dead" and player.global_position.distance_to(pf.global_position) < 2.5:
+			if pf.state != "dead" and _m2_talk_reachable(pf):
 				m2_pending_talk = ""
 				player.state = "idle"
 				_m2_open_dialogue(pe)
+			elif pf.state != "dead" and player.state != "move":
+				# 隔墙/被挤停: 重新寻路进门到人物身边, 不在墙外开对话
+				player.state = "move"
+				player.move_target = pf.global_position
+				_nav_set_path(player, pf.global_position, NAV_GROUND)
 	m2_brain_t -= delta
 	if m2_brain_t > 0.0:
 		return
@@ -17051,6 +17126,9 @@ func _m2_brain_civilian(e: Dictionary, phase: String) -> void:
 	var dest: Vector3 = e["day_pos"] if phase == "day" else (e["evening_pos"] if phase == "evening" else e["night_pos"])
 	if f.global_position.distance_to(dest) > 0.8:
 		_m2_go(e, dest, 1.35)
+	elif str(e["id"]) in ["mara", "erin"]:
+		if f.state == "move":
+			f.state = "idle" # 服务 NPC 锚定店内岗位, 不游荡出建筑
 	else:
 		# 到岗后小范围活动 (工作/闲逛), 不原地蹦跳
 		e["wait_t"] = float(e["wait_t"]) - 0.25
@@ -17101,7 +17179,7 @@ func _m2_rumor(e: Dictionary) -> String:
 	}
 	return str(rumors.get(str(e["id"]), "%s:「没什么新鲜事。活着就是新闻。」" % str(e["name"])))
 
-func _m2_open_dialogue(e: Dictionary) -> void:
+func _m2_open_dialogue(e: Dictionary, extra := "") -> void:
 	var f: Fighter = e["f"]
 	f.face_towards(player.global_position, 1.0, 10.0)
 	if int(e["talk_day"]) != int(m1.day):
@@ -17112,9 +17190,9 @@ func _m2_open_dialogue(e: Dictionary) -> void:
 		str(e["name"]), str(e["job"]), int(e["relation"]),
 		int(f.hp), int(f.hp_max), int(float(e["hunger"])), int(e["gold"]),
 		int(attrs[0]), int(attrs[1]), int(attrs[2]), int(attrs[3]),
-		str(e["goal"]), _m2_talk_line(e)]
+		str(e["goal"]), _m2_talk_line(e) + ("\n" + extra if extra != "" else "")]
 	var actions: Array = []
-	actions.append(["传闻", func() -> void: _m1_msg(_m2_rumor(e))])
+	actions.append(["传闻", func() -> void: _m2_open_dialogue(e, _m2_rumor(e))])
 	match str(e["id"]):
 		"fabio":
 			actions.append(["给干粮", func() -> void: _m2_give_food(e)])
@@ -17154,7 +17232,7 @@ func _m2_open_dialogue(e: Dictionary) -> void:
 			if not bool(e.get("companion", false)):
 				actions.append(["招募卡恩", func() -> void: _m2b_recruit(e)])
 		"luka":
-			actions.append(["问城外", func() -> void: _m1_msg(_m2_rumor(e))])
+			actions.append(["问城外", func() -> void: _m2_open_dialogue(e, _m2_rumor(e))])
 			if str(m2_quest["id"]) == "roamer":
 				actions.append(["流浪匪徒委托", func() -> void: _m2_quest_roamer(e)])
 		"shir":
@@ -17744,7 +17822,7 @@ func _m2_demo(delta: float) -> void:
 			"0.5x resumes queued order", str(player.global_position))
 		_set_game_speed(2, false)
 		# 出城战斗: 传送到营地外围 (走城门路径已由 nav 覆盖, 此处验战斗)
-		player.global_position = Vector3(11.8, 0, -14.6)
+		player.global_position = Vector3(4.2, 0, -14.2)
 		player.state = "idle"
 		player.hp = player.hp_max
 		var fabio := _m2_npc("fabio")
@@ -18310,38 +18388,43 @@ func _m2b_init() -> void:
 # ---------------------------------------------------------------- 小队 HUD
 func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
 	m2b_squad_layer = layer
-	# 指令条 (底部中央, 避开右下按钮与左下提示)
-	var orders := [["跟随", "follow"], ["待命", "wait"], ["防守", "defend"],
-		["攻击", "attack"], ["撤退", "retreat"]]
+	# 底部精简: 跟随/待命/撤退 + 己方打法 进攻/防反/死守 (删防守/攻击/全队/多选/排队/跑)
+	var orders := [["跟随", "follow"], ["待命", "wait"], ["撤退", "retreat"]]
 	for i in orders.size():
 		var oid: String = orders[i][1]
 		var b := _button(layer, str(orders[i][0]),
 			func() -> void: _m2b_issue_order(oid))
-		b.add_theme_font_size_override("font_size", 13)
-		_anchor(b, Control.PRESET_CENTER_BOTTOM, -260 + i * 66, -88, -200 + i * 66, -52)
+		b.add_theme_font_size_override("font_size", 14)
+		_anchor(b, Control.PRESET_CENTER_BOTTOM, -246 + i * 70, -88, -182 + i * 70, -52)
 		m2b_order_btns.append(b)
-	var all_btn := _button(layer, "全队", func() -> void: _m2b_select_all())
-	all_btn.add_theme_font_size_override("font_size", 13)
-	_anchor(all_btn, Control.PRESET_CENTER_BOTTOM, 70, -88, 130, -52)
-	var multi_btn := _button(layer, "多选", func() -> void:
-		m2b_multi = not m2b_multi
-		_banner("多选模式: " + ("开 (点头像加减成员)" if m2b_multi else "关"))
-		_m2b_refresh_portraits(true))
-	multi_btn.add_theme_font_size_override("font_size", 13)
-	_anchor(multi_btn, Control.PRESET_CENTER_BOTTOM, 136, -88, 196, -52)
-	var queue_btn := _button(layer, "排队", func() -> void:
-		m2b_queue_mode = not m2b_queue_mode
-		_banner("排队模式: " + ("开 (指令依次执行)" if m2b_queue_mode else "关")))
-	queue_btn.add_theme_font_size_override("font_size", 13)
-	_anchor(queue_btn, Control.PRESET_CENTER_BOTTOM, 202, -88, 262, -52)
-	var run_btn := _button(layer, "跑", func() -> void:
-		m2b_run_mode = not m2b_run_mode
-		_banner("移动: " + ("跑 (耗耐力)" if m2b_run_mode else "走 (回耐力)"))
-		_m2b_refresh_portraits(true))
-	run_btn.add_theme_font_size_override("font_size", 13)
-	run_btn.name = "m2b_run_btn"
-	_anchor(run_btn, Control.PRESET_CENTER_BOTTOM, -326, -88, -266, -52)
-	m2b_order_btns.append(run_btn)
+	for i in 3:
+		var si := i
+		var sb := _button(layer, STYLE_NAMES[i],
+			func() -> void: _m2b_set_stance(si))
+		sb.add_theme_font_size_override("font_size", 14)
+		_anchor(sb, Control.PRESET_CENTER_BOTTOM, -24 + i * 70, -88, 40 + i * 70, -52)
+		m2b_order_btns.append(sb)
+		style_btns.append(sb)
+
+## 己方打法模式: 选中成员 (含玩家) 统一进攻/防反/死守, 真实改变出招/格挡/间合
+func _m2b_set_stance(st: int) -> void:
+	_unlock_audio()
+	var names: Array = []
+	for id in m2b_sel:
+		var c := _m2b_char(id)
+		if c.is_empty():
+			continue
+		var f := _m2b_fighter_of(c)
+		if f == null or f.state == "dead":
+			continue
+		_set_style(f, st, id == "player")
+		names.append(str(c.get("name", id)))
+	if names.is_empty():
+		_set_style(player, st, true)
+		names.append("你")
+	_banner("打法 %s: %s" % [STYLE_NAMES[st], "、".join(names)])
+	_refresh_weapon_hud()
+	_m2b_refresh_portraits()
 
 func _m2b_squad_ids() -> Array:
 	var out: Array = ["player"]
@@ -19812,21 +19895,38 @@ func _m2b_demo(delta: float) -> void:
 		# 出城小队攻击 + GIF
 		time_of_day = 0.42
 		_refresh_sun()
-		player.global_position = Vector3(11.8, 0, -14.6)
+		player.global_position = Vector3(4.2, 0, -14.2)
 		player.state = "idle"
 		player.hp = player.hp_max
 		var fabio3 := _m2_npc("fabio")
-		(fabio3["f"] as Fighter).global_position = Vector3(11.0, 0, -13.8)
+		(fabio3["f"] as Fighter).global_position = Vector3(3.4, 0, -13.4)
 		(fabio3["f"] as Fighter).hp = (fabio3["f"] as Fighter).hp_max
-		(_m2_npc("zak")["f"] as Fighter).global_position = Vector3(13.8, 0, -16.2)
-		(_m2_npc("milo")["f"] as Fighter).global_position = Vector3(15.4, 0, -15.0)
+		(_m2_npc("zak")["f"] as Fighter).global_position = Vector3(6.8, 0, -15.6)
+		(_m2_npc("milo")["f"] as Fighter).global_position = Vector3(8.6, 0, -14.4)
 		for gid in ["luka", "pia"]:
 			var gf: Fighter = _m2_npc(gid)["f"]
 			gf.global_position = _m2_npc(gid)["day_pos"]
 			gf.state = "idle"
 			gf.opponent = null
 		cam_target = player.global_position
+		# fix2: 城外空地寻路可达/残墙洞口可穿/玛拉隔墙不可对话/传闻进对话框/三打法
+		_m2b_assert(not _nav_find_path(Vector3(0, 0, -10.4), NAV_GROUND,
+			Vector3(6.8, 0, -15.6), NAV_GROUND).is_empty(), "nav gate to open-ground enemy")
+		_m2b_assert(not _nav_find_path(Vector3(14.6, 0, -16.4), NAV_GROUND,
+			Vector3(14.6, 0, -19.6), NAV_GROUND).is_empty(), "nav ruin wall gap passable")
+		var mara_f: Fighter = _m2_npc("mara")["f"]
+		var saved_pos := player.global_position
+		player.global_position = mara_f.global_position + Vector3(0, 0, 2.2)
+		_m2b_assert(not _m2_talk_reachable(mara_f), "mara no talk through wall")
+		player.global_position = saved_pos
+		_m2_open_dialogue(_m2_npc("mara"), _m2_rumor(_m2_npc("mara")))
+		_m2b_assert(m1_panel_body.text.contains("东北营地"), "rumor inside dialogue")
+		m1_panel.visible = false
 		m2b_sel = _m2b_squad_ids()
+		_m2b_set_stance(1)
+		_m2b_assert(player.style == 1 and (fabio3["f"] as Fighter).style == 1,
+			"squad stance counter")
+		_m2b_set_stance(0)
 		_m2b_click_enemy(_m2_npc("zak"))
 		m2b_gif_i = 0
 		m2b_gif_t = 0.0
