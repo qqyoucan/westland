@@ -1841,16 +1841,17 @@ func _build_town() -> void:
 	# Hao 追加: 分区地面边缘渐隐柔化 (顶点 alpha), 尺寸略放大加宽交融带
 	_ground_pbr_quad("worn_asphalt", Vector2(11.0, 36.0), Vector3(0.4, 0.025, 0),
 		Vector3(-PI / 2, 0, 0), Color(0.88, 0.87, 0.90)) # 中央街道 PBR 平铺
-	_ground_tex_quad("ground_stone.jpg", Vector2(16.5, 12.5), Vector3(-11.5, 0.02, -6.0),
-		Vector3(-PI / 2, 0, 0.3), Color(1.02, 1.02, 1.05), Vector2(4, 3))
-	_ground_tex_quad("ground_metal.jpg", Vector2(14.5, 11.5), Vector3(11.0, 0.02, 6.5),
-		Vector3(-PI / 2, 0, -0.2), Color(0.98, 1.0, 1.05), Vector2(3.5, 2.7))
-	_ground_tex_quad("ground_sand.jpg", Vector2(28.0, 15.5), Vector3(-13.0, 0.015, 13.5),
-		Vector3(-PI / 2, 0, 0.15), Color(0.92, 0.86, 0.76), Vector2(6, 3.5))
-	_ground_tex_quad("ground_sand.jpg", Vector2(26.0, 14.5), Vector3(14.5, 0.015, -14.5),
-		Vector3(-PI / 2, 0, -0.4), Color(0.88, 0.82, 0.72), Vector2(6, 3.2))
-	_ground_tex_quad("ground_stone.jpg", Vector2(13.5, 10.5), Vector3(12.5, 0.018, -8.0),
-		Vector3(-PI / 2, 0, 0.9), Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
+	if not formal: # 旧分区贴图互相重叠, 正式版只留中央路+城外荒野沙土
+		_ground_tex_quad("ground_stone.jpg", Vector2(16.5, 12.5), Vector3(-11.5, 0.02, -6.0),
+			Vector3(-PI / 2, 0, 0.3), Color(1.02, 1.02, 1.05), Vector2(4, 3))
+		_ground_tex_quad("ground_metal.jpg", Vector2(14.5, 11.5), Vector3(11.0, 0.02, 6.5),
+			Vector3(-PI / 2, 0, -0.2), Color(0.98, 1.0, 1.05), Vector2(3.5, 2.7))
+		_ground_tex_quad("ground_sand.jpg", Vector2(28.0, 15.5), Vector3(-13.0, 0.015, 13.5),
+			Vector3(-PI / 2, 0, 0.15), Color(0.92, 0.86, 0.76), Vector2(6, 3.5))
+		_ground_tex_quad("ground_stone.jpg", Vector2(13.5, 10.5), Vector3(12.5, 0.018, -8.0),
+			Vector3(-PI / 2, 0, 0.9), Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
+	_ground_tex_quad("ground_sand.jpg", Vector2(38.0, 8.0), Vector3(0, 0.015, -16.2),
+		Vector3(-PI / 2, 0, 0), Color(0.88, 0.82, 0.72), Vector2(8, 2)) # 城外荒野带
 	for pp in [[-2.2, 6.8, COL.neon_cyan], [3.4, -3.6, COL.neon_red], [-4.6, -2.4, COL.neon_amber], [5.8, 5.4, COL.neon_cyan]]:
 		_batch("pool").add(_unit_plane(), _xf(Vector3(pp[0], 0.06, pp[1]), Vector3.ZERO,
 			Vector3(1.5, 1, 0.9)), Color(pp[2].r, pp[2].g, pp[2].b, 0.20)) # 水洼霓虹倒影
@@ -1868,19 +1869,22 @@ func _build_town() -> void:
 
 	_skyline() # 远景废土高楼剪影+零星霓虹窗（图2）
 	# 外围建筑群（中央交战区半径约 9m 内无建筑；南侧压低不挡相机）
-	_build_block() # Issue #8 样板街区: 义体诊所(西)/酒馆(东)/居民楼(东南)
-	_house(Vector3(-13.5, 0, 4.5), 1.25, 4.6, 3.6, 3.8, COL.plaster2, COL.roof)
-	_glb_buildings_main() # 新版 GLB 建筑整合 (替代北侧两栋程序化房屋, 布局不变)
-	_house(Vector3(-16.5, 0, -9.0), 0.9, 5.4, 5.0, 4.4, COL.plaster2, COL.roof2)
-	_house(Vector3(16.5, 0, -10.0), -0.8, 5.8, 4.2, 4.6, COL.plaster, COL.roof)
-	# 市场摊位沿街外围排布（图1）：招牌霓虹+篷布+货箱，不进中央
+	_build_block() # 正式功能建筑: 义体诊所(西)/酒馆(东)/居民楼(东南)
+	if not formal:
+		# 旧测试残留只留非正式小样: 程序化房屋/GLB北楼/kit楼/战术地形/面片道具
+		# (正式版它们压城外荒野与功能建筑重叠, 连同 nav_solid/occluder 一并删)
+		_house(Vector3(-13.5, 0, 4.5), 1.25, 4.6, 3.6, 3.8, COL.plaster2, COL.roof)
+		_glb_buildings_main()
+		_house(Vector3(-16.5, 0, -9.0), 0.9, 5.4, 5.0, 4.4, COL.plaster2, COL.roof2)
+		_house(Vector3(16.5, 0, -10.0), -0.8, 5.8, 4.2, 4.6, COL.plaster, COL.roof)
+		_stall(Vector3(8.2, 0, -9.4), -0.2, COL.neon_cyan, "义体维修")
+		_stall(Vector3(-10.8, 0, 0.8), 1.45, COL.neon_amber, "酒馆")
+		_stall(Vector3(11.2, 0, 6.8), -1.5, COL.neon_pink, "当铺")
+		_stall(Vector3(9.4, 0, 10.6), -0.45, COL.neon_red, "武器")
+		_tactical_terrain()
+	# 正式市场只留两摊 (西北市场), 不与诊所/酒馆/居民楼重复功能
 	_stall(Vector3(-7.6, 0, -8.6), 0.25, COL.neon_red, "黑市")
-	_stall(Vector3(8.2, 0, -9.4), -0.2, COL.neon_cyan, "义体维修")
-	_stall(Vector3(-10.8, 0, 0.8), 1.45, COL.neon_amber, "酒馆")
-	_stall(Vector3(11.2, 0, 6.8), -1.5, COL.neon_pink, "当铺")
 	_stall(Vector3(-8.8, 0, 9.6), 0.5, COL.neon_cyan, "补给")
-	_stall(Vector3(9.4, 0, 10.6), -0.45, COL.neon_red, "武器")
-	_tactical_terrain() # 交战区边缘掩体/巷口/台阶/废墟（战术地形）
 
 	_gate_wall()
 	_m2_wilderness() # M2 城门外荒野/匪徒营地/环境线索
@@ -2263,13 +2267,16 @@ func _nav_build() -> void:
 	nav_built = true
 	# 可走面定义 (坐标由 GLB 模块 AABB 实测换算, 见 README Issue #1)
 	var defs := [
-		["ground", Rect2(-19.0, -20.0, 38.0, 35.0), "flat", 0.0, 0.0, 0.45], # M2: 含城门外荒野
+		["ground", Rect2(-19.0, -20.0, 38.0, 35.0), "flat", 0.0, 0.0, 0.45], # 含城门外荒野
+	]
+	if not formal: # 上层导航属旧 GLB 楼, 正式版删楼同步删层/portal 防悬空路径
+		defs.append_array([
 		["stair1", Rect2(-3.05, -10.55, 1.08, 4.35), "ramp_z", 2.85, 0.05, 0.36],
 		["balcony", Rect2(-10.6, -11.5, 8.65, 0.95), "flat", 2.85, 2.85, 0.36],
 		["stair2", Rect2(-6.22, -10.42, 4.32, 1.14), "ramp_x", 5.7, 2.85, 0.36],
 		["bridge", Rect2(-6.82, -12.35, 1.2, 3.05), "flat", 5.7, 5.7, 0.36],
 		["roof", Rect2(-10.6, -17.25, 8.25, 5.5), "flat", 5.7, 5.7, 0.4],
-	]
+		])
 	for d in defs:
 		var r: Rect2 = d[1]
 		var cell := float(d[5])
@@ -2290,7 +2297,7 @@ func _nav_build() -> void:
 					blocked[j * int(s["nx"]) + i] = 1
 		s["blocked"] = blocked
 	# portal: [层A, 点A, 层B, 点B] 层间唯一通道 (楼梯口/天桥口)
-	var portals := [
+	var portals := [] if formal else [
 		[NAV_GROUND, Vector3(-2.51, 0, -5.8), NAV_STAIR1, Vector3(-2.51, 0.25, -6.5)],
 		[NAV_STAIR1, Vector3(-2.51, 2.8, -10.4), NAV_BALCONY, Vector3(-2.7, 2.85, -11.0)],
 		[NAV_BALCONY, Vector3(-2.1, 2.85, -10.95), NAV_STAIR2, Vector3(-2.2, 2.95, -9.85)],
@@ -4913,18 +4920,12 @@ func _tree(pos: Vector3, s: float) -> void:
 		var a := i * TAU / 3.0 + rng.randf()
 		_add_cyl(_batch("vc"), 0.05, 0.11, 1.3, Vector3(cos(a) * 0.45, 2.55, sin(a) * 0.45),
 			COL.trunk, 8, Vector3(sin(a) * 0.75, 0, -cos(a) * 0.75), Vector3.ONE, root_xf)
-	# 树冠 6 个球合并为一个网格，材质独立以便遮挡半透明
-	var leaf_merger := Merger.new()
-	var blobs := [[0, 3.6, 0, 1.35], [0.85, 3.1, 0.3, 0.95], [-0.8, 3.2, -0.25, 0.9],
-		[0.25, 4.35, -0.3, 0.9], [-0.3, 3.0, 0.75, 0.8], [0.1, 2.85, -0.8, 0.78]]
-	for b in blobs:
-		var c: Color = COL.leaf.lerp(COL.leaf2, rng.randf())
-		_add_sphere(leaf_merger, b[3], Vector3(b[0], b[1], b[2]), c, 12,
-			Vector3.ZERO, Vector3(1, 0.82, 1))
-	var leaf_mat := mat_vc.duplicate() as StandardMaterial3D
-	root.add_child(leaf_merger.build(leaf_mat, true))
-	occluders.append({"pos": pos + Vector3(0, 3.3 * s, 0), "radius": 1.7 * s,
-		"mats": [leaf_mat], "target_a": 1.0})
+	# 废土枯树: 只留干+分叉枯枝, 删球形卡通树冠 (与面片树统一为一种)
+	for i in 5:
+		var a2 := i * TAU / 5.0 + rng.randf()
+		_add_cyl(_batch("vc"), 0.02, 0.06, 1.5,
+			Vector3(cos(a2) * 0.75, 3.05, sin(a2) * 0.75), COL.trunk, 6,
+			Vector3(sin(a2) * 0.95, 0, -cos(a2) * 0.95), Vector3.ONE, root_xf)
 	_add_blob(_batch("blob"), pos + Vector3(0, 0.05, 0), 1.9 * s, 1.9 * s, 0.30)
 
 # ---------------------------------------------------------------- 人物建模（按肢体合并）
@@ -9667,8 +9668,11 @@ func _click(screen_pos: Vector2) -> void:
 	if t <= 0.0:
 		return
 	var p := origin + dir * t
-	p.x = clampf(p.x, -19.0, 19.0)
-	p.z = clampf(p.z, -19.5, 15.0)
+	var raw_p := p
+	p.x = clampf(p.x, -18.4, 18.4)
+	p.z = clampf(p.z, -19.3, 14.3)
+	if formal and raw_p.distance_to(p) > 1.2:
+		_banner("已到聚落边界 · 红桩外是无人荒野")
 	p.y = 0.0
 	_click_ground(p, NAV_GROUND)
 
@@ -17651,6 +17655,21 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 ## 复用已有几何/道具: 残墙/货箱/篝火石圈/枯树/岩石, 灰绿锈蚀, 青橙灯克制。
 ## 环境线索只埋不解释 (刻痕石/旧路牌), 不剧透。
 func _m2_wilderness() -> void:
+	# 地图边界可见化: 残桩+霓虹警戒线+碰撞与 nav 同界, 不做无反馈空气墙
+	for bx in range(-18, 19, 3):
+		for bz in [-19.6, 14.6]:
+			_add_cyl(_batch("vc"), 0.05, 0.07, 1.1, Vector3(bx, 0.55, bz),
+				COL.wood_dark, 6, Vector3(0.06, 0, 0.04))
+			_add_sphere(_batch("neon"), 0.05, Vector3(bx, 1.14, bz), COL.neon_red, 6)
+	for bz2 in range(-18, 15, 3):
+		for bx2 in [-18.6, 18.6]:
+			_add_cyl(_batch("vc"), 0.05, 0.07, 1.1, Vector3(bx2, 0.55, bz2),
+				COL.wood_dark, 6, Vector3(0.04, 0, 0.06))
+			_add_sphere(_batch("neon"), 0.05, Vector3(bx2, 1.14, bz2), COL.neon_red, 6)
+	_nav_solid(0, -19.7, 19.0, 0.25, 0.0, 0.0, 1.2)
+	_nav_solid(0, 14.7, 19.0, 0.25, 0.0, 0.0, 1.2)
+	_nav_solid(-18.7, -2.5, 0.25, 17.5, 0.0, 0.0, 1.2)
+	_nav_solid(18.7, -2.5, 0.25, 17.5, 0.0, 0.0, 1.2)
 	# M2C 场景: 托姆武器架/甲架 (装备交易可视锚点, 复用几何)
 	_nav_solid(-7.8, -8.8, 0.9, 0.35, 0.0, 0.0, 1.5)
 	for i in 4:
@@ -17822,7 +17841,7 @@ func _m2_demo(delta: float) -> void:
 			"0.5x resumes queued order", str(player.global_position))
 		_set_game_speed(2, false)
 		# 出城战斗: 传送到营地外围 (走城门路径已由 nav 覆盖, 此处验战斗)
-		player.global_position = Vector3(4.2, 0, -14.2)
+		player.global_position = Vector3(0, 0, -8.0) # 城内出发
 		player.state = "idle"
 		player.hp = player.hp_max
 		var fabio := _m2_npc("fabio")
@@ -19899,7 +19918,7 @@ func _m2b_demo(delta: float) -> void:
 		player.state = "idle"
 		player.hp = player.hp_max
 		var fabio3 := _m2_npc("fabio")
-		(fabio3["f"] as Fighter).global_position = Vector3(3.4, 0, -13.4)
+		(fabio3["f"] as Fighter).global_position = Vector3(1.2, 0, -7.2)
 		(fabio3["f"] as Fighter).hp = (fabio3["f"] as Fighter).hp_max
 		(_m2_npc("zak")["f"] as Fighter).global_position = Vector3(6.8, 0, -15.6)
 		(_m2_npc("milo")["f"] as Fighter).global_position = Vector3(8.6, 0, -14.4)
@@ -19927,18 +19946,39 @@ func _m2b_demo(delta: float) -> void:
 		_m2b_assert(player.style == 1 and (fabio3["f"] as Fighter).style == 1,
 			"squad stance counter")
 		_m2b_set_stance(0)
-		_m2b_click_enemy(_m2_npc("zak"))
+		m1_panel.visible = false
+		_shot("gate-inside.png")
+		_click_ground(Vector3(4.5, 0, -15.0), NAV_GROUND) # 全队穿城门出城
+		m2b_demo_phase = 15
 		m2b_gif_i = 0
 		m2b_gif_t = 0.0
 		m2b_demo_wait = t
+	elif m2b_demo_phase == 15:
+		m2b_gif_t += maxf(delta, m2_real_dt)
+		if m2b_gif_t > 0.35 and m2b_gif_i < 48:
+			m2b_gif_t = 0.0
+			var img0 := get_viewport().get_texture().get_image()
+			img0.save_png(capture_dir + "/gate-gif-%03d.png" % m2b_gif_i)
+			m2b_gif_i += 1
+		if t > m2b_demo_wait + 5.0:
+			m2b_demo_phase = 10
+			_shot("gate-outside.png")
+			_m2b_assert(player.global_position.z < -13.0, "squad exited gate",
+				str(player.global_position))
+			_m2b_assert((_m2_npc("fabio")["f"] as Fighter).global_position.z < -12.5,
+				"companion exited gate",
+				str((_m2_npc("fabio")["f"] as Fighter).global_position))
+			m2b_sel = _m2b_squad_ids()
+			_m2b_click_enemy(_m2_npc("zak"))
+			m2b_demo_wait = t
 	elif m2b_demo_phase == 10:
 		m2b_gif_t += maxf(delta, m2_real_dt)
-		if m2b_gif_t > 0.14 and m2b_gif_i < 32:
+		if m2b_gif_t > 0.35 and m2b_gif_i < 96:
 			m2b_gif_t = 0.0
 			var img := get_viewport().get_texture().get_image()
-			img.save_png(capture_dir + "/m2b-gif-%03d.png" % m2b_gif_i)
+			img.save_png(capture_dir + "/gate-gif-%03d.png" % m2b_gif_i)
 			m2b_gif_i += 1
-		if t > m2b_demo_wait + 7.0:
+		if t > m2b_demo_wait + 5.0:
 			m2b_demo_phase = 11
 			_shot("m2b-combat.png")
 			var zak := _m2_npc("zak")
@@ -19977,9 +20017,31 @@ func _m2b_demo(delta: float) -> void:
 			m1.bandage = int(m1.bandage) + 2
 			_m2_bandage_npc(fabio4)
 			_m2b_assert(ff.state != "dead" and ff.hp > 0.0, "bandage rescue FABIO")
-			_m2b_open_team()
+			_m2b_assert(player.global_position.z < -12.5, "combat outside gate not pulled back",
+				str(player.global_position))
+			for e2 in m2_npcs:
+				e2["aggro"] = false
+				_m2_leave_combat(e2)
+			player.state = "idle"
+			player.opponent = null
+			m2b_sel = _m2b_squad_ids()
+			_click_ground(Vector3(0, 0, -8.0), NAV_GROUND) # 全队返回城内
 			m2b_demo_wait = t
-	elif m2b_demo_phase == 11 and t > m2b_demo_wait + 1.2:
+	elif m2b_demo_phase == 11:
+		m2b_gif_t += maxf(delta, m2_real_dt)
+		if m2b_gif_t > 0.35 and m2b_gif_i < 140:
+			m2b_gif_t = 0.0
+			var img2 := get_viewport().get_texture().get_image()
+			img2.save_png(capture_dir + "/gate-gif-%03d.png" % m2b_gif_i)
+			m2b_gif_i += 1
+		if t > m2b_demo_wait + 6.0:
+			_m2b_assert(player.global_position.z > -12.5, "squad returned inside gate",
+				str(player.global_position))
+			_shot("gate-returned.png")
+			_m2b_open_team()
+			m2b_demo_phase = 16
+			m2b_demo_wait = t
+	elif m2b_demo_phase == 16 and t > m2b_demo_wait + 1.2:
 		m2b_demo_phase = 12
 		_shot("m2b-team.png")
 		m1_panel.visible = false
