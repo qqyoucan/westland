@@ -33,7 +33,7 @@ var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var cam_target := Vector3.ZERO
-var cam_dist := 12.8 # 斜俯视47°+人物真实比例适当放大屏幕占比
+var cam_dist := 12.8 # 正式版固定45°正交(辐射1/2式), 此值只控制正交视高缩放
 var cam_dist_cur := 12.8
 var cam_yaw := 0.0
 var touches := {} # index -> Vector2（双指捏合缩放）
@@ -41,9 +41,9 @@ var pinch_prev := 0.0
 var pinching := false
 var touch_down_pos := Vector2.ZERO
 var touch_down_t := 0.0
-const CAM_DIST_MIN := 7.0 # 最近不穿地/不贴脸，47°俯角相机高约5.9m
+const CAM_DIST_MIN := 7.0 # 正交最近视高约5.4m
 const CAM_DIST_MAX := 24.0 # 最远仍看得清人物与交战区
-var time_of_day := 0.765 # 19:05 黄昏入夜：霓虹市集开灯（参考图夜色）
+var time_of_day := 0.80 # 19:12 赛博霓虹雨夜开局（昼夜循环保留, 夜里雨势最强）
 var tod_target := -1.0
 var elapsed := 0.0
 var demo := false
@@ -301,7 +301,9 @@ var balance_tier := 2
 var carry_audit_tip_min := {} # weapon -> 收纳时刃尖/杆尾最低高度（不触地审计）
 var carry_audit_draws := 0
 var carry_audit_sheathes := 0
-var cam_pitch_override := -1.0 # 演示机位俯角覆盖（弧度，-1=正常47°）
+var cam_pitch_override := -1.0 # 非正式演示机位俯角覆盖（正式版恒45°正交）
+var rain_particles: CPUParticles3D # 赛博霓虹雨夜: 跟随镜头焦点的斜雨丝
+var rain_splash: CPUParticles3D # 地面溅水微粒
 var cam_focus_override := Vector3.INF # 演示相机焦点覆盖（手部特写贴拳）
 # 腿可见性/跑步审计（Hao 判腿消失/跑步坐姿后新增连续审计）
 var leg_audit_samples := 0
@@ -1309,6 +1311,7 @@ func _ready() -> void:
 	m2m_demo = "--m2m-demo" in args
 	gate_demo = "--gate-demo" in args
 	hud_demo = "--hud-demo" in args
+	rain_demo = "--rain-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
@@ -1323,8 +1326,8 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo
-	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo # 正式世界验收 demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo
+	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo # 正式世界验收 demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -1341,6 +1344,8 @@ func _ready() -> void:
 	_build_audio()
 	_build_environment()
 	_build_town()
+	if formal:
+		_build_rain() # 雨夜粒子(正式版; 非正式小样保持原光照对照)
 	_nav_build() # Issue #1 分层 navmesh + 物理 raycast 碰撞体 (城镇建成后)
 	player = _make_fighter(true, "YH", Color(0.15, 0.23, 0.30), Color(0.16, 0.14, 0.12), COL.skin)
 	player.team = 0
@@ -1700,6 +1705,10 @@ func _apply_quality(q: int, announce: bool) -> void:
 				ember_particles.emitting = true
 			if fire_particles:
 				fire_particles.amount = 16
+	if rain_particles:
+		rain_particles.set_meta("base_amount", [380, 700, 950][quality])
+	if rain_splash:
+		rain_splash.set_meta("base_amount", [90, 170, 240][quality])
 	for nl in neon_lights:
 		(nl as OmniLight3D).visible = quality >= 1
 	env.glow_enabled = quality >= 1 # 霓虹辉光保留; 卡顿靠动态分辨率降缩放兜底
@@ -1767,9 +1776,16 @@ func _build_environment() -> void:
 	add_child(sun)
 
 	camera = Camera3D.new()
-	camera.fov = 42.0
-	camera.near = 0.3
-	camera.far = 130.0
+	if formal: # 辐射1/2式固定45°正交: 无透视变形, 缩放只改视高
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		camera.size = 9.8
+		camera.near = 0.05
+		camera.far = 180.0
+	else:
+		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		camera.fov = 42.0
+		camera.near = 0.3
+		camera.far = 130.0
 	add_child(camera)
 
 func _advance_tod(delta: float) -> void:
@@ -1795,32 +1811,32 @@ func _refresh_sun() -> void:
 	sun.light_energy = lerpf(0.95, 2.9, day) # 白天强方向光压惨白, 阴影面靠低环境拉开层次 # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
 	sun.light_color = Color(0.55, 0.68, 1.0).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
 	# Hao 追加: 夜晚偏蓝调不死黑 (天空/地平线/环境/雾全蓝移抬亮)
-	sky_mat.sky_top_color = Color(0.045, 0.085, 0.17).lerp(Color(0.10, 0.22, 0.30), day) # 白天深青灰天, 不惨白.lerp(Color(0.24, 0.25, 0.34), dusk * 0.7)
-	sky_mat.sky_horizon_color = Color(0.10, 0.16, 0.27).lerp(Color(0.30, 0.38, 0.34), day).lerp(Color(0.72, 0.40, 0.23), dusk)
+	sky_mat.sky_top_color = Color(0.012, 0.028, 0.085).lerp(Color(0.10, 0.22, 0.30), day) # 雨夜深靛蓝天, 霓虹压过天光
+	sky_mat.sky_horizon_color = Color(0.075, 0.10, 0.20).lerp(Color(0.30, 0.38, 0.34), day).lerp(Color(0.55, 0.28, 0.30), dusk) # 地平线紫红霓虹雾
 	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.12).lerp(Color(0.30, 0.24, 0.18), day)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.18)
-	env.ambient_light_color = Color(0.42, 0.54, 0.80).lerp(Color(0.36, 0.44, 0.40), day).lerp(Color(0.66, 0.46, 0.32), dusk * 0.75)
-	env.ambient_light_energy = lerpf(1.65, 0.40, day) # 白天环境光减半: 光影层次出来, 不再惨白平光
+	env.ambient_light_color = Color(0.45, 0.51, 0.71).lerp(Color(0.36, 0.44, 0.40), day).lerp(Color(0.58, 0.38, 0.42), dusk * 0.75)
+	env.ambient_light_energy = lerpf(1.95, 0.40, day) # 雨夜压环境光, 让招牌/水洼倒影成为光源感
 	if env.fog_enabled:
 		# 夜雾蓝调 HAZY: 密度略升+雾光增亮, 霓虹在雾里泛射而不是硬点
-		env.fog_light_color = Color(0.11, 0.17, 0.29).lerp(Color(0.26, 0.34, 0.32), day).lerp(Color(0.60, 0.35, 0.23), dusk)
-		env.fog_density = lerpf(0.0095, 0.0028, day)
+		env.fog_light_color = Color(0.05, 0.09, 0.19).lerp(Color(0.26, 0.34, 0.32), day).lerp(Color(0.50, 0.27, 0.30), dusk)
+		env.fog_density = lerpf(0.0052, 0.0028, day) # 雨雾(正交机位远, 密度须低否则全屏压黑)
 		env.fog_light_energy = lerpf(1.05, 0.7, day)
 	# 夜晚辉光增强 (HAZY 泛射), 白天收回防糊
-	env.adjustment_brightness = lerpf(1.14, 0.94, day) # 夜里抬曝光不死黑
-	env.adjustment_contrast = lerpf(0.98, 1.24, day)
-	env.adjustment_saturation = lerpf(0.85, 0.82, day) # 白天饱和回升去惨白, 夜霓虹更艳
-	env.glow_intensity = lerpf(0.62, 0.32, day)
-	env.glow_strength = lerpf(1.05, 0.60, day)
-	env.glow_bloom = lerpf(0.18, 0.08, day)
+	env.adjustment_brightness = lerpf(1.14, 0.94, day) # 雨夜不过曝, 黑位留给霓虹
+	env.adjustment_contrast = lerpf(1.08, 1.24, day)
+	env.adjustment_saturation = lerpf(0.97, 0.82, day) # 雨夜霓虹饱和拉满, 白天仍低饱和废土
+	env.glow_intensity = lerpf(0.85, 0.32, day)
+	env.glow_strength = lerpf(1.08, 0.60, day)
+	env.glow_bloom = lerpf(0.15, 0.08, day)
 	sun.shadow_opacity = lerpf(0.55, 0.92, day) # 白天影子压深, 光影到位
 	lamp_factor = clampf(night + dusk * 0.85, 0.0, 1.0)
 	for nl in neon_lights: # 霓虹动态灯随夜幕增亮, 白天近熄
 		var ol := nl as OmniLight3D
-		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.15 + 1.05 * lamp_factor)
-	win_mat.emission_energy_multiplier = 0.15 + 2.3 * lamp_factor
+		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.15 + 1.55 * lamp_factor) # 雨夜霓虹灯真照亮湿街
+	win_mat.emission_energy_multiplier = 0.15 + 3.1 * lamp_factor
 	if mat_neon: # 霓虹描边/招牌夜里提亮过辉光阈值, HAZY 泛射
-		var nb := 0.82 + 1.05 * lamp_factor
+		var nb := 0.85 + 1.55 * lamp_factor
 		mat_neon.albedo_color = Color(nb, nb, nb)
 	for g in glow_sprites:
 		var sp := g["node"] as Sprite3D
@@ -1834,6 +1850,62 @@ func _refresh_sun() -> void:
 		if mins != clock_cache:
 			clock_cache = mins
 			clock_label.text = "%02d:%02d" % [mins / 60, mins % 60]
+
+
+## 赛博霓虹雨夜: 斜雨丝(CPU粒子, 世界坐标模拟跟随焦点)+地面溅水。
+## 数量随画质档, 密度随夜幕(lamp_factor); 白天细雨不抢废土低饱和。
+func _build_rain() -> void:
+	rain_particles = CPUParticles3D.new()
+	rain_particles.amount = 700
+	rain_particles.lifetime = 0.72
+	rain_particles.local_coords = false
+	rain_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain_particles.emission_box_extents = Vector3(19.0, 0.5, 17.0)
+	rain_particles.direction = Vector3(0.14, -1.0, 0.05) # 斜雨, 固定风向
+	rain_particles.spread = 1.5
+	rain_particles.gravity = Vector3.ZERO
+	rain_particles.initial_velocity_min = 17.0
+	rain_particles.initial_velocity_max = 21.0
+	rain_particles.scale_amount_min = 0.8
+	rain_particles.scale_amount_max = 1.25
+	var rm := BoxMesh.new()
+	rm.size = Vector3(0.012, 0.62, 0.012) # 雨丝: 细长条, 正交45°下可读不糊屏
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.albedo_color = Color(0.62, 0.82, 1.0, 0.38) # 冷青雨丝吃霓虹雾色
+	rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	rm.material = rmat
+	rain_particles.mesh = rm
+	rain_particles.position = Vector3(0, 13.0, 24.0)
+	add_child(rain_particles)
+	rain_splash = CPUParticles3D.new()
+	rain_splash.amount = 170
+	rain_splash.lifetime = 0.38
+	rain_splash.local_coords = false
+	rain_splash.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain_splash.emission_box_extents = Vector3(17.0, 0.05, 15.0)
+	rain_splash.direction = Vector3(0, 1, 0)
+	rain_splash.spread = 38.0
+	rain_splash.gravity = Vector3(0, -5.5, 0)
+	rain_splash.initial_velocity_min = 0.7
+	rain_splash.initial_velocity_max = 1.5
+	rain_splash.scale_amount_min = 0.6
+	rain_splash.scale_amount_max = 1.1
+	var sm := SphereMesh.new()
+	sm.radius = 0.035
+	sm.height = 0.07
+	sm.radial_segments = 6
+	sm.rings = 3
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.albedo_color = Color(0.75, 0.90, 1.0, 0.55)
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	sm.material = smat
+	rain_splash.mesh = sm
+	rain_splash.position = Vector3(0, 0.06, 24.0)
+	add_child(rain_splash)
 
 # ---------------------------------------------------------------- 城镇（静态合批）
 func _ground_texture() -> ImageTexture:
@@ -1853,7 +1925,7 @@ func _ground_texture() -> ImageTexture:
 
 func _build_town() -> void:
 	# 地面
-	var gm := _pbr_mat("worn_asphalt", Vector2(17, 17), Color(0.80, 0.79, 0.82)) # 蓝灰提亮, 夜里不死黑 # Issue #8 地面 PBR
+	var gm := _pbr_mat("worn_asphalt", Vector2(17, 17), Color(1.02, 1.0, 1.04)) # 雨夜湿沥青提亮, 地面可读不死黑 # 蓝灰提亮, 夜里不死黑 # Issue #8 地面 PBR
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(120, 120)
 	var ground_inst := mi(ground, gm, self, Vector3(0, 0, 0))
@@ -1887,9 +1959,17 @@ func _build_town() -> void:
 			Vector3(-PI / 2, 0, 0.9), Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
 	_ground_tex_quad("ground_sand.jpg", Vector2(80.0, 22.0) if formal else Vector2(38.0, 8.0), Vector3(0, 0.015, -37.0) if formal else Vector3(0, 0.015, -16.2),
 		Vector3(-PI / 2, 0, 0), Color(0.88, 0.82, 0.72), Vector2(16, 4) if formal else Vector2(8, 2)) # 城外荒野带
-	for pp in [[-2.2, 6.8, COL.neon_cyan], [3.4, -3.6, COL.neon_red], [-4.6, -2.4, COL.neon_amber], [5.8, 5.4, COL.neon_cyan]]:
+	var puddles := [[-2.2, 6.8, COL.neon_cyan], [3.4, -3.6, COL.neon_red], [-4.6, -2.4, COL.neon_amber], [5.8, 5.4, COL.neon_cyan]]
+	if formal: # 雨夜湿街: 主街/横街/市场/北门沿线拉长霓虹倒影(辐射式暗街+赛博招牌反光)
+		puddles += [[-1.8, 20.0, COL.neon_pink], [2.0, 15.5, COL.neon_cyan], [-2.4, 11.0, COL.neon_red],
+			[1.6, 2.0, COL.neon_amber], [-1.5, -6.5, COL.neon_cyan], [2.2, -12.0, COL.neon_pink],
+			[-2.0, -18.5, COL.neon_amber], [1.4, -23.5, COL.neon_red], [-7.5, 14.5, COL.neon_cyan],
+			[-8.0, 5.0, COL.neon_amber], [7.0, 5.2, COL.neon_pink], [9.5, -8.0, COL.neon_amber],
+			[-9.5, -8.0, COL.neon_cyan], [0.5, -30.0, COL.neon_red]]
+	for pp in puddles:
 		_batch("pool").add(_unit_plane(), _xf(Vector3(pp[0], 0.06, pp[1]), Vector3.ZERO,
-			Vector3(1.5, 1, 0.9)), Color(pp[2].r, pp[2].g, pp[2].b, 0.20)) # 水洼霓虹倒影
+			Vector3(1.05, 1, 2.0) if formal else Vector3(1.5, 1, 0.9)),
+			Color(pp[2].r, pp[2].g, pp[2].b, 0.15 if formal else 0.20)) # 水洼霓虹倒影
 	# 远山与废墟（远景批，不投阴影）
 	var mount_c := Color(0.14, 0.16, 0.20)
 	for i in 7:
@@ -4130,6 +4210,9 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 		_bx(walls["front"], "wood", Vector3(0.14, 2.4, 0.36), Vector3(sx * 0.97, 1.2, hz), Color(0.9, 0.85, 0.8))
 	_bx(walls["front"], "wood", Vector3(0.85, 2.25, 0.07), Vector3(1.35, 1.13, hz - 0.25), Color(0.8, 0.75, 0.7), Vector3(0, 0.5, 0))
 	_b_sign(walls["front"], sign_text, Vector3(0, 3.05, hz + 0.28), 3.4, 0.62, neon, "neon_cyan")
+	for sx2 in [-1.0, 1.0]: # 雨夜竖霓虹管: 招牌朝街侧面不可见时, 街口仍有霓虹轮廓
+		_bx(walls["front"], "neon_cyan", Vector3(0.09, h - 0.35, 0.09),
+			Vector3(sx2 * (hx - 0.18), h / 2, hz + 0.24), neon)
 	# 室内家具(keep, 永不透明): 服务柜台靠后墙, 中部宽走道
 	if kind in ["tavern", "clinic"]:
 		_bx(keep, "wood", Vector3(7.2, 1.08, 0.8), Vector3(0, 0.54, -hz + 1.35), Color(0.9, 0.85, 0.8))
@@ -9907,8 +9990,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_click(mb.position)
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if mm.button_mask & MOUSE_BUTTON_MASK_RIGHT:
-			cam_yaw -= mm.relative.x * 0.006
+		if mm.button_mask & MOUSE_BUTTON_MASK_RIGHT and not formal:
+			cam_yaw -= mm.relative.x * 0.006 # 正式版固定方位, 不旋转
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
@@ -11976,8 +12059,8 @@ func _process(delta: float) -> void:
 	else:
 		hitstop_until_msec = 0
 		Engine.time_scale = base_scale
-	if camera:
-		camera.fov = 42.0 # 固定 FOV，不做电影推近
+	if camera and not formal:
+		camera.fov = 42.0 # 非正式小样固定 FOV; 正式版正交视高在相机段更新
 	elapsed += delta
 	frame_count += 1
 	if elapsed > 1.0:
@@ -12057,13 +12140,18 @@ func _process(delta: float) -> void:
 	var aspect := vp_size.x / maxf(vp_size.y, 1.0)
 	var want_dist := cam_override_dist if cam_override_dist > 0.0 \
 		else (cam_dist * 0.75 if player.state == "combat" else cam_dist)
-	var eff_yaw := cam_yaw
-	var pitch := cam_pitch_override if cam_pitch_override > 0.0 else deg_to_rad(47.0) # 固定正常机位；演示可覆盖俯角看侧面步态
+	var eff_yaw := 0.0 if formal else cam_yaw # 正式版固定方位(南向北看主街)
+	var pitch := deg_to_rad(45.0) if formal else (cam_pitch_override if cam_pitch_override > 0.0 else deg_to_rad(47.0))
 	var dist_rate := 3.2
 	cam_dist_cur = lerpf(cam_dist_cur, want_dist, clampf(rdelta * dist_rate, 0.0, 1.0))
 	var dist := cam_dist_cur * clampf(1.25 / aspect, 1.0, 1.85)
-	var offset := Vector3(sin(eff_yaw) * cos(pitch), sin(pitch), cos(eff_yaw) * cos(pitch)) * dist
-	camera.position = cam_target + offset + Vector3(0, 0.8, 0)
+	if formal: # 正交: cam_dist只映射视高(与旧透视42°同框), 机位拉远防近裁建筑
+		camera.size = dist * 0.92 # 正交无透视扩张, 视高放大才看得到两侧招牌(辐射式宽视野)
+		var look_pt := cam_target + Vector3(0, 0.9, 0)
+		camera.position = look_pt + Vector3(0, sin(pitch), cos(pitch)) * maxf(dist, 22.0)
+	else:
+		var offset := Vector3(sin(eff_yaw) * cos(pitch), sin(pitch), cos(eff_yaw) * cos(pitch)) * dist
+		camera.position = cam_target + offset + Vector3(0, 0.8, 0)
 	if shake_t > 0.0:
 		shake_t -= delta
 		var k := shake_amp * clampf(shake_t / 0.22, 0.0, 1.0)
@@ -12072,6 +12160,18 @@ func _process(delta: float) -> void:
 		if shake_t <= 0.0:
 			shake_amp = 0.0
 	camera.look_at(cam_target + Vector3(0, 0.0 if cam_focus_override != Vector3.INF else 0.9, 0), Vector3.UP)
+	if rain_particles: # 雨幕跟随焦点(世界坐标模拟, 移动不拖雨), 夜里最密白天细雨
+		rain_particles.position = cam_target + Vector3(0, 13.0, 0)
+		var rain_want := int(float(rain_particles.get_meta("base_amount", 700)) * (0.30 + 0.70 * lamp_factor))
+		if absi(rain_particles.amount - rain_want) > 60: # CPU粒子无amount_ratio, 分档改amount防每帧重分配
+			rain_particles.amount = rain_want
+		rain_particles.visible = true
+	if rain_splash:
+		rain_splash.position = cam_target + Vector3(0, 0.06, 0)
+		var splash_want := int(float(rain_splash.get_meta("base_amount", 170)) * (0.25 + 0.75 * lamp_factor))
+		if absi(rain_splash.amount - splash_want) > 30:
+			rain_splash.amount = splash_want
+		rain_splash.visible = lamp_factor > 0.05
 	# 血条朝向相机 + 假阴影贴地 (远处非战斗者1/3帧更新)
 	var bar_frame := Engine.get_process_frames()
 	for fi in fighters.size():
@@ -12220,7 +12320,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if hud_demo:
+		if rain_demo:
+			_rain_demo(delta)
+		elif hud_demo:
 			_hud_demo(delta)
 		elif gate_demo:
 			_gate_demo(delta)
@@ -18509,7 +18611,7 @@ func _m2_new_game() -> void:
 	m2_owned = [2]
 	kills = 0
 	prof_xp = [0, 0, 0, 0, 0, 0]
-	time_of_day = 0.34
+	time_of_day = 0.80 # 第一天19:12雨夜开局: 霓虹招牌+湿街倒影即第一印象
 	tod_target = -1.0
 	_m2_setup_player()
 	player.state = "idle"
@@ -18553,7 +18655,7 @@ func _m2_new_game() -> void:
 	_refresh_sun()
 	_m1_refresh()
 	m2_started = true
-	_banner("第一天清晨 · FABIO:「先去酒馆找玛拉问活计」")
+	_banner("第一天雨夜 · FABIO:「先去酒馆找玛拉问活计」")
 
 func _as_dict(v: Variant) -> Dictionary:
 	return v if v is Dictionary else {}
@@ -18883,6 +18985,76 @@ func _gb_keep_visible(id: String) -> bool:
 		if str(g["id"]) == id:
 			return (g["keep"] as Node3D).visible
 	return false
+
+
+# ---------------------------------------------------------------- M2T 雨夜/正交验收
+## --rain-demo: 只用按钮+点地从出生广场走主街到酒馆/诊所招牌前,
+## 断言固定45°正交/固定方位/雨粒子/雨夜开局, 三张实际运行截图。
+var rain_demo := false
+var rain_t := 0.0
+var rain_phase := -1
+var rain_wait := 0.0
+var rain_tap_t := 0.0
+var rain_fail := 0
+
+func _rain_assert(cond: bool, name: String, detail := "") -> void:
+	print("[rain] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		rain_fail += 1
+
+func _rain_demo(delta: float) -> void:
+	rain_t += maxf(delta, m2_real_dt)
+	var t := rain_t
+	match rain_phase:
+		-1:
+			if t > 0.8:
+				_rain_assert(_gb_press("新游戏"), "press new game")
+				rain_phase = 0
+				rain_wait = t
+		0:
+			if t > rain_wait + 1.6:
+				_shot("m2t-rain-spawn.png")
+				_rain_assert(camera.projection == Camera3D.PROJECTION_ORTHOGONAL,
+					"orthographic camera", str(camera.projection))
+				_rain_assert(absf(rad_to_deg(camera.rotation.x) + 45.0) < 1.5,
+					"fixed 45deg pitch", str(rad_to_deg(camera.rotation.x)))
+				_rain_assert(absf(camera.rotation.y) < 0.02, "fixed azimuth",
+					str(rad_to_deg(camera.rotation.y)))
+				_rain_assert(rain_particles != null and rain_particles.visible
+					and rain_particles.amount >= 380, "rain particles on",
+					str(rain_particles.amount if rain_particles else 0))
+				_rain_assert(time_of_day > 0.72 and time_of_day < 0.92,
+					"rain night opening", str(time_of_day))
+				rain_phase = 1
+				rain_wait = t
+				rain_tap_t = 0.0
+		1: # 点地走主街向北到市场/居民楼段
+			if player.global_position.z < 9.0:
+				_shot("m2t-rain-street.png")
+				rain_phase = 2
+				rain_wait = t
+				rain_tap_t = 0.0
+			elif t - rain_wait > 45.0:
+				_rain_assert(false, "walk main street timeout", str(player.global_position))
+				rain_phase = 2
+				rain_wait = t
+			elif t - rain_tap_t > 1.6:
+				rain_tap_t = t
+				_gb_tap_world(Vector3(0, 0, 6))
+		2: # 继续到酒馆/诊所招牌段
+			if player.global_position.z < -7.5:
+				_shot("m2t-rain-signs.png")
+				_rain_assert(absf(rad_to_deg(camera.rotation.x) + 45.0) < 1.5,
+					"pitch still 45 after walk", str(rad_to_deg(camera.rotation.x)))
+				print("[rain] DONE fail=", rain_fail)
+				get_tree().quit(1 if rain_fail > 0 else 0)
+			elif t - rain_wait > 45.0:
+				_rain_assert(false, "walk to signs timeout", str(player.global_position))
+				print("[rain] DONE fail=", rain_fail)
+				get_tree().quit(1)
+			elif t - rain_tap_t > 1.6:
+				rain_tap_t = t
+				_gb_tap_world(Vector3(0, 0, -10))
 
 func _greybox_demo(delta: float) -> void:
 	gb_t += maxf(delta, m2_real_dt)
