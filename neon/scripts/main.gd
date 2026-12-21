@@ -308,16 +308,31 @@ func build_ground() -> void:
 		box(self, Vector3(-5.6 + i * 0.75, 0.028, 3.4), Vector3(0.09, 0.012, 0.36), M(Color("#3c3e44"), 0.5, 0.6), Vector3.ZERO, false)
 	cyl(self, Vector3(3.8, 0.015, 2.6), 0.42, 0.03, dark)
 	cyl(self, Vector3(3.8, 0.033, 2.6), 0.34, 0.012, M(Color("#33353b"), 0.5, 0.6))
-	# 水洼 + 霓虹湿反光 (假反射: 拉长光晕片朝镜头方向)
-	var puddle := M(Color(0.16, 0.22, 0.30), 0.14, 0.65)
-	for p in [Vector3(2.2, 0.012, 0.4), Vector3(-3.4, 0.012, 1.6), Vector3(5.6, 0.012, -2.8), Vector3(-6.2, 0.012, -1.2)]:
-		var d := cyl(self, p, rng.randf_range(0.7, 1.05), 0.02, puddle)
-		d.scale.z = 0.62
-	glow_flat(self, Vector3(2.35, 0.03, 0.75), Vector2(0.55, 2.3), Color(0.25, 0.85, 0.9), 0.34, 0.0)
-	glow_flat(self, Vector3(-3.3, 0.03, 1.95), Vector2(0.5, 2.0), Color(0.95, 0.35, 0.45), 0.30, 0.0)
-	glow_flat(self, Vector3(5.7, 0.03, -2.4), Vector2(0.5, 1.9), Color(0.3, 0.9, 0.85), 0.30, 0.0)
-	for sp in [Vector3(-1.8, 0.018, 3.9), Vector3(4.6, 0.018, 1.8), Vector3(-6.4, 0.018, -2.6), Vector3(1.2, 0.018, -3.2)]:
-		quad(self, sp, Vector2(2.6, 1.9), M(Color(0.04, 0.035, 0.03), 1.0, 0.0, Color(0, 0, 0), 0.0, "glow.png", Vector2.ONE, 0.42), Vector3(-PI / 2.0, 0, 0.4))
+	# 路沿: 北侧摊前与西侧两条, 打断广场边缘
+	var curb := M(Color("#55504a"), 0.95, 0.0, Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(8, 0.4))
+	box(self, Vector3(-1.2, 0.055, -3.82), Vector3(15.5, 0.11, 0.34), curb, Vector3.ZERO, false)
+	box(self, Vector3(-7.55, 0.055, 0.4), Vector3(0.34, 0.11, 9.5), curb, Vector3.ZERO, false)
+	for i in range(16):
+		box(self, Vector3(-8.6 + i * 0.98, 0.115, -3.82), Vector3(0.05, 0.012, 0.30), M(Color("#38342f"), 0.95), Vector3.ZERO, false)
+	# 北侧排水沟 (摊前) + 格栅
+	box(self, Vector3(-1.2, 0.014, -3.38), Vector3(15.0, 0.028, 0.34), dark, Vector3.ZERO, false)
+	for i in range(20):
+		box(self, Vector3(-8.4 + i * 0.76, 0.032, -3.38), Vector3(0.08, 0.012, 0.28), M(Color("#3c3e44"), 0.5, 0.6), Vector3.ZERO, false)
+	# 破损地面: 翘起/缺角石板 + 裂缝线 + 污渍, 打散方砖网格 (全平贴, 中央空地不堆道具)
+	for i in range(13):
+		var bp := Vector3(rng.randf_range(-9.0, 9.0), 0.016, rng.randf_range(-3.1, 5.2))
+		var bc: Color = [Color(0.82, 0.76, 0.66), Color(0.72, 0.67, 0.58), Color(0.88, 0.82, 0.72)][rng.randi_range(0, 2)]
+		box(self, bp, Vector3(rng.randf_range(0.55, 1.05), 0.03, rng.randf_range(0.45, 0.85)),
+			M(bc, 0.94, 0.0, Color(0, 0, 0), 0.0, "slabs.png", Vector2(0.7, 0.7)),
+			Vector3(rng.randf_range(-0.02, 0.02), rng.randf_range(0, PI), rng.randf_range(-0.02, 0.02)), false)
+	for i in range(18):
+		var cp := Vector3(rng.randf_range(-9.2, 9.2), 0.022, rng.randf_range(-3.2, 5.4))
+		box(self, cp, Vector3(rng.randf_range(0.3, 0.9), 0.012, 0.022),
+			M(Color("#37312a"), 1.0), Vector3(0, rng.randf_range(0, PI), 0), false)
+	for i in range(4):
+		var dp := Vector3(rng.randf_range(-8.5, 8.5), 0.014, rng.randf_range(-3.0, 5.0))
+		box(self, dp, Vector3(rng.randf_range(0.35, 0.7), 0.026, rng.randf_range(0.35, 0.7)),
+			M(Color("#453e34"), 1.0), Vector3(0, rng.randf_range(0, PI), 0), false)
 	# 地面散落: 纸屑/碎砖小块
 	for i in range(46):
 		var p := Vector3(rng.randf_range(-9.5, 9.5), 0.02, rng.randf_range(-6.5, 5.5))
@@ -351,10 +366,10 @@ func building(pos: Vector3, size: Vector3, rot_y: float, tint: Color, floors: in
 			var wx := -size.x * 0.5 + 0.85 + ci * 1.35
 			var roll := rng.randf()
 			var wm: Material
-			if roll < 0.42:
-				wm = M(Color("#3a2c1c"), 0.4, 0.0, Color(1.0, 0.62, 0.30), rng.randf_range(0.7, 1.5))
-			elif roll < 0.55:
-				wm = M(Color("#1c2a30"), 0.4, 0.0, Color(0.45, 0.75, 0.85), 0.55)
+			if roll < 0.12:
+				wm = M(Color("#2e2418"), 0.4, 0.0, Color(1.0, 0.62, 0.30), rng.randf_range(0.16, 0.40))
+			elif roll < 0.17:
+				wm = M(Color("#162026"), 0.4, 0.0, Color(0.45, 0.75, 0.85), 0.28)
 			else:
 				wm = M(Color("#14181e"), 0.35, 0.3)
 			box(b, Vector3(wx, wy, size.z * 0.5 + 0.03), Vector3(0.78, 1.05, 0.06), frame, Vector3.ZERO, false)
@@ -450,7 +465,7 @@ func stall(pos: Vector3, rot_y: float, awn_tex: String, sign_text: String, sign_
 			Vector3(1.25, 0.75, 1.0)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# 暖光池 + 点光
 	glow_flat(s, Vector3(0, 0.035, 1.15), Vector2(3.6, 2.6), Color(1.0, 0.62, 0.30), 0.30)
-	omni(s, Vector3(0, 2.0, 0.75), Color(1.0, 0.66, 0.36), 1.15, 5.2)
+	omni(s, Vector3(0, 2.0, 0.75), Color(1.0, 0.66, 0.36), 1.45, 5.6)
 	return s
 
 ## 竖式霓虹招牌 (参考图左侧竖牌)
@@ -482,7 +497,7 @@ func build_clinic() -> void:
 		Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(1.6, 1.1)))
 	# 磨砂玻璃橱窗 (暖白透光, 内影剪影块)
 	box(c, Vector3(-0.95, 1.35, 0.28), Vector3(2.1, 2.1, 0.06),
-		M(Color("#4a4234"), 0.35, 0.0, Color(1.0, 0.80, 0.55), 1.05), Vector3.ZERO, false)
+		M(Color("#3e3830"), 0.35, 0.0, Color(1.0, 0.80, 0.55), 0.55), Vector3.ZERO, false)
 	box(c, Vector3(-1.35, 1.05, 0.33), Vector3(0.55, 1.5, 0.03), M(Color("#2c2620"), 0.9), Vector3.ZERO, false)
 	box(c, Vector3(-0.45, 0.8, 0.33), Vector3(0.8, 0.95, 0.03), M(Color("#38302a"), 0.9), Vector3.ZERO, false)
 	for i in range(4):
@@ -491,7 +506,7 @@ func build_clinic() -> void:
 	box(c, Vector3(1.25, 1.15, 0.27), Vector3(1.15, 2.3, 0.07), M(Color("#10161a"), 0.5), Vector3.ZERO, false)
 	box(c, Vector3(1.25, 2.02, 0.32), Vector3(1.2, 0.85, 0.05),
 		M(Color(0.8, 0.8, 0.78), 0.6, 0.5, Color(0, 0, 0), 0.0, "shutter.png", Vector2(1, 0.7)), Vector3.ZERO, false)
-	glow_flat(c, Vector3(1.25, 0.04, 0.85), Vector2(1.7, 1.5), Color(0.45, 0.9, 0.85), 0.22)
+	glow_flat(c, Vector3(0.6, 0.04, 1.15), Vector2(4.2, 2.6), Color(0.35, 0.92, 0.86), 0.30)
 	# 招牌: 青十字 + 字
 	box(c, Vector3(0, 3.42, 0.18), Vector3(3.5, 0.62, 0.14), M(Color("#12181c"), 0.65))
 	var cyan := Color(0.35, 0.95, 0.90)
@@ -501,8 +516,9 @@ func build_clinic() -> void:
 		M(Color("#062a28"), 0.4, 0.0, cyan, 2.4), Vector3.ZERO, false)
 	label3d(c, "夜诊所", Vector3(0.35, 3.42, 0.30), 0.46, Color(0.75, 1.0, 0.97))
 	glow_bill(c, Vector3(-0.4, 3.42, 0.45), 2.6, cyan, 0.18)
-	omni(c, Vector3(0, 2.2, 1.1), Color(0.55, 0.9, 0.85), 0.8, 5.0)
-	omni(c, Vector3(-0.95, 1.6, 0.9), Color(1.0, 0.78, 0.52), 0.85, 4.2)
+	omni(c, Vector3(0, 2.2, 1.2), Color(0.45, 0.95, 0.88), 1.35, 6.0)
+	omni(c, Vector3(-0.95, 1.6, 0.9), Color(1.0, 0.78, 0.52), 0.45, 3.6)
+	box(c, Vector3(0, 3.02, 0.30), Vector3(3.5, 0.055, 0.04), M(Color("#062a28"), 0.4, 0.0, cyan, 2.2), Vector3.ZERO, false)
 	# 门口台阶/药箱/输液架剪影
 	box(c, Vector3(1.25, 0.07, 0.62), Vector3(1.5, 0.14, 0.7), M(Color("#4a4640"), 0.95))
 	box(c, Vector3(2.35, 0.3, 0.55), Vector3(0.55, 0.6, 0.45),
@@ -510,13 +526,25 @@ func build_clinic() -> void:
 	label3d(c, "24H", Vector3(1.25, 1.32, 0.36), 0.30, Color(0.45, 0.95, 0.9))
 
 func build_stalls_and_signs() -> void:
-	# 北侧摊列 (面朝广场)
-	stall(Vector3(-6.1, 0, -5.3), 0.06, "awn_red.png", "串 烧", Color(1.0, 0.55, 0.35),
+	# 北侧三家摊 (左侧): 高低/进深/前后错位 + 不同高台座, 不一字同高
+	var plinth := M(Color("#4c463f"), 0.95, 0.0, Color(0, 0, 0), 0.0, "embers_concrete.jpg", Vector2(2, 0.5))
+	box(self, Vector3(-6.3, 0.09, -5.0), Vector3(3.7, 0.18, 2.9), plinth, Vector3(0, 0.10, 0), false)
+	box(self, Vector3(-2.3, 0.035, -5.95), Vector3(3.2, 0.07, 2.3), plinth, Vector3(0, -0.07, 0), false)
+	box(self, Vector3(1.45, 0.06, -5.45), Vector3(3.5, 0.12, 3.3), plinth, Vector3(0, 0.04, 0), false)
+	var st1 := stall(Vector3(-6.3, 0.18, -5.0), 0.14, "awn_red.png", "串 烧", Color(1.0, 0.55, 0.35),
 		[Color("#a85a3c"), Color("#c8a24a"), Color("#7a8a4e"), Color("#b8b0a0")])
-	stall(Vector3(-2.4, 0, -5.6), -0.04, "awn_teal.png", "修 理", Color(0.45, 0.95, 0.88),
+	st1.scale = Vector3(1.10, 1.20, 1.18) # 最高最靠前
+	var st2 := stall(Vector3(-2.3, 0.07, -5.95), -0.10, "awn_teal.png", "修 理", Color(0.45, 0.95, 0.88),
 		[Color("#5c6a72"), Color("#8a7a52"), Color("#4e5e66"), Color("#9aa0a4")])
-	stall(Vector3(1.3, 0, -5.5), 0.03, "awn_mustard.png", "面 馆", Color(1.0, 0.78, 0.42),
+	st2.scale = Vector3(0.90, 0.86, 0.88) # 最矮最靠后
+	var st3 := stall(Vector3(1.45, 0.12, -5.45), 0.05, "awn_mustard.png", "面 馆", Color(1.0, 0.78, 0.42),
 		[Color("#d8cbb2"), Color("#a84e38"), Color("#7a8a4e"), Color("#c8a24a")])
+	st3.scale = Vector3(1.02, 1.04, 1.30) # 进深最大
+	# 三摊侧挂小灯/招牌高度错开, 强化层次
+	for spec in [[Vector3(-4.55, 2.95, -4.35), Color(1.0, 0.5, 0.3)], [Vector3(-0.75, 2.15, -5.15), Color(0.5, 0.9, 0.85)], [Vector3(3.15, 2.6, -4.55), Color(1.0, 0.75, 0.4)]]:
+		tube(self, spec[0] + Vector3(0, 0.55, 0), spec[0], 0.01, M(Color("#141210"), 0.9))
+		sph(self, spec[0] + Vector3(0, -0.12, 0), 0.16, M(Color("#33190c"), 0.6, 0.0, spec[1], 2.6), Vector3(1, 0.85, 1))
+		glow_bill(self, spec[0] + Vector3(0, -0.12, 0.05), 0.95, spec[1], 0.28)
 	# 西侧摊列 (面朝东)
 	stall(Vector3(-8.9, 0, -0.6), PI / 2.0 + 0.05, "awn_blue.png", "当 铺", Color(0.95, 0.45, 0.55),
 		[Color("#8a6a4a"), Color("#5e6a72"), Color("#a88a52"), Color("#6e5648")])
