@@ -1308,6 +1308,7 @@ func _ready() -> void:
 	m2l_demo = "--m2l-demo" in args
 	m2m_demo = "--m2m-demo" in args
 	gate_demo = "--gate-demo" in args
+	hud_demo = "--hud-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
@@ -1322,8 +1323,8 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo
-	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo # 正式世界验收 demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo
+	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo # 正式世界验收 demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -6119,7 +6120,9 @@ func _refresh_weapon_hud() -> void:
 	var t := _tier_of(xp)
 	var nxt := "已大师" if t >= 3 else "下一解锁「%s」%d/%d" % [UNLOCKS[w][t], xp, TIER_XP[t + 1]]
 	if formal:
-		prof_label.text = "%s · %s · 熟练 %d · %s" % [WEAPON_NAMES[w], TIER_NAMES[t], xp, nxt]
+		prof_label.text = "%s %s %d" % [WEAPON_NAMES[w], TIER_NAMES[t], xp]
+		if hud_prof_bar:
+			hud_prof_bar.value = 1.0 if t >= 3 else clampf(float(xp - TIER_XP[t]) / maxf(float(TIER_XP[t+1] - TIER_XP[t]), 1.0), 0.0, 1.0)
 	else:
 		prof_label.text = "%s · %s · %s · 熟练 %d · %s · %s" % [WEAPON_NAMES[w], TIER_NAMES[t],
 			STYLE_NAMES[player.style], xp, nxt, _stance_name(player)]
@@ -9569,6 +9572,65 @@ const NEON_MAGENTA := Color(0.95, 0.72, 0.35) # 琥珀(按下/警告)
 const NEON_AMBER := Color(0.95, 0.72, 0.35)
 const UI_GRAPHITE := Color(0.08, 0.09, 0.10, 0.90)
 const UI_GREY := Color(0.38, 0.41, 0.44, 0.95)
+var ui_theme: Theme # M2R 统一全局 Theme: 字体/颜色/边框/按钮状态/间距
+var hud_res_labels: Array = [] # 左上资源图标+数字
+var hud_prof_bar: ProgressBar # 左上武器熟练细条
+var hud_region_label: Label
+var hud_nav_btns: Array = []
+func _sb(bg: Color, border: Color, bw := 1, rad := 6) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(rad)
+	sb.anti_aliasing = true
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb
+func _get_theme() -> Theme:
+	if ui_theme:
+		return ui_theme
+	var th := Theme.new()
+	if font:
+		th.default_font = font
+	th.default_font_size = 13
+	th.set_stylebox("normal", "Button", _sb(Color(0.13,0.14,0.15,0.92), UI_GREY))
+	th.set_stylebox("hover", "Button", _sb(Color(0.16,0.24,0.27,0.95), NEON_CYAN))
+	th.set_stylebox("pressed", "Button", _sb(Color(0.20,0.26,0.28,0.97), NEON_AMBER))
+	th.set_stylebox("disabled", "Button", _sb(Color(0.08,0.08,0.09,0.55), Color(0.30,0.32,0.34,0.7)))
+	th.set_stylebox("focus", "Button", _sb(Color(0,0,0,0), NEON_CYAN, 2))
+	th.set_color("font_color", "Button", NEON_GREEN)
+	th.set_color("font_hover_color", "Button", Color(0.75,0.95,0.98))
+	th.set_color("font_pressed_color", "Button", NEON_AMBER)
+	th.set_color("font_disabled_color", "Button", Color(0.45,0.48,0.50))
+	th.set_color("font_shadow_color", "Button", Color(0,0,0,0.5))
+	th.set_constant("shadow_offset_x", "Button", 0)
+	th.set_constant("shadow_offset_y", "Button", 1)
+	th.set_font_size("font_size", "Button", 13)
+	var psb := _sb(UI_GRAPHITE, UI_GREY)
+	psb.shadow_color = Color(0,0,0,0.45)
+	psb.shadow_size = 4
+	th.set_stylebox("panel", "Panel", psb)
+	th.set_color("font_color", "Label", NEON_GREEN)
+	th.set_color("font_shadow_color", "Label", Color(0,0,0,0.55))
+	th.set_color("font_outline_color", "Label", Color(0.03,0.04,0.05,0.85))
+	th.set_constant("shadow_offset_x", "Label", 0)
+	th.set_constant("shadow_offset_y", "Label", 1)
+	th.set_constant("outline_size", "Label", 2)
+	th.set_font_size("font_size", "Label", 13)
+	th.set_stylebox("background", "ProgressBar", _sb(Color(0.05,0.06,0.07,0.9), Color(0,0,0,0), 0, 2))
+	th.set_stylebox("fill", "ProgressBar", _sb(NEON_CYAN, Color(0,0,0,0), 0, 2))
+	th.set_constant("separation", "HBoxContainer", 6)
+	th.set_constant("separation", "VBoxContainer", 6)
+	th.set_constant("h_separation", "GridContainer", 6)
+	th.set_constant("v_separation", "GridContainer", 6)
+	ui_theme = th
+	return th
+func _apply_theme(c: Control) -> Control:
+	c.theme = _get_theme()
+	return c
 func _label(parent: Node, text: String, size: int, pos: Vector2,
 		color := NEON_GREEN) -> Label:
 	var l := Label.new()
@@ -9576,27 +9638,13 @@ func _label(parent: Node, text: String, size: int, pos: Vector2,
 	l.position = pos
 	l.add_theme_font_size_override("font_size", maxi(size, 12))
 	l.add_theme_color_override("font_color", color)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
-	l.add_theme_constant_override("shadow_offset_x", 0)
-	l.add_theme_constant_override("shadow_offset_y", 1)
-	l.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.05, 0.85))
-	l.add_theme_constant_override("outline_size", 2)
-	if font:
-		l.add_theme_font_override("font", font)
+	_apply_theme(l)
 	parent.add_child(l)
 	return l
 
 func _panel(parent: Node) -> Panel:
 	var p := Panel.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = UI_GRAPHITE
-	sb.set_corner_radius_all(6)
-	sb.border_color = UI_GREY
-	sb.set_border_width_all(1)
-	sb.shadow_color = Color(0, 0, 0, 0.45)
-	sb.shadow_size = 4
-	sb.anti_aliasing = true
-	p.add_theme_stylebox_override("panel", sb)
+	_apply_theme(p)
 	parent.add_child(p)
 	return p
 
@@ -9611,35 +9659,8 @@ func _anchor(ctrl: Control, preset: Control.LayoutPreset,
 func _button(parent: Node, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.add_theme_font_size_override("font_size", 13)
-	if font:
-		b.add_theme_font_override("font", font)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.13, 0.14, 0.15, 0.92)
-	sb.set_corner_radius_all(6)
-	sb.border_color = UI_GREY
-	sb.set_border_width_all(1)
-	sb.anti_aliasing = true
-	sb.content_margin_left = 4
-	sb.content_margin_right = 4
-	sb.content_margin_top = 3
-	sb.content_margin_bottom = 3
-	b.add_theme_stylebox_override("normal", sb)
-	var sb2 := sb.duplicate() as StyleBoxFlat
-	sb2.bg_color = Color(0.16, 0.24, 0.27, 0.95) # hover 冰青灰
-	sb2.border_color = NEON_CYAN
-	b.add_theme_stylebox_override("hover", sb2)
-	b.add_theme_stylebox_override("pressed", sb2)
-	var sb3 := sb.duplicate() as StyleBoxFlat
-	sb3.bg_color = Color(0.08, 0.08, 0.09, 0.55)
-	b.add_theme_stylebox_override("disabled", sb3)
-	b.add_theme_color_override("font_color", NEON_GREEN)
-	b.add_theme_color_override("font_hover_color", Color(0.75, 0.95, 0.98))
-	b.add_theme_color_override("font_pressed_color", NEON_AMBER)
-	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.5))
-	b.add_theme_constant_override("shadow_offset_x", 0)
-	b.add_theme_constant_override("shadow_offset_y", 1)
-	b.add_theme_color_override("font_disabled_color", Color(0.45, 0.48, 0.50))
+	_apply_theme(b)
+	b.custom_minimum_size = Vector2(44, 36) # iPad触控下限
 	b.clip_text = true
 	b.pressed.connect(cb)
 	parent.add_child(b)
@@ -9775,14 +9796,17 @@ func _banner(text: String) -> void:
 				if event_expanded and event_scroll:
 					event_scroll.set_deferred("scroll_vertical", 100000)
 	if formal and banner_panel:
-		if banner_t > 0.4 and banner_label.text != text:
+		if banner_t > 0.4 and (event_history.is_empty() or str(event_history[-1]) != text):
 			banner_queue.append(text)
 			if banner_queue.size() > 4:
 				banner_queue.pop_front()
 			return
 		banner_panel.visible = true
 		banner_panel.modulate.a = 1.0
-	banner_label.text = text
+	if formal and event_history.size() >= 2:
+		banner_label.text = str(event_history[-2]) + "\n" + str(event_history[-1])
+	else:
+		banner_label.text = text
 	banner_t = clampf(1.6 + float(text.length()) * 0.06, 2.2, 4.5)
 	banner_label.modulate.a = 1.0
 
@@ -12101,7 +12125,7 @@ func _process(delta: float) -> void:
 							and (cp + to_cam2.normalized() * proj).distance_to(pos) < float(o["radius"]):
 						occluding = true
 						break
-			o["target_a"] = 0.22 if occluding else 1.0
+			o["target_a"] = 0.35 if occluding else 1.0 # 局部淡化遮挡墙, 碰撞不变
 			var target_a: float = o["target_a"]
 			var cur_a: float = o.get("cur_a", 1.0)
 			if absf(cur_a - target_a) > 0.004: # 仅状态变化时写材质 (Issue #1 性能)
@@ -12188,7 +12212,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if gate_demo:
+		if hud_demo:
+			_hud_demo(delta)
+		elif gate_demo:
 			_gate_demo(delta)
 		elif m2m_demo:
 			_m2m_demo(delta)
@@ -16442,21 +16468,23 @@ func _m1_build_ui() -> void:
 		# M2 右下: 互动(上下文)/背包/队伍/菜单; 吃与包扎在背包内
 		# 上下文按钮(进入城门等)放角色/装备按钮组上方, 不与之重叠遮挡
 		m1_ctx_btn = _button(hud_layer, "互动", func() -> void: _m1_open_near())
-		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -168, -188, -8, -152)
+		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -176, -156, -8, -120)
 		m1_ctx_btn.add_theme_font_size_override("font_size", 16)
 		m1_ctx_btn.visible = false
-		var char_btn := _button(hud_layer, "角色", func() -> void: _rpg_open("char"))
-		_anchor(char_btn, Control.PRESET_BOTTOM_RIGHT, -168, -146, -88, -114)
-		var bag_btn := _button(hud_layer, "装备", func() -> void: _rpg_open("equip"))
-		_anchor(bag_btn, Control.PRESET_BOTTOM_RIGHT, -84, -146, -8, -114)
-		var quest_btn := _button(hud_layer, "任务", func() -> void: _rpg_open("quest"))
-		_anchor(quest_btn, Control.PRESET_BOTTOM_RIGHT, -168, -110, -88, -78)
-		var map_btn := _button(hud_layer, "地图", func() -> void: _rpg_open("map"))
-		_anchor(map_btn, Control.PRESET_BOTTOM_RIGHT, -84, -110, -8, -78)
-		var team_btn := _button(hud_layer, "队伍", func() -> void: _rpg_open("team"))
-		_anchor(team_btn, Control.PRESET_BOTTOM_RIGHT, -168, -72, -88, -40)
-		var menu_btn2 := _button(hud_layer, "菜单", func() -> void: _m2_open_menu())
-		_anchor(menu_btn2, Control.PRESET_BOTTOM_RIGHT, -84, -72, -8, -40)
+		var nav := [["人", "角色", func() -> void: _rpg_open("char")],
+			["装", "装备", func() -> void: _rpg_open("equip")],
+			["任", "任务", func() -> void: _rpg_open("quest")],
+			["图", "地图", func() -> void: _rpg_open("map")],
+			["队", "队伍", func() -> void: _rpg_open("team")],
+			["设", "设置", func() -> void: _m2_open_menu()]]
+		for ni in nav.size():
+			var nb := _button(hud_layer, str(nav[ni][0]) + "\n" + str(nav[ni][1]), nav[ni][2])
+			nb.add_theme_font_size_override("font_size", 12)
+			nb.tooltip_text = str(nav[ni][1])
+			var col := ni % 3
+			var row := ni / 3
+			hud_nav_btns.append(nb)
+			_anchor(nb, Control.PRESET_BOTTOM_RIGHT, -176 + col * 56, -116 + row * 54, -124 + col * 56, -66 + row * 54)
 		m1_panel = _panel(hud_layer)
 		_anchor(m1_panel, Control.PRESET_CENTER, -270, -230, 270, 230)
 		m1_panel.visible = false
@@ -16539,6 +16567,12 @@ func _m1_refresh() -> void:
 		if t != m1_label_cache:
 			m1_label_cache = t
 			m1_label.text = t
+			m1_label.visible = not formal
+		if formal and hud_res_labels.size() == 5:
+			var vals := [int(m1.gold), int(m1.food), int(m1.bandage), int(m1.scrap), int(float(m1.hunger))]
+			var icons := ["金", "粮", "绷", "铁", "饱"]
+			for ri2 in 5:
+				(hud_res_labels[ri2] as Label).text = "%s %d" % [icons[ri2], vals[ri2]]
 
 func _m1_msg(t: String) -> void:
 	_banner(t)
@@ -17245,11 +17279,30 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 	# 左上精简: 只留区域/当前目标+武器熟练一行, 生命耐力移头像条
 	var title_panel := _panel(layer)
 	_anchor(title_panel, Control.PRESET_TOP_LEFT, 8, 8, 328, 92)
-	_label(title_panel, "旷野余烬 · 聚落", 14, Vector2(10, 4), NEON_CYAN)
+	hud_region_label = _label(title_panel, "边缘聚落", 14, Vector2(10, 4), NEON_CYAN)
 	hp_label = _label(title_panel, "", 13, Vector2(10, 30))
 	hp_label.visible = false
-	opp_label = _label(title_panel, "", 13, Vector2(10, 28), Color(1.0, 0.78, 0.55))
-	prof_label = _label(title_panel, "", 12, Vector2(10, 54), Color(0.80, 0.92, 1.0))
+	opp_label = _label(title_panel, "", 13, Vector2(10, 26), Color(1.0, 0.78, 0.55))
+	opp_label.size = Vector2(308, 20)
+	opp_label.clip_text = true
+	opp_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	# 资源图标+数字一排 (金/粮/绷/铁/饱腹), 不堆文字
+	hud_res_labels.clear()
+	var res_icons := [["金", NEON_AMBER], ["粮", Color(0.75,0.85,0.55)], ["绷", Color(0.90,0.55,0.48)], ["铁", Color(0.70,0.78,0.85)], ["饱", Color(0.85,0.75,0.55)]]
+	for ri in res_icons.size():
+		var chip := Panel.new()
+		_apply_theme(chip)
+		chip.position = Vector2(10 + ri * 62, 48)
+		chip.size = Vector2(56, 20)
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		title_panel.add_child(chip)
+		var rl := _label(chip, str(res_icons[ri][0]) + " 0", 12, Vector2(6, 1), res_icons[ri][1])
+		rl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud_res_labels.append(rl)
+	prof_label = _label(title_panel, "", 11, Vector2(10, 70), Color(0.80, 0.92, 1.0))
+	prof_label.size = Vector2(190, 16)
+	prof_label.clip_text = true
+	hud_prof_bar = _bar(title_panel, Vector2(204, 74), Vector2(112, 6), NEON_AMBER)
 	clock_label = _label(layer, "", 15, Vector2.ZERO, NEON_CYAN)
 	_anchor(clock_label, Control.PRESET_TOP_RIGHT, -110, 8, -10, 30)
 	clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -17264,23 +17317,24 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 	# 事件小横框: 最下面常驻一条显示最新事件; 只有右侧"▲记录"按钮
 	# 可点展开回滚, 横框其余部分点击穿透到地面不挡操作
 	banner_panel = _panel(layer)
-	_anchor(banner_panel, Control.PRESET_CENTER_BOTTOM, -40, -42, 340, -6) # 右移避开左下头像卡
+	_anchor(banner_panel, Control.PRESET_CENTER_BOTTOM, -230, -58, 150, -6) # 右移避开左下头像卡
 	banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	banner_label = _label(banner_panel, "事件记录", 13, Vector2(12, 4), Color(0.92, 0.95, 0.96))
-	banner_label.size = Vector2(290, 28)
-	banner_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	banner_label.size = Vector2(290, 48)
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banner_label.max_lines_visible = 2
 	banner_label.clip_text = true
 	banner_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ev_btn := _button(banner_panel, "▲记录", func() -> void: _toggle_event_history())
 	ev_btn.name = "event_record_btn"
-	ev_btn.position = Vector2(300, 3)
+	ev_btn.position = Vector2(300, 10)
 	ev_btn.size = Vector2(72, 30)
 	ev_btn.add_theme_font_size_override("font_size", 12)
 	# 展开的历史面板(在小横框上方), ScrollContainer可上下回滚
 	event_hist_panel = _panel(layer)
-	_anchor(event_hist_panel, Control.PRESET_CENTER_BOTTOM, -40, -360, 340, -94) # 展开在底栏上方不遮指令
+	_anchor(event_hist_panel, Control.PRESET_CENTER_BOTTOM, -230, -360, 150, -94) # 展开在底栏上方不遮指令
 	event_hist_panel.visible = false
 	event_scroll = ScrollContainer.new()
 	event_scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -18779,7 +18833,7 @@ func _gb_press(text: String) -> bool:
 		var eb0 := banner_panel.get_node_or_null("event_record_btn")
 		if eb0:
 			extra.append(eb0)
-	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns + loot_btns + extra:
+	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns + loot_btns + hud_nav_btns + extra:
 		if is_instance_valid(b) and (b as Button).visible and ((b as Button).text.contains(text) or (b as Button).tooltip_text.contains(text)):
 			(b as Button).pressed.emit()
 			return true
@@ -19058,7 +19112,7 @@ func _greybox_demo(delta: float) -> void:
 				_shot("m2h-flee.png")
 				_shot("m2k-gate-ctx.png")
 				_gb_assert(m1_ctx_btn.get_global_rect().end.y
-					<= get_viewport().get_visible_rect().size.y - 148.0,
+					<= get_viewport().get_visible_rect().size.y - 118.0, # M2R图标导航顶-116
 					"context button above char/equip buttons, no overlap",
 					"ctx=%s viewport_h=%.0f text=%s" % [
 						str(m1_ctx_btn.get_global_rect()),
@@ -19842,6 +19896,10 @@ func _m2l_demo(delta: float) -> void:
 ## --gate-demo: 固定种子下5次完整进出城(跟随/主角单独交替), 只用按钮+点地,
 ## 每腿60秒上限(不延长), 超时打印路径/门/队伍诊断。正式UI无此入口。
 var gate_demo := false
+var hud_demo := false
+var hud_demo_t := 0.0
+var hud_demo_phase := -1
+var hud_fail := 0
 var gate_phase := -1
 var gate_t := 0.0
 var gate_wait := 0.0
@@ -19939,6 +19997,66 @@ func _m2m_assert(cond: bool, name: String, detail := "") -> void:
 	print("[m2m] ", "PASS " if cond else "FAIL ", name, " ", detail)
 	if not cond:
 		m2m_fail += 1
+
+func _hud_assert(cond: bool, name: String) -> void:
+	print("[hud-audit] ", "PASS " if cond else "FAIL ", name)
+	if not cond:
+		hud_fail += 1
+func _hud_demo(delta: float) -> void:
+	hud_demo_t += maxf(delta, m2_real_dt)
+	var t := hud_demo_t
+	if hud_demo_phase < 0 and t > 0.8:
+		hud_demo_phase = 0
+		_m2_new_game()
+		_banner("探索事件一：抵达边缘聚落")
+		_banner("探索事件二：去酒馆找玛拉问活计")
+		_hud_assert(ui_theme != null and ui_theme.has_stylebox("normal", "Button"), "global theme")
+		_hud_assert(hud_nav_btns.size() == 6, "nav 6 icon buttons")
+		_hud_assert(hud_res_labels.size() == 5 and hud_prof_bar != null, "resource icons + prof bar")
+		_hud_assert(banner_label.text.contains("\n"), "event last two")
+	elif hud_demo_phase == 0 and t > 2.0:
+		hud_demo_phase = 1
+		_shot("m2r-explore.png")
+		var zak := _m2_npc("zak")
+		if not zak.is_empty():
+			(zak["f"] as Fighter).global_position = player.global_position + Vector3(3.2, 0, -2.0)
+			_m2_engage(zak["f"])
+	elif hud_demo_phase == 1 and t > 4.5:
+		hud_demo_phase = 2
+		_shot("m2r-combat.png")
+		# 昏迷重伤截图: FABIO倒地昏迷, 选中他指令禁用, 选YH恢复
+		var fabio := _m2_npc("fabio")
+		var ff: Fighter = fabio["f"]
+		ff.hp = 0.0
+		ff.state = "dead"
+		fabio["downed_t"] = 42.0
+		fabio["coma_t"] = 25.0
+		fabio["bleeding"] = true
+		m2b_sel = ["fabio"]
+		_m2b_refresh_portraits(true)
+		_hud_assert((m2b_order_btns[0] as Button).disabled, "coma orders disabled")
+		m2b_sel = ["player"]
+		_m2b_refresh_portraits(true)
+		_hud_assert(not (m2b_order_btns[0] as Button).disabled, "normal member orders enabled")
+		m2b_sel = ["fabio", "player"]
+		_m2b_refresh_portraits(true)
+	elif hud_demo_phase == 2 and t > 6.0:
+		hud_demo_phase = 3
+		_shot("m2r-coma.png")
+		_rpg_open("char")
+	elif hud_demo_phase == 3 and t > 7.0:
+		hud_demo_phase = 4
+		_shot("m2r-char.png")
+		_rpg_open("equip")
+	elif hud_demo_phase == 4 and t > 8.0:
+		hud_demo_phase = 5
+		_shot("m2r-equip.png")
+		_rpg_open("quest")
+	elif hud_demo_phase == 5 and t > 9.0:
+		hud_demo_phase = 6
+		_shot("m2r-quest.png")
+		print("[hud-audit] DONE fail=", hud_fail)
+		get_tree().quit(1 if hud_fail > 0 else 0)
 
 func _m2m_demo(delta: float) -> void:
 	m2m_t += maxf(delta, m2_real_dt)
@@ -21083,6 +21201,13 @@ func _m2b_init() -> void:
 func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
 	m2b_squad_layer = layer
 	# 底部精简: 跟随/待命/撤退/跟随撤退(全队) + 己方打法 进攻/防反/死守
+	# 两组: 移动指令(走跑/跟随/待命/撤退/跟随撤退) | 战斗策略(进攻/防反/死守)
+	var gl1 := _label(layer, "移动", 11, Vector2.ZERO, Color(0.65,0.72,0.75))
+	_anchor(gl1, Control.PRESET_CENTER_BOTTOM, -190, -106, -150, -90)
+	gl1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gl2 := _label(layer, "战斗", 11, Vector2.ZERO, Color(0.65,0.72,0.75))
+	_anchor(gl2, Control.PRESET_CENTER_BOTTOM, 148, -106, 188, -90)
+	gl2.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var orders := [["跟随", "follow"], ["待命", "wait"],
 		["撤退", "retreat"], ["跟随撤退", "flee"]]
 	var order_x := [-123, -65, -7, 51]
@@ -21105,7 +21230,7 @@ func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
 	rb.name = "m2b_run_btn"
 	rb.tooltip_text = "跑/走切换"
 	rb.add_theme_font_size_override("font_size", 15)
-	_anchor(rb, Control.PRESET_CENTER_BOTTOM, 242, -134, 296, -96) # 死守上方, 不遮头像卡/底栏
+	_anchor(rb, Control.PRESET_CENTER_BOTTOM, -181, -88, -127, -52) # 移动组首位走/跑
 	m2b_order_btns.append(rb)
 	for i in 3:
 		var si := i
@@ -21204,7 +21329,7 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			var b := _button(m2b_squad_layer, "",
 				func() -> void: _m2b_portrait_click(cid))
 			# 左下头像卡 (Issue #11 UI 规范), 触控高 54
-			_anchor(b, Control.PRESET_BOTTOM_LEFT, 8, -66 - i * 58, 232, -12 - i * 58)
+			_anchor(b, Control.PRESET_BOTTOM_LEFT, 8, -72 - i * 64, 240, -12 - i * 64)
 			# 头像: 职业色块+首字 (与服装同色辨识)
 			var av := Panel.new()
 			av.position = Vector2(5, 5)
@@ -21223,8 +21348,12 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			ini.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			var name_l := _label(b, nm0, 13, Vector2(56, 3))
 			name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var hp_bar := _bar(b, Vector2(56, 24), Vector2(122, 9), Color(0.51, 0.68, 0.50))
-			var stam_bar := _bar(b, Vector2(56, 37), Vector2(122, 7), NEON_CYAN)
+			var hp_bar := _bar(b, Vector2(56, 22), Vector2(122, 9), Color(0.51, 0.68, 0.50))
+			var stam_bar := _bar(b, Vector2(56, 34), Vector2(122, 7), NEON_CYAN)
+			var status_l := _label(b, "", 11, Vector2(56, 43), Color(0.92, 0.62, 0.45))
+			status_l.size = Vector2(122, 15)
+			status_l.clip_text = true
+			status_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			# 头像卡右侧一键包扎: 不用开菜单逐个点 (自身绷带优先, 没有用玩家的)
 			var heal_b := _button(b, "绷", func() -> void: _bandage_target(cid))
 			heal_b.position = Vector2(184, 6)
@@ -21233,7 +21362,7 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			heal_b.tooltip_text = "包扎" + nm0
 			m2b_portrait_btns[cid] = b
 			m2b_portrait_bars[cid] = {"hp": hp_bar, "stam": stam_bar,
-				"name": name_l, "heal": heal_b}
+				"name": name_l, "heal": heal_b, "status": status_l}
 	for id in m2b_portrait_btns:
 		var c := _m2b_char(id)
 		var f := _m2b_fighter_of(c)
@@ -21245,14 +21374,8 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			var q: Array = c.get("queue", [])
 			if not q.is_empty():
 				order_txt += " 队列%d" % q.size()
-			if float(c.get("downed_t", -1.0)) > 0.0:
-				order_txt = " · " + _downed_text(c)
 		else:
 			order_txt = " · " + ("跑" if m2b_run_mode else "走")
-			if float(c.get("downed_t", -1.0)) > 0.0:
-				order_txt += " " + _downed_text(c)
-		if f.crawling:
-			order_txt = " · " + _crawl_text(c)
 		var bars: Dictionary = m2b_portrait_bars.get(id, {})
 		if not bars.is_empty():
 			var nm_txt := "%s%s  %d/%d" % [
@@ -21267,6 +21390,21 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 				heal_b2.text = "绷%d" % _bandage_avail(id)
 				heal_b2.modulate = Color(1.4, 0.8, 0.7) if need and f.hp < f.hp_max * 0.6 \
 					else (Color(1, 1, 1) if need else Color(0.45, 0.45, 0.45))
+			var status_l2 := bars.get("status") as Label
+			if status_l2:
+				var stxt := ""
+				if f.state == "dead" and float(c.get("downed_t", -1.0)) > 0.0:
+					stxt = _downed_text(c)
+				elif f.crawling:
+					stxt = _crawl_text(c)
+				else:
+					var parts: Array = []
+					if bool(c.get("bleeding", false)): parts.append("出血")
+					if bool(c.get("wound_leg", false)): parts.append("腿伤")
+					if bool(c.get("wound_arm", false)): parts.append("臂伤")
+					stxt = "·".join(parts)
+				if status_l2.text != stxt:
+					status_l2.text = stxt
 			(bars["stam"] as ProgressBar).value = clampf(
 				float(c.get("stam", 0.0)) / maxf(_m2b_stam_max(c), 1.0), 0.0, 1.0)
 		(m2b_portrait_btns[id] as Button).modulate = \
@@ -21276,6 +21414,15 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 	var run_btn := m2b_squad_layer.get_node_or_null("m2b_run_btn") as Button
 	if run_btn:
 		run_btn.text = "跑" if m2b_run_mode else "走"
+	# 昏迷禁用无法执行指令: 选中全昏迷/爬行则指令+打法禁用, 有正常队员可选可操作
+	var any_able := false
+	for sid in m2b_sel:
+		var sc := _m2b_char(sid)
+		var sf := _m2b_fighter_of(sc)
+		if sf != null and sf.state != "dead" and not sf.crawling:
+			any_able = true
+	for ob in m2b_order_btns:
+		(ob as Button).disabled = not any_able
 
 # ---------------------------------------------------------------- 小队指令
 func _m2b_paused() -> bool:
@@ -23395,25 +23542,36 @@ func _rpg_quest_tab() -> void:
 	_label(rpg_content, "任务日志", 18, Vector2(16, 56), NEON_CYAN)
 	var target := _rpg_quest_target()
 	var dist := player.global_position.distance_to(target)
-	var entries: Array = []
-	entries.append(["主线 · 活下去", _m2_quest_text(), true])
-	if str(m2_quest.get("id", "")) == "bandits":
-		entries.append(["委托 · 清剿营地匪徒",
-			"阶段%d · 目标距离 %.0fm" % [int(m2_quest["stage"]), dist], rpg_track])
-	elif str(m2_quest.get("id", "")) == "roamer":
-		entries.append(["委托 · 流浪匪徒雷恩",
-			"阶段%d · 目标距离 %.0fm" % [int(m2_quest["stage"]), dist], rpg_track])
-	else:
-		entries.append(["委托", "去酒馆找玛拉问活计 · 距离 %.0fm" % dist, rpg_track])
-	entries.append(["碎片线索", "已收集 %d/3（环境探索发现，不标具体位置）" % (m1.fragments as Array).size(), false])
-	entries.append(["生存", "第%d天 · 金%d · 干粮%d · 绷带%d · 饱腹%d" % [
-		int(m1.day), int(m1.gold), int(m1.food), int(m1.bandage), int(float(m1.hunger))], false])
-	for i in entries.size():
-		var e: Array = entries[i]
-		_rpg_tile(rpg_content, Vector2(16, 92 + i * 72), Vector2(620, 64),
-			"任" if i < 2 else "记", str(e[0]), str(e[1]),
-			NEON_AMBER if bool(e[2]) else Color(0.40, 0.46, 0.50),
-			func() -> void: pass, bool(e[2]))
+	var qid := str(m2_quest.get("id",""))
+	var place := "酒馆·玛拉"
+	if qid == "bandits" and int(m2_quest.get("stage",0)) == 1:
+		place = "城外营地"
+	elif qid == "roamer":
+		place = "城外·雷恩" if int(m2_quest.get("stage",0)) == 1 else "城门·卢卡"
+	elif qid == "scrap":
+		place = "市场·托姆"
+	var done_n := int(m1.done)
+	var sections := [
+		["进行中", [["主线 · 活下去", _m2_quest_text() + " · 目标 " + place + " %.0fm" % dist],
+			["碎片线索", "已收集 %d/3（探索发现，不标位置）" % (m1.fragments as Array).size()],
+			["生存", "第%d天 · 金%d · 干粮%d · 绷带%d · 饱腹%d" % [int(m1.day), int(m1.gold), int(m1.food), int(m1.bandage), int(float(m1.hunger))]]]],
+		["已完成", [["委托完成 %d 单" % done_n, "完成委托后在此归档" if done_n == 0 else "已交付的委托"]]],
+		["失败", [["无失败记录", "委托失败/放弃会在此显示"]]],
+	]
+	var y := 84.0
+	for sec in sections:
+		_label(rpg_content, str(sec[0]), 15, Vector2(16, y), NEON_AMBER if str(sec[0]) == "进行中" else Color(0.65,0.72,0.75))
+		y += 22.0
+		for e in sec[1]:
+			var tracked := str(sec[0]) == "进行中" and rpg_track and str(e[0]).begins_with("主线")
+			_rpg_tile(rpg_content, Vector2(16, y), Vector2(620, 44),
+				"任" if str(sec[0]) == "进行中" else ("完" if str(sec[0]) == "已完成" else "败"),
+				str(e[0]), str(e[1]), NEON_AMBER if tracked else Color(0.40,0.46,0.50),
+				func() -> void:
+					if str(sec[0]) == "进行中":
+						rpg_track = true
+						_rpg_rebuild(), tracked)
+			y += 50.0
 	_rpg_btn(rpg_content, "追踪：开" if rpg_track else "追踪：关",
 		Vector2(660, 92), Vector2(160, 50),
 		func() -> void:
@@ -23423,8 +23581,7 @@ func _rpg_quest_tab() -> void:
 		func() -> void:
 			rpg_tab = "map"
 			_rpg_rebuild(), 15)
-	_label(rpg_content, "追踪目标在地图以琥珀标记显示，\n距离随移动实时更新（重开面板刷新）。",
-		13, Vector2(660, 220), Color(0.68, 0.75, 0.78))
+	_label(rpg_content, "点进行中任务设为追踪；\n目标地点 " + place + "，地图琥珀◆标记。", 13, Vector2(660, 220), Color(0.68, 0.75, 0.78))
 
 func _rpg_map_tab() -> void:
 	_label(rpg_content, "聚落地图（北在上）", 18, Vector2(16, 56), NEON_CYAN)
