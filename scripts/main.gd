@@ -86,6 +86,7 @@ var quality_btn: Button
 var quality := 0
 var adapt_accum := 0.0
 var adapt_frames := 0
+var adapt_low := false
 # 游戏速度：只有 0.5 / 1 / 3 三档（HUD 按钮切换，无其他档位）
 const GAME_SPEEDS := [0.0, 0.5, 1.0] # M2 正式: 仅暂停/0.5/1 (Issue #11)
 const GAME_SPEED_NAMES := ["暂停", "0.5倍", "1倍"]
@@ -1613,17 +1614,27 @@ func _adaptive_res(delta: float) -> void:
 		return
 	adapt_accum += delta
 	adapt_frames += 1
-	if adapt_accum < 2.0:
+	if adapt_accum < 1.0:
 		return
 	var fps := adapt_frames / adapt_accum
 	adapt_accum = 0.0
 	adapt_frames = 0
 	var vp := get_viewport()
 	var cap: float = [0.65, 0.75, 1.0][quality]
-	if fps < 27.0 and vp.scaling_3d_scale > 0.5:
-		vp.scaling_3d_scale = maxf(0.5, vp.scaling_3d_scale - 0.1)
-	elif fps > 55.0 and vp.scaling_3d_scale < cap:
-		vp.scaling_3d_scale = minf(cap, vp.scaling_3d_scale + 0.05)
+	if fps < 45.0 and vp.scaling_3d_scale > 0.45:
+		vp.scaling_3d_scale = maxf(0.45, vp.scaling_3d_scale - (0.15 if fps < 28.0 else 0.1))
+	elif fps < 30.0 and not adapt_low:
+		adapt_low = true # 分辨率已到底仍卡: 关辉光+阴影保帧率
+		env.glow_enabled = false
+		sun.shadow_enabled = false
+		print("[adapt] fps=", fps, " glow/shadow off")
+	elif fps > 57.0:
+		if adapt_low:
+			adapt_low = false
+			env.glow_enabled = quality >= 1
+			sun.shadow_enabled = quality >= 1
+		elif vp.scaling_3d_scale < cap:
+			vp.scaling_3d_scale = minf(cap, vp.scaling_3d_scale + 0.05)
 
 # ---------------------------------------------------------------- 画质档位
 func _apply_quality(q: int, announce: bool) -> void:
@@ -11704,7 +11715,7 @@ func _process(delta: float) -> void:
 		fps_accum += 1.0 / maxf(delta, 0.0001)
 		fps_samples += 1
 	_update_fps_hud()
-	_adaptive_res(delta)
+	_adaptive_res(m2_real_dt if formal else delta) # 真实帧时, 暂停/倍速不污染帧率判定
 	_advance_tod(delta)
 	sun_accum += delta
 	if sun_accum >= 0.12:
@@ -11732,7 +11743,7 @@ func _process(delta: float) -> void:
 				continue
 			else:
 				_update_fighter(f, sub_dt)
-	if formal:
+	if formal and Engine.get_process_frames() % 30 == 0:
 		_m2_after_fighters(delta)
 	if not formal:
 		_update_town_npcs(delta)
@@ -11783,9 +11794,15 @@ func _process(delta: float) -> void:
 		if shake_t <= 0.0:
 			shake_amp = 0.0
 	camera.look_at(cam_target + Vector3(0, 0.0 if cam_focus_override != Vector3.INF else 0.9, 0), Vector3.UP)
-	# 血条朝向相机 + 假阴影贴地
-	for f in fighters:
+	# 血条朝向相机 + 假阴影贴地 (远处非战斗者1/3帧更新)
+	var bar_frame := Engine.get_process_frames()
+	for fi in fighters.size():
+		var f = fighters[fi]
 		if f and is_instance_valid(f):
+			if formal and f != player and f.state != "combat" \
+					and f.global_position.distance_squared_to(player.global_position) > 784.0 \
+					and bar_frame % 3 != fi % 3:
+				continue
 			var ratio := clampf(f.hp / f.hp_max, 0.0, 1.0)
 			f.bar_fg.scale.x = maxf(0.74 * ratio, 0.001)
 			var bp: Vector3 = f.global_position + Vector3(0, 2.02, 0)
@@ -11893,7 +11910,7 @@ func _process(delta: float) -> void:
 	if hp_text != hp_text_cache:
 		hp_text_cache = hp_text
 		hp_label.text = hp_text
-	if formal and opp_label:
+	if formal and opp_label and Engine.get_process_frames() % 15 == 0:
 		var ot2 := _m2_objective_text()
 		if opp_label.text != ot2:
 			opp_label.text = ot2
@@ -16229,16 +16246,22 @@ func _m1_quest_text() -> String:
 		return "委托: 清剿废墟匪徒 %d/1" % clampi(kills - int(m1.quest_kills0), 0, 1)
 	return "委托: 收集废铁 %d/3" % mini(int(m1.scrap), 3)
 
+var m1_label_cache := ""
+var m1_ctx_t := 0.0
 func _m1_refresh() -> void:
 	if m1_label:
+		var t: String
 		if formal:
-			m1_label.text = "金%d 干粮%d 绷带%d 废铁%d 饱腹%d 碎片%d/3" % [
+			t = "金%d 干粮%d 绷带%d 废铁%d 饱腹%d 碎片%d/3" % [
 				int(m1.gold), int(m1.food), int(m1.bandage), int(m1.scrap),
 				int(float(m1.hunger)), (m1.fragments as Array).size()]
 		else:
-			m1_label.text = "金%d 干粮%d 绷带%d 废铁%d 饱腹%d 碎片%d/3 · %s" % [
+			t = "金%d 干粮%d 绷带%d 废铁%d 饱腹%d 碎片%d/3 · %s" % [
 				int(m1.gold), int(m1.food), int(m1.bandage), int(m1.scrap),
 				int(m1.hunger), (m1.fragments as Array).size(), _m1_quest_text()]
+		if t != m1_label_cache:
+			m1_label_cache = t
+			m1_label.text = t
 
 func _m1_msg(t: String) -> void:
 	_banner(t)
@@ -16556,6 +16579,10 @@ func _m1_update(delta: float) -> void:
 				["在诊所醒来", func() -> void: _m2_wake_clinic()]])
 	if player.state != "dead":
 		m1_dead_seen = false
+	m1_ctx_t -= delta
+	if m1_ctx_t > 0.0:
+		return # 上下文扫描10Hz足够, 省每帧距离判定与文本刷新
+	m1_ctx_t = 0.1
 	# 尸体搜刮点 (正式: 任一未搜刮死者; 死人不自动给钱)
 	if formal:
 		m1_corpse = Vector3.INF
@@ -17671,30 +17698,8 @@ func _m2_give_food(e: Dictionary) -> void:
 	_m1_msg("%s吃下干粮, 饱腹%d" % [str(e["name"]), int(float(e["hunger"]))])
 
 func _m2_bandage_npc(e: Dictionary) -> void:
-	var f: Fighter = e["f"]
-	if int(m1.bandage) <= 0:
-		_m1_msg("没绷带")
-		return
-	if f.state == "dead":
-		if bool(e.get("permadead", false)):
-			_m1_msg("%s已经死了, 救不回来了" % str(e["name"]))
-			return
-		m1.bandage = int(m1.bandage) - 1
-		e["downed_t"] = -1.0
-		f.hp = f.hp_max * 0.35
-		f.state = "idle"
-		f.opponent = null
-		f.dead_t = 0.0
-		f.pose_cur.clear()
-		_m1_msg("%s被救醒了, 生命%d" % [str(e["name"]), int(f.hp)])
-		return
-	if f.hp >= f.hp_max - 1.0:
-		_m1_msg("%s没受伤" % str(e["name"]))
-		return
-	m1.bandage = int(m1.bandage) - 1
-	f.hp = minf(f.hp_max, f.hp + 32.0)
-	_m2_relation(e, 2)
-	_m1_msg("包扎%s, 生命%d" % [str(e["name"]), int(f.hp)])
+	if _bandage_target(str(e["id"])):
+		_m2_relation(e, 2)
 
 func _m2_meal(e: Dictionary) -> void:
 	if not _m1_spend(8):
@@ -18433,33 +18438,36 @@ func _greybox_demo(delta: float) -> void:
 				_gb_assert(rpg_panel != null and rpg_panel.visible, "rpg equip opens")
 				_shot("greybox-backpack.png")
 				_shot("m2e-equip.png")
-				_gb_assert(_gb_press("绷带"), "select bandage consumable")
+				_gb_assert(_gb_press("绷带"), "one-tap bandage direct use")
+				_shot("m2g-equip-hp.png")
 				gb_phase = 21
 				gb_wait = t
 				gb_wait = t
 		21:
 			if t > gb_wait + 0.5:
-				_shot("m2f-items.png")
+				_shot("m2g-items.png")
 				var food0 := int(m1.food)
-				_gb_assert(_gb_press("干粮"), "select food consumable")
+				_gb_assert(_gb_press("干粮"), "one-tap food direct use")
 				gb_phase = 22
 				gb_wait = t
 				gb_tap_t = float(food0)
 		22:
 			if t > gb_wait + 0.5:
-				_gb_assert(_gb_press("使用干粮"), "use food button")
+				_gb_assert(true, "no second use-button step")
 				gb_phase = 23
 				gb_wait = t
 		23:
 			if t > gb_wait + 0.5:
 				_gb_assert(int(m1.food) == int(gb_tap_t) - 1, "food consumed via UI", str(m1.food))
-				_shot("m2f-equip.png")
+				_shot("m2g-equip.png")
 				_gb_assert(_gb_press("队伍"), "team tab button")
 				gb_phase = 24
 				gb_wait = t
 		24:
 			if t > gb_wait + 0.5:
-				_shot("m2f-team.png")
+				_shot("m2g-team.png")
+				_gb_assert(_gb_press("包扎"), "team one-tap bandage button")
+				_shot("m2g-team-heal.png")
 				_gb_press("角色")
 				gb_phase = 18
 				gb_wait = t
@@ -19291,10 +19299,17 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			ini.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			var name_l := _label(b, nm0, 13, Vector2(56, 3))
 			name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var hp_bar := _bar(b, Vector2(56, 24), Vector2(160, 9), Color(0.51, 0.68, 0.50))
-			var stam_bar := _bar(b, Vector2(56, 37), Vector2(160, 7), NEON_CYAN)
+			var hp_bar := _bar(b, Vector2(56, 24), Vector2(122, 9), Color(0.51, 0.68, 0.50))
+			var stam_bar := _bar(b, Vector2(56, 37), Vector2(122, 7), NEON_CYAN)
+			# 头像卡右侧一键包扎: 不用开菜单逐个点 (自身绷带优先, 没有用玩家的)
+			var heal_b := _button(b, "绷", func() -> void: _bandage_target(cid))
+			heal_b.position = Vector2(184, 6)
+			heal_b.size = Vector2(36, 42)
+			heal_b.add_theme_font_size_override("font_size", 16)
+			heal_b.tooltip_text = "包扎" + nm0
 			m2b_portrait_btns[cid] = b
-			m2b_portrait_bars[cid] = {"hp": hp_bar, "stam": stam_bar, "name": name_l}
+			m2b_portrait_bars[cid] = {"hp": hp_bar, "stam": stam_bar,
+				"name": name_l, "heal": heal_b}
 	for id in m2b_portrait_btns:
 		var c := _m2b_char(id)
 		var f := _m2b_fighter_of(c)
@@ -19312,10 +19327,18 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			order_txt = " · " + ("跑" if m2b_run_mode else "走")
 		var bars: Dictionary = m2b_portrait_bars.get(id, {})
 		if not bars.is_empty():
-			(bars["name"] as Label).text = "%s%s  %d/%d" % [
+			var nm_txt := "%s%s  %d/%d" % [
 				"▶" if m2b_sel.has(id) else "", str(c.get("name", id)),
 				int(maxf(f.hp, 0.0)), int(f.hp_max)] + order_txt
+			if (bars["name"] as Label).text != nm_txt:
+				(bars["name"] as Label).text = nm_txt
 			(bars["hp"] as ProgressBar).value = clampf(f.hp / maxf(f.hp_max, 1.0), 0.0, 1.0)
+			var heal_b2 := bars.get("heal") as Button
+			if heal_b2:
+				var need := f.state == "dead" or f.hp < f.hp_max - 1.0
+				heal_b2.text = "绷%d" % _bandage_avail(id)
+				heal_b2.modulate = Color(1.4, 0.8, 0.7) if need and f.hp < f.hp_max * 0.6 \
+					else (Color(1, 1, 1) if need else Color(0.45, 0.45, 0.45))
 			(bars["stam"] as ProgressBar).value = clampf(
 				float(c.get("stam", 0.0)) / maxf(_m2b_stam_max(c), 1.0), 0.0, 1.0)
 		(m2b_portrait_btns[id] as Button).modulate = \
@@ -20035,6 +20058,73 @@ func _wound_text(c: Dictionary) -> String:
 		parts.append("耐力耗尽：只能走不能跑，停下恢复耐力")
 	return "无伤势" if parts.is_empty() else "；".join(parts)
 
+## 一键包扎指定成员: 先用其自身绷带, 没有则用玩家绷带(直接给队友用)。
+## 返回是否真用掉一卷; 拒绝原因走横幅。HUD头像/队伍页/装备页共用。
+func _bandage_target(cid: String) -> bool:
+	var c := _m2b_char(cid)
+	if c.is_empty():
+		return false
+	var f := _m2b_fighter_of(c)
+	if f == null:
+		return false
+	var nm := str(c.get("name", cid))
+	var downed := f.state == "dead" and not bool(c.get("permadead", false))
+	if f.state == "dead" and not downed:
+		_banner("%s已经死了，救不回来了" % nm)
+		return false
+	if f.state == "combat":
+		_banner("%s战斗中包扎不了：先撤退脱战" % nm)
+		return false
+	if not downed and f.hp >= f.hp_max - 1.0:
+		_banner("%s没受伤（生命%d/%d），省着绷带" % [nm, int(f.hp), int(f.hp_max)])
+		return false
+	var inv: Dictionary = c.get("inv", {})
+	var from_player := false
+	if cid == "player":
+		if int(m1.bandage) <= 0:
+			_banner("没绷带了：诊所/市场买")
+			return false
+		m1.bandage = int(m1.bandage) - 1
+	elif int(inv.get("bandage", 0)) > 0:
+		inv["bandage"] = int(inv["bandage"]) - 1
+		c["inv"] = inv
+	elif int(m1.bandage) > 0:
+		m1.bandage = int(m1.bandage) - 1
+		from_player = true
+	else:
+		_banner("%s和你都没有绷带了：诊所/市场买" % nm)
+		return false
+	var hp0 := int(maxf(f.hp, 0.0))
+	if downed:
+		c["downed_t"] = -1.0
+		f.hp = f.hp_max * 0.35
+		f.state = "idle"
+		f.opponent = null
+		f.dead_t = 0.0
+		f.pose_cur.clear()
+		_banner("%s被救醒了，生命%d/%d%s" % [nm, int(f.hp), int(f.hp_max),
+			"（用了你的绷带）" if from_player else ""])
+	else:
+		f.hp = minf(f.hp_max, f.hp + 32.0)
+		_banner("包扎%s：生命%d→%d/%d%s" % [nm, hp0, int(f.hp), int(f.hp_max),
+			"（用了你的绷带）" if from_player else ""])
+	_m1_refresh()
+	_m2b_refresh_portraits()
+	return true
+
+func _bandage_avail(cid: String) -> int:
+	if cid == "player":
+		return int(m1.bandage)
+	var c := _m2b_char(cid)
+	return int((c.get("inv", {}) as Dictionary).get("bandage", 0)) + int(m1.bandage)
+
+func _hp_color(f) -> Color:
+	if f == null or f.state == "dead":
+		return Color(0.90, 0.35, 0.30)
+	var r: float = f.hp / maxf(f.hp_max, 1.0)
+	return Color(0.51, 0.68, 0.50) if r > 0.6 else \
+		(Color(0.92, 0.72, 0.35) if r > 0.3 else Color(0.90, 0.42, 0.35))
+
 func _rpg_use_consumable(kind: String) -> void:
 	var c := _m2b_char(rpg_char)
 	if c.is_empty():
@@ -20043,14 +20133,14 @@ func _rpg_use_consumable(kind: String) -> void:
 	if kind == "scrap":
 		_banner("废铁是材料：卖给商人或交收集委托，不能直接使用")
 		return
-	if rpg_char == "player":
+	if kind == "bandage":
+		_bandage_target(rpg_char) # 自身优先, 没有用玩家的, 一键完成
+	elif rpg_char == "player":
 		if kind == "food":
 			if float(m1.hunger) >= 99.0:
 				_banner("已经吃饱了，省着干粮")
 			else:
 				_m1_eat() # 干粮-1 饱腹+45
-		elif kind == "bandage":
-			_m1_bandage() # 战斗中拒绝/满血拒绝, 否则绷带-1 生命+32
 	else:
 		var inv: Dictionary = c.get("inv", {})
 		if int(inv.get(kind, 0)) <= 0:
@@ -20063,29 +20153,6 @@ func _rpg_use_consumable(kind: String) -> void:
 			inv["food"] = int(inv["food"]) - 1
 			c["hunger"] = minf(100.0, float(c.get("hunger", 0.0)) + 45.0)
 			_banner("%s吃下干粮，饱腹%d" % [str(c.get("name", "")), int(float(c["hunger"]))])
-		elif kind == "bandage":
-			if f.state == "dead":
-				if bool(c.get("permadead", false)):
-					_banner("%s已经死了，救不回来了" % str(c.get("name", "")))
-					return
-				inv["bandage"] = int(inv["bandage"]) - 1
-				c["downed_t"] = -1.0
-				f.hp = f.hp_max * 0.35
-				f.state = "idle"
-				f.opponent = null
-				f.dead_t = 0.0
-				f.pose_cur.clear()
-				_banner("%s被救醒了，生命%d" % [str(c.get("name", "")), int(f.hp)])
-			elif f.state == "combat":
-				_banner("战斗中包扎不了：先撤退脱战")
-				return
-			elif f.hp >= f.hp_max - 1.0:
-				_banner("%s没受伤，省着绷带" % str(c.get("name", "")))
-				return
-			else:
-				inv["bandage"] = int(inv["bandage"]) - 1
-				f.hp = minf(f.hp_max, f.hp + 32.0)
-				_banner("包扎%s，生命%d" % [str(c.get("name", "")), int(f.hp)])
 		c["inv"] = inv
 	_m1_refresh()
 	_m2b_refresh_portraits()
@@ -20174,12 +20241,22 @@ func _rpg_char_selector(y: float) -> void:
 	for i in ids.size():
 		var cid: String = ids[i]
 		var c := _m2b_char(cid)
-		var b := _rpg_btn(rpg_content, str(c.get("name", cid)),
-			Vector2(16 + i * 130, y), Vector2(122, 36),
+		var f := _m2b_fighter_of(c)
+		var b := _rpg_btn(rpg_content, "",
+			Vector2(16 + i * 196, y), Vector2(188, 40),
 			func() -> void:
 				rpg_char = cid
 				rpg_sel_item = ""
 				_rpg_rebuild())
+		b.tooltip_text = str(c.get("name", cid))
+		var hp_txt := "倒地待救!" if f != null and f.state == "dead" else \
+			("生命 %d/%d" % [int(maxf(f.hp, 0.0)), int(f.hp_max)] if f != null else "")
+		var lb := _label(b, "%s  %s" % [str(c.get("name", cid)), hp_txt],
+			14, Vector2(10, 2), _hp_color(f))
+		lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if f != null:
+			var hb := _bar(b, Vector2(10, 26), Vector2(168, 8), _hp_color(f))
+			hb.value = clampf(f.hp / maxf(f.hp_max, 1.0), 0.0, 1.0)
 		if cid == rpg_char:
 			b.modulate = Color(1.3, 1.15, 0.8)
 
@@ -20328,14 +20405,25 @@ func _rpg_equip_tab() -> void:
 			["绷", "绷带", int(inv.get("bandage", 0)), "bandage"],
 			["铁", "废铁", int(inv.get("scrap", 0)), "scrap"]]
 	var cy := 120 + int(ceil(float(maxi(bag.size(), 1)) / 3.0)) * 56 + 6
-	_label(rpg_content, "道具（点选后在下方使用）", 14, Vector2(424, cy - 24), NEON_CYAN)
+	var cf := _m2b_fighter_of(c)
+	_label(rpg_content, "道具（点按直接用）· %s生命 %d/%d" % [
+		str(c.get("name", "")), int(maxf(cf.hp, 0.0)) if cf else 0,
+		int(cf.hp_max) if cf else 0], 14, Vector2(424, cy - 24), _hp_color(cf))
 	for i in cons.size():
 		var kind: String = str(cons[i][3])
+		var sub := "×%d · 材料" % int(cons[i][2]) if kind == "scrap" else \
+			("可用%d · 点按包扎+32" % _bandage_avail(rpg_char) if kind == "bandage"
+			else "×%d · 点按吃" % int(cons[i][2]))
 		_rpg_tile(rpg_content, Vector2(424 + i * 164, cy), Vector2(156, 54),
-			str(cons[i][0]), str(cons[i][1]), "×%d · 点选使用" % int(cons[i][2]),
-			NEON_AMBER, func() -> void:
-				rpg_sel_item = "cons:" + kind
-				_rpg_rebuild(), rpg_sel_item == "cons:" + kind)
+			str(cons[i][0]), str(cons[i][1]), sub,
+			Color(0.90, 0.42, 0.35) if kind == "bandage" and cf != null
+				and cf.hp < cf.hp_max * 0.6 else NEON_AMBER,
+			func() -> void:
+				if kind == "scrap":
+					rpg_sel_item = "cons:scrap"
+					_rpg_rebuild()
+				else:
+					_rpg_use_consumable(kind))
 	# 详情/对比区
 	var sel := _m2b_find_item(c, rpg_sel_item)
 	var dy := 404
@@ -20362,7 +20450,14 @@ func _rpg_equip_tab() -> void:
 				func() -> void: _rpg_use_consumable(kind2), 16)
 		return
 	if sel.is_empty():
-		_label(detail, "点选装备查看属性与对比，或点选道具使用", 14, Vector2(16, 12), Color(0.68, 0.75, 0.78))
+		_label(detail, "点选装备查看对比；道具点按直接用。%s生命 %d/%d%s" % [
+			str(c.get("name", "")), int(maxf(cf.hp, 0.0)) if cf else 0,
+			int(cf.hp_max) if cf else 0,
+			"（该包扎了）" if cf != null and cf.hp < cf.hp_max * 0.6 else ""],
+			14, Vector2(16, 12), _hp_color(cf))
+		if cf != null:
+			var hb2 := _bar(detail, Vector2(16, 44), Vector2(420, 14), _hp_color(cf))
+			hb2.value = clampf(cf.hp / maxf(cf.hp_max, 1.0), 0.0, 1.0)
 		return
 	var slot2 := str(sel["slot"])
 	var cur := _m2b_find_item(c, str(eq.get(slot2, "")))
@@ -20445,8 +20540,18 @@ func _rpg_team_tab() -> void:
 		st_bar.value = clampf(float(c.get("stam", 0.0)) / maxf(_m2b_stam_max(c), 1.0), 0.0, 1.0)
 		var wl: Label = _label(row, "伤势：" + _wound_text(c), 12, Vector2(330, 60),
 			Color(0.92, 0.62, 0.45))
-		wl.size = Vector2(330, 40)
+		wl.size = Vector2(238, 40)
 		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var heal_btn := _rpg_btn(row, "包扎×%d" % _bandage_avail(cid),
+			Vector2(576, 52), Vector2(92, 40),
+			func() -> void:
+				_bandage_target(cid)
+				_rpg_rebuild(), 14)
+		heal_btn.tooltip_text = "包扎" + str(c.get("name", cid))
+		if f.hp >= f.hp_max - 1.0 and f.state != "dead":
+			heal_btn.modulate = Color(0.55, 0.55, 0.55)
+		elif f.hp < f.hp_max * 0.6 or f.state == "dead":
+			heal_btn.modulate = Color(1.35, 0.85, 0.75)
 		_rpg_btn(row, "选中", Vector2(676, 8), Vector2(64, 36),
 			func() -> void:
 				m2b_sel = [cid]
