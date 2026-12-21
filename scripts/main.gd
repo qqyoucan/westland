@@ -362,6 +362,7 @@ var district_demo := false
 var occl_demo := false
 var kowloon_demo := false
 var perf_demo := false
+var m2aa_demo := false # M2AA 共享池/包扎动作圆环气泡/走路交替验收
 var m2y_demo := false # M2Y 贴图光照验收: 三时段同机位/近景/室内/进门+战斗录帧 # 手机卡顿剖析: draw call/对象/灯光/帧时间 census
 var perf_phase := -1
 var perf_t := 0.0
@@ -1415,6 +1416,7 @@ func _ready() -> void:
 	occl_demo = "--occlusion-demo" in args
 	kowloon_demo = "--kowloon-demo" in args
 	perf_demo = "--perf-demo" in args
+	m2aa_demo = "--m2aa-demo" in args
 	m2y_demo = "--m2y-demo" in args
 	lowpoly_enabled = not ("--legacy-visual" in args or "--stick-visual" in args)
 	if integrated_demo:
@@ -1431,8 +1433,8 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo or perf_demo or m2y_demo
-	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo or perf_demo or m2y_demo # 正式世界验收 demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo or perf_demo or m2y_demo or m2aa_demo
+	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo or perf_demo or m2y_demo or m2aa_demo # 正式世界验收 demo
 	var quality_arg := false
 	for a in args:
 		if a.begins_with("--quality="):
@@ -5540,6 +5542,237 @@ func _perf_census(tag: String) -> void:
 		for k in cpu_ms.keys():
 			print("[cpu] ", tag, " ", k, "_ms_per_frame=", snappedf(float(cpu_ms[k]) / float(cpu_n), 0.01))
 
+# ---------------------------------------------------------------- M2AA 验收
+## --m2aa-demo: 按钮+点地真实操作: (1)YH池装备切FABIO穿戴/防双穿/
+## 卸下回池 (2)点地走路双脚交替采样+GIF帧 (3)头像绷按钮包扎:
+## 缠绕动作/头顶圆环/气泡/完成消失 (4)移动打断圆环消失不耗绷带。
+var m2aa_t := 0.0
+var m2aa_phase := -1
+var m2aa_wait := 0.0
+var m2aa_fail := 0
+var m2aa_uid := ""
+var m2aa_item_name := ""
+var m2aa_frames := 0
+var m2aa_cap_t := 0.0
+var m2aa_swing_prev := [false, false]
+var m2aa_swing_n := [0, 0]
+var m2aa_lift_max := 0.0
+var m2aa_arm_min := 99.0
+var m2aa_arm_max := -99.0
+var m2aa_ring_seen := false
+var m2aa_bubble_seen := false
+var m2aa_band0 := 0
+
+func _m2aa_assert(cond: bool, name: String, detail := "") -> void:
+	print("[m2aa] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		m2aa_fail += 1
+
+func _m2aa_fabio() -> Dictionary:
+	return _m2_npc("fabio")
+
+func _m2aa_demo(delta: float) -> void:
+	m2aa_t += maxf(delta, m2_real_dt)
+	var t := m2aa_t
+	var fabio := _m2aa_fabio()
+	match m2aa_phase:
+		-1:
+			if t > 0.8:
+				Engine.time_scale = 1.0 # 1倍速录制, 步态/缠绕看得清
+				_m2aa_assert(_gb_press("新游戏"), "press new game")
+				m2aa_phase = 0
+				m2aa_wait = t
+		0:
+			if t > m2aa_wait + 2.0:
+				time_of_day = 0.48
+				tod_target = -1.0
+				_refresh_sun()
+				DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_m2aa_walk")
+				DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_m2aa_bandage")
+				player.global_position = Vector3(-6, 0, 0)
+				player.state = "idle"
+				player.nav_path = PackedVector3Array()
+				var ff: Fighter = fabio["f"]
+				ff.global_position = Vector3(-4.6, 0, 1.2)
+				ff.state = "idle"
+				fabio["order"] = "wait"
+				cam_target = player.global_position
+				# 模拟搜刮/买入进YH背包的一件未装备皮甲 -> 应进共享池
+				var it := _m2b_make_item("chest1", 2)
+				m2aa_uid = str(it["uid"])
+				m2aa_item_name = str(it["name"])
+				_m2b_bag(m2b_player).append(it)
+				var pe := _m2b_pool_find(m2aa_uid)
+				_m2aa_assert(not pe.is_empty() and str(pe["owner"]) == "player",
+					"pool contains YH unequipped", m2aa_item_name)
+				_m2aa_assert(_gb_press("装备"), "press equip nav")
+				m2aa_phase = 1
+				m2aa_wait = t
+		1:
+			if t > m2aa_wait + 0.7:
+				_shot("m2aa-pool-yh.png")
+				_m2aa_assert(_gb_press("FABIO"), "switch to FABIO in equip ui")
+				m2aa_phase = 2
+				m2aa_wait = t
+		2:
+			if t > m2aa_wait + 0.7:
+				_m2aa_assert(rpg_char == "fabio", "rpg char is fabio", rpg_char)
+				_shot("m2aa-pool-fabio.png")
+				_m2aa_assert(_gb_press(m2aa_item_name), "select pool item", m2aa_item_name)
+				m2aa_phase = 3
+				m2aa_wait = t
+		3:
+			if t > m2aa_wait + 0.7:
+				_shot("m2aa-pool-selected.png")
+				_m2aa_assert(_gb_press("给FABIO装备"), "press equip for fabio")
+				m2aa_phase = 4
+				m2aa_wait = t
+		4:
+			if t > m2aa_wait + 0.7:
+				_m2aa_assert(str(_m2b_equip_map(fabio).get("chest", "")) == m2aa_uid,
+					"fabio wears YH pool item")
+				_m2aa_assert(_m2b_pool_find(m2aa_uid).is_empty(),
+					"equipped item not in pool")
+				_m2aa_assert(_m2b_find_item(m2b_player, m2aa_uid).is_empty(),
+					"item moved out of YH bag (no copy)")
+				_m2aa_assert(not _m2b_equip_item("player", m2aa_uid, false),
+					"same item cannot be worn by two")
+				_shot("m2aa-pool-equipped.png")
+				# 卸下回池再穿回, 验证回池可见
+				_m2b_unequip("fabio", "chest")
+				_m2aa_assert(not _m2b_pool_find(m2aa_uid).is_empty(),
+					"unequip returns to pool")
+				_m2aa_assert(_m2b_equip_item("fabio", m2aa_uid, false),
+					"re-equip from pool")
+				_gb_press("关闭")
+				m2aa_phase = 5
+				m2aa_wait = t
+		5: # 点地走路 (走模式按钮 + 点地面)
+			if t > m2aa_wait + 0.5:
+				if m2b_run_mode:
+					for b in m2b_order_btns:
+						if is_instance_valid(b) and (b as Button).name == "m2b_run_btn":
+							(b as Button).pressed.emit()
+				_m2aa_assert(not m2b_run_mode, "walk mode via button")
+				fabio["order"] = "follow"
+				cam_override_dist = 7.5
+				m2aa_frames = 0
+				m2aa_swing_n = [0, 0]
+				m2aa_lift_max = 0.0
+				_gb_tap_world(Vector3(5, 0, 0))
+				m2aa_phase = 6
+				m2aa_wait = t
+		6:
+			cam_focus_override = player.global_position
+			cam_target = player.global_position
+			if t > m2aa_wait + 1.2:
+				m2aa_lift_max = maxf(m2aa_lift_max, maxf(
+					player.foot_l.global_position.y,
+					player.foot_r.global_position.y) - player.nav_y)
+			m2aa_cap_t -= m2_real_dt
+			if m2aa_cap_t <= 0.0 and m2aa_frames < 40:
+				m2aa_cap_t = 0.11
+				_capture_frame("frames_m2aa_walk", m2aa_frames)
+				m2aa_frames += 1
+			if player.global_position.x > 2.5 or t > m2aa_wait + 16.0:
+				_m2aa_assert(m2aa_swing_n[0] >= 3 and m2aa_swing_n[1] >= 3,
+					"both feet alternate while walking", str(m2aa_swing_n))
+				_m2aa_assert(m2aa_lift_max > 0.07, "foot lifts off ground",
+					str(snappedf(m2aa_lift_max, 0.001)))
+				_shot("m2aa-walk.png")
+				m2aa_phase = 7
+				m2aa_wait = t
+		7: # 包扎: FABIO 出血站立, 点头像绷按钮
+			if t > m2aa_wait + 0.5:
+				cam_override_dist = 6.5
+				var ff2: Fighter = fabio["f"]
+				player.global_position = Vector3(0, 0, 0)
+				player.state = "idle"
+				player.nav_path = PackedVector3Array()
+				player.rotation.y = PI / 2.0
+				ff2.global_position = Vector3(1.1, 0, 0)
+				ff2.state = "idle"
+				ff2.nav_path = PackedVector3Array()
+				ff2.hp = 48.0
+				fabio["order"] = "wait"
+				fabio["bleeding"] = true
+				fabio["stabilized"] = false
+				if int(m1.bandage) < 3:
+					m1.bandage = 3
+				m2aa_band0 = int(m1.bandage)
+				m2aa_frames = 0
+				m2aa_arm_min = 99.0
+				m2aa_arm_max = -99.0
+				m2aa_ring_seen = false
+				m2aa_bubble_seen = false
+				_m2aa_assert(_gb_press("包扎FABIO"), "press portrait bandage btn")
+				m2aa_phase = 8
+				m2aa_wait = t
+		8:
+			cam_focus_override = Vector3(0.55, 0, 0)
+			cam_target = cam_focus_override
+			if not med_channel.is_empty() \
+					and str(med_channel.get("phase", "")) == "channel":
+				var alx := float(player.pose_cur.get("alx", 0.0))
+				m2aa_arm_min = minf(m2aa_arm_min, alx)
+				m2aa_arm_max = maxf(m2aa_arm_max, alx)
+				if med_ring != null and med_ring.visible and med_ring_k > 0.05:
+					m2aa_ring_seen = true
+				for fl in floaters:
+					if fl.get("follow", null) == player:
+						m2aa_bubble_seen = true
+				m2aa_cap_t -= m2_real_dt
+				if m2aa_cap_t <= 0.0 and m2aa_frames < 48:
+					m2aa_cap_t = 0.11
+					_capture_frame("frames_m2aa_bandage", m2aa_frames)
+					m2aa_frames += 1
+			if (med_channel.is_empty() and t > m2aa_wait + 2.0) or t > m2aa_wait + 20.0:
+				_m2aa_assert(m2aa_ring_seen, "progress ring visible overhead")
+				_m2aa_assert(m2aa_bubble_seen, "bandage speech bubble")
+				_m2aa_assert(m2aa_arm_max - m2aa_arm_min > 0.35,
+					"rescuer arms wrap (alx oscillates)",
+					str(snappedf(m2aa_arm_max - m2aa_arm_min, 0.01)))
+				_m2aa_assert(not bool(fabio.get("bleeding", true)),
+					"bleeding stopped after bandage")
+				_m2aa_assert(med_ring == null or not med_ring.visible,
+					"ring hidden after complete")
+				_shot("m2aa-bandage-done.png")
+				m2aa_phase = 9
+				m2aa_wait = t
+		9: # 打断: 再次出血包扎, 读条中点地移动打断
+			if t > m2aa_wait + 0.5:
+				var ff3: Fighter = fabio["f"]
+				ff3.hp = 40.0
+				fabio["bleeding"] = true
+				fabio["stabilized"] = false
+				m2aa_band0 = int(m1.bandage)
+				_gb_press("包扎FABIO")
+				m2aa_phase = 10
+				m2aa_wait = t
+		10:
+			cam_focus_override = Vector3(0.55, 0, 0)
+			cam_target = cam_focus_override
+			if not med_channel.is_empty() and med_ring_k > 0.25:
+				_gb_tap_world(Vector3(-5, 0, 3))
+				m2aa_phase = 11
+				m2aa_wait = t
+			elif t > m2aa_wait + 12.0:
+				_m2aa_assert(false, "interrupt setup channel started")
+				m2aa_phase = 11
+				m2aa_wait = t
+		11:
+			if t > m2aa_wait + 1.5:
+				_m2aa_assert(med_channel.is_empty(), "bandage interrupted by move")
+				_m2aa_assert(med_ring == null or not med_ring.visible,
+					"ring hidden after interrupt")
+				_m2aa_assert(int(m1.bandage) == m2aa_band0,
+					"bandage not consumed on interrupt")
+				cam_focus_override = Vector3.INF
+				cam_override_dist = -1.0
+				print("[m2aa] DONE fail=", m2aa_fail)
+				get_tree().quit(1 if m2aa_fail > 0 else 0)
+
+
 func _perf_demo(delta: float) -> void:
 	perf_t += maxf(delta, m2_real_dt)
 	if perf_phase >= 0:
@@ -8051,7 +8284,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 		var to_cap := 0.44 if running else (0.26 if f.weapon == 2 and f.state == "combat" else 0.36) # 击剑步距随速度小步封顶
 		if to_vec.length() > to_cap:
 			to_vec = to_vec.normalized() * to_cap
-		var thresh := 0.36 if running else (0.26 if f.state == "move" else (0.07 if f.weapon == 4 else (0.115 if f.weapon == 2 else (0.11 if f.skill == 1 else 0.15)))) # 击剑小步滑步阈值更小
+		var thresh := 0.36 if running else (0.20 if f.state == "move" else (0.07 if f.weapon == 4 else (0.115 if f.weapon == 2 else (0.11 if f.skill == 1 else 0.15)))) # 击剑小步滑步阈值更小
 		if speed < 0.35:
 			thresh = minf(thresh, 0.13) # 急停刹步：收脚回站位
 		var errs := [0.0, 0.0]
@@ -8081,6 +8314,7 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 				# 跑步腾空期：后脚蹬离后双脚短暂离地（真跑步周期），
 				# 对侧摆动过 38% 即可离地，不必等它落地
 				if not (running and prog > 0.38) and not (speed > 3.1 and prog > 0.55) \
+						and not (f.state == "move" and prog > 0.55) \
 						and errs[i] < (0.20 if f.weapon == 4 else 0.27):
 					continue # 另一只脚还在摆动，先支撑（误差过大则立即迈步防拖脚/超腿长拖行）
 			if f.weapon == 2 and f.state == "combat" and wants[other] and not f.foot_swing[other]:
@@ -8121,9 +8355,14 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 			var step_len := Vector2(home2.x - f.foot_from[i].x,
 				home2.z - f.foot_from[i].z).length()
 			var swing_speed := 5.8 if f.state == "move" else (7.5 if f.weapon == 4 else (4.4 if f.weapon == 5 else (3.4 if f.weapon == 2 else (3.4 if f.skill == 1 else 2.7))))
-			f.foot_dur[i] = run_swing_dur if running else clampf(step_len / swing_speed,
-				0.07 if f.weapon == 4 else (0.09 if f.weapon == 5 else (0.16 if f.weapon == 2 else 0.11)), 0.26 if f.weapon == 2 and f.state == "combat" else 0.30)
-			var base_lift := 0.20 if running else (0.16 if f.state == "move" else (0.058 if f.weapon == 4 else (0.034 if f.weapon == 2 else (0.055 if f.skill == 1 else 0.09)))) # 击剑滑步贴地短接触/匕首碎步抓地
+			if f.state == "move" and not running:
+				# M2AA 走路步态: 摆动时长随移速 (1.75m/s约0.28s/步,
+				# 慢走更从容), 旧版0.11s快闪看不出左右交替
+				f.foot_dur[i] = clampf(0.42 - speed * 0.08, 0.26, 0.37)
+			else:
+				f.foot_dur[i] = run_swing_dur if running else clampf(step_len / swing_speed,
+					0.07 if f.weapon == 4 else (0.09 if f.weapon == 5 else (0.16 if f.weapon == 2 else 0.11)), 0.26 if f.weapon == 2 and f.state == "combat" else 0.30)
+			var base_lift := 0.20 if running else (0.125 if f.state == "move" else (0.058 if f.weapon == 4 else (0.034 if f.weapon == 2 else (0.055 if f.skill == 1 else 0.09)))) # 击剑滑步贴地短接触/匕首碎步抓地
 			f.foot_lift[i] = base_lift * (1.35 if running else clampf(0.55 + step_len * 1.1, 0.6, 1.5))
 			if f.weapon == 2 and f.state == "combat":
 				f.fence_step_cd = 0.38 # 步间隔约0.38s: 短步进退有弹性停顿
@@ -8137,6 +8376,8 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 					fence_audit["idle_step_count"] = int(fence_audit.get("idle_step_count", 0)) + 1
 					fence_audit["idle_time_s"] = float(fence_audit.get("idle_time_s", 0.0))
 			f.foot_swing[i] = true
+			if m2aa_demo and f == player and f.state == "move":
+				m2aa_swing_n[i] += 1 # M2AA demo 步数审计 (决策点计数, 不漏帧)
 			if demo and running:
 				run_audit_liftoffs += 1
 				run_audit_toeoff_behind_sum += maxf(-(f.foot_from[i] - pos).dot(vel.normalized()), 0.0)
@@ -8307,6 +8548,9 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 		else:
 			targets.append(f.foot_plant[i])
 			fyaws[i] = float(f.foot_yaw[i])
+		# M2AA: 走路/战斗小步也回填双脚前后差, 摆臂与对侧腿严格反相
+		if f.state == "move" and speed > 0.3:
+			f.run_rel[i] = (targets[i] - pos).dot(vel_dir)
 			support_local_x += (inv_basis * (f.foot_plant[i] - pos)).x
 			support_n += 1
 			# 蹬地脚跟抬起：支撑脚落在身体后方时踝升高、脚尖蹬地（跑动/逼近）
@@ -8317,6 +8561,9 @@ func _apply_gait(f: Fighter, delta: float, p: Dictionary, advance_ok := true) ->
 					var run_k := 0.55 if f.state == "move" and speed > 2.0 else 0.30
 					ankle_ys[i] += minf((-rel - 0.05) * run_k,
 						0.17 if f.state == "move" and speed > 2.0 else 0.13)
+	if not cycle_mode and not braking and f.state == "move" and speed > 0.3:
+		f.run_swing_val = clampf((float(f.run_rel[1]) - float(f.run_rel[0])) / 0.62,
+			-1.0, 1.0)
 	if f.weapon == 2 and f.state == "combat":
 		fyaws[0] += 1.20 # 击剑后脚（左）横置，脚尖朝左，与前脚成 L 形
 	# 重心压向支撑脚必须在 IK 之前定髋位；旧版 IK 后再移髋，
@@ -8597,9 +8844,9 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 	if moving: # 奔跑三要素：全身前倾/双腿严格交替/双手反相摆臂
 		# 腿由相位时钟 IK 驱动（相位差半周期），摆臂直接由双脚前后
 		# 位置差驱动，与对侧腿严格反相，不靠独立相位猜同步。
-		var swing := f.run_swing_val # >0 右脚在前/左脚在后
-		if f.run_blend < 0.05:
-			swing = sin(ph) * 0.6 # 起步混合前兜底
+		var swing := f.run_swing_val # >0 右脚在前/左脚在后 (走/跑都由真实脚位驱动)
+		if f.run_blend < 0.05 and spd < 0.3:
+			swing = sin(ph) * 0.6 # 起步瞬间兜底
 		# Issue #9: 摆臂幅度/肘屈/前倾按速度缩放, 走路 (NPC 0.9-1.3m/s)
 		# 是小摆微屈肘, 不是跑步式 90° 肘大摆; 4.3m/s 奔跑与旧版一致。
 		var run_k := clampf((spd - 1.5) / 2.0, 0.0, 1.0)
@@ -8613,11 +8860,11 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		p["hy"] = lerpf(0.945, 0.876, run_k) + 0.013 * absf(swing) * run_k # 贴地跑髋高起伏约±0.7cm
 		p["llx"] = clampf(-float(f.run_rel[0]) / 0.80, -0.65, 0.65)
 		p["lrx"] = clampf(-float(f.run_rel[1]) / 0.80, -0.65, 0.65)
-		p["slx"] = lerpf(0.18, 0.55, run_k) + maxf(0.0, -swing) * 0.75 * run_k # 左腿前摆小腿折叠
-		p["srx"] = lerpf(0.18, 0.55, run_k) + maxf(0.0, swing) * 0.75 * run_k
+		p["slx"] = lerpf(0.18, 0.55, run_k) + maxf(0.0, -swing) * lerpf(0.38, 0.75, run_k) # 左腿前摆屈膝
+		p["srx"] = lerpf(0.18, 0.55, run_k) + maxf(0.0, swing) * lerpf(0.38, 0.75, run_k)
 		# 摆臂：肘约90°前后摆不横摆；持武器手摆幅小但仍协调
-		var amp_l := lerpf(0.30, 0.62, run_k)
-		var amp_r := lerpf(0.30, 0.62, run_k)
+		var amp_l := lerpf(0.44, 0.62, run_k) # 走路摆臂看得见但不夸张
+		var amp_r := lerpf(0.44, 0.62, run_k)
 		var elbow := lerpf(-0.38, -1.35, run_k) # 走路肘微屈垂摆, 跑步收肘
 		if f.draw_k < 0.5:
 			# 非战斗武器已收纳（背/腰）：双臂自然反相摆臂，不再假装握持。
@@ -8847,6 +9094,34 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 				else:
 					p[key] = lerpf(float(f.trans_from[key]), float(p[key]), tk)
 		rate = maxf(rate, 20.0) # 紧跟混合目标, 过渡时长由 tk 决定
+	# ---- M2AA 包扎动作: 施救者双手在伤处交替缠绕 (读条期覆盖手臂/躯干,
+	# 不改判定; 打断/完成即恢复原姿态)。自包扎缠自己腹/腿, 爬行只动手臂。
+	var bandaging: bool = formal and not med_channel.is_empty() \
+		and str(med_channel.get("phase", "")) == "channel" \
+		and med_channel.get("actor_f", null) == f and f.attack_t < 0.0
+	if bandaging:
+		var self_med: bool = str(med_channel.get("actor", "")) \
+			== str(med_channel.get("target", ""))
+		var bw := t * 7.0 # 缠绕周期约0.9秒
+		var bs := sin(bw)
+		var bc := cos(bw)
+		if not f.crawling:
+			p["hy"] = 0.90 if self_med else 0.80 # 救人半蹲俯身, 膝由步态IK弯
+			p["tx"] = 0.30 if self_med else 0.44
+			p["hx"] = 0.34 # 低头看伤处
+			p["ty"] = 0.07 * bs
+		var reach := -0.58 if self_med else -0.98
+		if f.crawling:
+			reach = -1.25
+		p["alx"] = reach + 0.36 * bs # 左手前探缠绕
+		p["arx"] = reach - 0.36 * bs # 右手反相交替
+		p["alz"] = 0.32 + 0.17 * bc # 双手向中线收拢画圈
+		p["arz"] = -0.32 - 0.17 * bc
+		p["flx"] = -0.72 - 0.42 * maxf(bs, 0.0) # 拉紧时屈肘
+		p["frx"] = -0.72 - 0.42 * maxf(-bs, 0.0)
+		p["wlx"] = -0.35 + 0.25 * bc
+		p["wrx"] = -0.35 - 0.25 * bc
+		rate = maxf(rate, 15.0)
 	# ---- 平滑应用
 	var w := clampf(rate * delta, 0.0, 1.0)
 	for key in p:
@@ -8861,8 +9136,8 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			f.pose_cur[key] = cur + step
 		else:
 			f.pose_cur[key] = lerpf(cur, float(p[key]), w)
-	if moving: # 摆臂加速跟随双脚相位，防平滑滞后破坏反相协调
-		for key in ["alx", "arx", "flx", "frx"]:
+	if moving or bandaging: # 摆臂/缠绕加速跟随，防平滑滞后糊掉交替
+		for key in ["alx", "arx", "flx", "frx", "alz", "arz"]:
 			f.pose_cur[key] = lerpf(float(f.pose_cur[key]), float(p[key]), 0.55)
 	if f.weapon == 4 and f.react_t >= 0.0 and f.react_kind in ["hit", "stumble"]:
 		# 匕首受击/踉跄右臂加速切到安全轨迹，防关节插值途中刃扫过胸口
@@ -13359,11 +13634,12 @@ const SHOUT_FLEE_TAUNT := ["操，不追了？怂包！", "狗杂种，有种过
 	"他妈的，白跑老子一身汗！", "跑得比狗快，追得比龟慢！",
 	"怂货，回家吃奶去吧！"]
 
-func _shout(f: Fighter, lines: Array, color: Color, cd_sec := 8.0) -> bool:
-	if f == null or f.state == "dead" or lines.is_empty():
+func _shout(f: Fighter, lines: Array, color: Color, cd_sec := 8.0,
+		force := false) -> bool:
+	if f == null or lines.is_empty() or (f.state == "dead" and not force):
 		return false
 	var now := Time.get_ticks_msec()
-	if now < f.shout_until_msec or now - shout_last_msec < 850:
+	if not force and (now < f.shout_until_msec or now - shout_last_msec < 850):
 		return false
 	var active := 0
 	for fl in floaters:
@@ -13779,7 +14055,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if m2y_demo:
+		if m2aa_demo:
+			_m2aa_demo(delta)
+		elif m2y_demo:
 			_m2y_demo(delta)
 		elif perf_demo:
 			_perf_demo(delta)
@@ -23345,6 +23623,41 @@ func _m2b_find_item(c: Dictionary, uid: String) -> Dictionary:
 			return it
 	return {}
 
+# ---------------------------------------------------------------- M2AA 全队共享装备池
+## 共享池 = 全队成员背包中未装备实例的并集 (虚拟池): 实例物理上仍在
+## 携带者背包里, 穿戴时原子转移到穿戴者背包, 卸下即回池。存档格式
+## 不变, 旧存档个人背包未装备件自动入池 (迁移), uid 全局去重防复制
+## (读档去重 + 池内去重双保险)。已装备件不在池里, 同一件不能两人穿。
+## 负重: 池中件重量计在当前携带者身上, 穿戴后转移到穿戴者。
+func _m2b_is_squad(id: String) -> bool:
+	return _m2b_squad_ids().has(id)
+
+func _m2b_pool_items() -> Array: # [{item, owner}] 全队未装备, uid 去重
+	var out: Array = []
+	var seen := {}
+	for id in _m2b_squad_ids():
+		var c := _m2b_char(str(id))
+		var eq := _m2b_equip_map(c)
+		for it in _m2b_bag(c):
+			var uid := str(it.get("uid", ""))
+			if uid == "" or seen.has(uid) or eq.values().has(uid):
+				continue
+			seen[uid] = true
+			out.append({"item": it, "owner": str(id)})
+	return out
+
+func _m2b_pool_find(uid: String) -> Dictionary: # {item, owner} 或 {}
+	for e in _m2b_pool_items():
+		if str((e["item"] as Dictionary).get("uid", "")) == uid:
+			return e
+	return {}
+
+func _m2b_equipped_by(uid: String) -> String: # 哪位队员正穿着 (""=没人)
+	for id in _m2b_squad_ids():
+		if _m2b_equip_map(_m2b_char(str(id))).values().has(uid):
+			return str(id)
+	return ""
+
 func _m2b_stats(id: String) -> Dictionary:
 	if m2b_stats_cache.has(id):
 		return m2b_stats_cache[id]
@@ -23448,10 +23761,24 @@ func _m2b_equip_item(id: String, uid: String, announce := true) -> bool:
 	if c.is_empty() or f == null:
 		return false
 	var it := _m2b_find_item(c, uid)
+	var owner_id := id
+	if it.is_empty() and _m2b_is_squad(id):
+		# M2AA 共享池: 队员可穿池中任何未装备件 (含别人背包里的)
+		var pe := _m2b_pool_find(uid)
+		if not pe.is_empty():
+			it = pe["item"]
+			owner_id = str(pe["owner"])
 	if it.is_empty():
 		if announce:
-			_m1_msg("背包里没有这件装备")
+			var wearer := _m2b_equipped_by(uid)
+			_m1_msg("%s正穿着这件, 先让他卸下回共享池" % str(_m2b_char(wearer).get("name", "队友")) if wearer != "" and wearer != id else "共享池里没有这件装备")
 		return false
+	if owner_id != id:
+		# 穿戴转移负重: 穿戴者拿不动就拒绝, 不复制不丢失
+		if _m2b_weight(c) + float(it.get("weight", 0.0)) > _m2b_carry_cap(c) * 1.6:
+			if announce:
+				_m1_msg("%s负重已满, 穿不动%s" % [str(c.get("name", "")), str(it.get("name", ""))])
+			return false
 	var slot := str(it["slot"])
 	if slot == "weapon" and f.state == "combat":
 		if announce:
@@ -23478,6 +23805,11 @@ func _m2b_equip_item(id: String, uid: String, announce := true) -> bool:
 			_m1_msg("双手武器: 副手已卸下回背包")
 	if slot == "weapon" and int(it.get("weapon", -1)) == 3 and eq.has("offhand"):
 		eq.erase("offhand")
+	if owner_id != id:
+		# M2AA: 实例从原携带者背包原子转移到穿戴者 (同一 uid 只在一处)
+		_m2b_bag(_m2b_char(owner_id)).erase(it)
+		_m2b_bag(c).append(it)
+		_m2b_dirty(owner_id)
 	eq[slot] = uid
 	_m2b_dirty(id)
 	if slot == "weapon":
@@ -23497,6 +23829,8 @@ func _m2b_unequip(id: String, slot: String) -> void:
 		return
 	_m2b_equip_map(c).erase(slot)
 	_m2b_dirty(id)
+	_m1_msg("%s卸下%s, 回全队共享池" % [str(c.get("name", "")),
+		str(M2B_SLOT_NAMES.get(slot, slot))])
 
 func _m2b_prof_of(c: Dictionary) -> Array:
 	if str(c.get("id", "")) == "player":
@@ -24414,6 +24748,7 @@ func _m2b_tick(sim_dt: float, real_dt: float) -> void:
 	_m2b_music_tick(real_dt)
 	_shout_tick(sim_dt)
 	_med_tick(sim_dt)
+	_med_ring_tick() # M2AA 伤员头顶包扎进度环 (打断/完成即消失)
 	_carry_tick()
 	if sim_dt > 0.0:
 		_m2b_queue_tick()
@@ -24537,7 +24872,7 @@ func _m2b_open_backpack() -> void:
 	# 角色切换 (玩家+同伴各自背包)
 	var ids := _m2b_squad_ids()
 	var next_id: String = ids[(ids.find(m2b_bag_char) + 1) % ids.size()]
-	actions.append(["看%s的背包" % str(_m2b_char(next_id).get("name", "")),
+	actions.append(["切换到%s" % str(_m2b_char(next_id).get("name", "")),
 		func() -> void:
 			m2b_bag_char = next_id
 			m2b_bag_page = 0
@@ -24560,8 +24895,13 @@ func _m2b_open_backpack() -> void:
 		actions.append(["与%s交换" % str(c.get("name", "")), func() -> void:
 			m2b_exchange_page = 0
 			_m2b_open_exchange(m2b_bag_char)])
-	# 装备列表分页 (每页4件)
-	var bag := _m2b_bag(c)
+	# 装备列表分页 (每页4件): 本人已装备 + 全队共享池未装备 (M2AA)
+	var bag: Array = []
+	for bit in _m2b_bag(c):
+		if eq.values().has(str(bit["uid"])):
+			bag.append(bit)
+	for pe in _m2b_pool_items():
+		bag.append(pe["item"])
 	var pages := maxi(1, int(ceil(float(bag.size()) / 4.0)))
 	m2b_bag_page = clampi(m2b_bag_page, 0, pages - 1)
 	for i in range(m2b_bag_page * 4, mini(bag.size(), m2b_bag_page * 4 + 4)):
@@ -24582,7 +24922,7 @@ func _m2b_open_backpack() -> void:
 		actions.append(["下一页 %d/%d" % [m2b_bag_page + 1, pages], func() -> void:
 			m2b_bag_page = (m2b_bag_page + 1) % pages
 			_m2b_open_backpack()])
-	_m1_panel_show("背包 · %s" % str(c.get("name", "")), body, actions)
+	_m1_panel_show("共享装备池 · 给%s穿" % str(c.get("name", "")), body, actions)
 
 # ---------------------------------------------------------------- 队伍 UI
 func _m2b_open_team() -> void:
@@ -24734,28 +25074,26 @@ func _m2b_open_trade(e: Dictionary) -> void:
 				return
 			shop.erase(it)
 			e["gold"] = int(e["gold"]) + price2
-			_m2b_bag(m2b_player).append(it) # 实例原样转移, 不复制
+			_m2b_bag(m2b_player).append(it) # 实例原样转移, 不复制; 入全队共享池
 			_m2_relation(e, 1)
-			_m1_msg("%s入背包" % str(it["name"]))
+			_m1_msg("%s入全队共享池, 装备界面可给任何队员穿" % str(it["name"]))
 			_m2b_open_trade(e)])
 	if pages > 1:
 		actions.append(["装备下一页 %d/%d" % [m2b_trade_page + 1, pages], func() -> void:
 			m2b_trade_page = (m2b_trade_page + 1) % pages
 			_m2b_open_trade(e)])
-	# 卖出: 玩家背包中未装备的装备 (半价)
-	var sellable: Array = []
-	for it3 in _m2b_bag(m2b_player):
-		if not _m2b_equip_map(m2b_player).values().has(str(it3["uid"])):
-			sellable.append(it3)
+	# 卖出: 全队共享池中未装备的装备 (半价, 已装备的不卖)
+	var sellable: Array = _m2b_pool_items()
 	if not sellable.is_empty() and actions.size() < 8:
-		var sit: Dictionary = sellable[0]
+		var sit: Dictionary = sellable[0]["item"]
+		var sit_owner: String = str(sellable[0]["owner"])
 		var sprice := maxi(1, int(int(sit["price"]) * 0.5
 			* clampf(float(sit["dur"]) / maxf(float(sit["dur_max"]), 1.0), 0.2, 1.0)))
 		actions.append([_m2b_item_trade_label("卖 ", sit, sprice), func() -> void:
 			if int(e["gold"]) < sprice:
 				_m1_msg("%s钱不够" % str(e["name"]))
 				return
-			_m2b_bag(m2b_player).erase(sit)
+			_m2b_bag(_m2b_char(sit_owner)).erase(sit) # 从携带者处移除, 不复制
 			(e.get("shop", []) as Array).append(sit)
 			e["gold"] = int(e["gold"]) - sprice
 			m1.gold = int(m1.gold) + sprice
@@ -25021,7 +25359,8 @@ func _start_bandage(actor_id: String, target_id: String) -> bool:
 		af.nav_path = PackedVector3Array()
 	med_channel = {"actor": actor_id, "target": target_id, "phase": "approach",
 		"t": 0.0, "dur": dur, "actor_hp": af.hp, "last_sec": -1,
-		"age": 0.0, "move_t": 0.0}
+		"age": 0.0, "move_t": 0.0, "actor_f": af, "target_f": tf,
+		"said_start": false, "said_mid": false}
 	if actor_id == "player" and target_id != "player":
 		# 玩家施救走统一交互接近, 到位后读条
 		if not _interact_reachable(player, tf.global_position):
@@ -25142,6 +25481,14 @@ func _med_tick(dt: float) -> void:
 				af.state = "idle"
 			af.face_towards(tf.global_position, 1.0, 10.0)
 			_banner("包扎中… %.0f秒（不要移动）" % float(med_channel["dur"]))
+			if not bool(med_channel.get("said_start", false)):
+				med_channel["said_start"] = true
+				if str(med_channel["actor"]) == str(med_channel["target"]):
+					_shout(af, ["嘶…忍住，先止血。", "别流了…撑住。"],
+						Color(0.96, 0.94, 0.88), 8.0, true)
+				else:
+					_shout(af, ["忍着点，别动。", "撑住，我给你缠上。", "别乱动，快好了。"],
+						Color(0.96, 0.94, 0.88), 8.0, true)
 		else:
 			# NPC/队友施救者由医疗任务驱动接近, 不被普通AI覆盖;
 			# 玩家施救走统一交互寻路, 无路径/停滞则超时取消
@@ -25169,6 +25516,14 @@ func _med_tick(dt: float) -> void:
 		_med_cancel("离伤员太远")
 		return
 	med_channel["t"] = float(med_channel["t"]) + dt
+	if not bool(med_channel.get("said_mid", false)) \
+			and float(med_channel["t"]) > float(med_channel["dur"]) * 0.55:
+		med_channel["said_mid"] = true
+		if str(med_channel["actor"]) != str(med_channel["target"]) \
+				and tf.state != "dead":
+			_shout(tf, ["…轻点。", "嘶——好了没？"], Color(0.96, 0.90, 0.82), 8.0, true)
+		else:
+			_shout(af, ["快好了，别动。"], Color(0.96, 0.94, 0.88), 8.0, true)
 	var left := float(med_channel["dur"]) - float(med_channel["t"])
 	var sec := int(ceil(left))
 	if sec != int(med_channel.get("last_sec", -1)) and sec > 0:
@@ -25177,6 +25532,51 @@ func _med_tick(dt: float) -> void:
 	if left <= 0.0:
 		med_channel = {}
 		_med_complete(actor, target)
+
+# M2AA 包扎进度环: 伤员头顶小圆环, 环形填充随读条; 非读条期隐藏。
+var med_ring: Control
+var med_ring_k := 0.0
+var med_ring_pos := Vector2.ZERO
+
+func _med_ring_tick() -> void:
+	var show: bool = formal and not med_channel.is_empty() \
+		and str(med_channel.get("phase", "")) == "channel" and camera != null
+	if show:
+		var tf: Fighter = med_channel.get("target_f", null)
+		if tf == null or not is_instance_valid(tf):
+			show = false
+		else:
+			med_ring_k = clampf(float(med_channel.get("t", 0.0)) \
+				/ maxf(float(med_channel.get("dur", 1.0)), 0.01), 0.0, 1.0)
+			var head_y := 1.15 if tf.state == "dead" or tf.crawling else 2.48
+			med_ring_pos = camera.unproject_position(
+				tf.global_position + Vector3(0, head_y, 0)) + Vector2(44, -6)
+			if camera.is_position_behind(tf.global_position):
+				show = false
+	if med_ring == null:
+		if not show or hud_layer == null:
+			return
+		med_ring = Control.new()
+		med_ring.set_anchors_preset(Control.PRESET_FULL_RECT)
+		med_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud_layer.add_child(med_ring)
+		med_ring.draw.connect(func() -> void:
+			var c := med_ring_pos
+			med_ring.draw_circle(c, 19.0, Color(0.04, 0.05, 0.06, 0.72))
+			med_ring.draw_arc(c, 15.5, 0.0, TAU, 40,
+				Color(0.55, 0.60, 0.62, 0.85), 4.0, true)
+			if med_ring_k > 0.003:
+				med_ring.draw_arc(c, 15.5, -PI / 2.0,
+					-PI / 2.0 + TAU * med_ring_k, 40,
+					Color(0.45, 0.95, 0.62, 0.98), 4.5, true)
+			# 中央十字 (医疗标记, 不用文字)
+			med_ring.draw_line(c + Vector2(-5, 0), c + Vector2(5, 0),
+				Color(0.96, 0.94, 0.88), 2.6, true)
+			med_ring.draw_line(c + Vector2(0, -5), c + Vector2(0, 5),
+				Color(0.96, 0.94, 0.88), 2.6, true))
+	med_ring.visible = show
+	if show:
+		med_ring.queue_redraw()
 
 # ---------------------------------------------------------------- 搬运
 func _start_carry(carrier_id: String, carried_id: String) -> bool:
@@ -25491,6 +25891,7 @@ var rpg_content: Control
 var rpg_tab := "char"
 var rpg_char := "player"
 var rpg_sel_item := ""
+var rpg_pool_page := 0 # M2AA 共享池分页
 var rpg_btns: Array = []
 var rpg_track := true
 const RPG_SLOT_ICON := {"weapon": "剑", "offhand": "盾", "head": "盔", "chest": "甲",
@@ -25792,19 +26193,22 @@ func _rpg_equip_tab() -> void:
 				func() -> void:
 					rpg_sel_item = uid
 					_rpg_rebuild(), rpg_sel_item == uid)
-	_label(rpg_content, "背包（未装备，点选查看对比）", 16, Vector2(424, 94), NEON_CYAN)
-	# 已装备的只在左侧装备栏显示, 背包里不再重复出现
+	_label(rpg_content, "全队共享池（未装备，切换队员都能穿）", 16, Vector2(424, 94), NEON_CYAN)
+	# M2AA: 池=全队未装备并集; 已装备只在左侧装备栏, 不重复进池
+	var pool: Array = _m2b_pool_items()
 	var bag: Array = []
-	for bit in _m2b_bag(c):
-		if not eq.values().has(str(bit["uid"])):
-			bag.append(bit)
+	for pe in pool:
+		bag.append(pe["item"])
+	var pool_pages := maxi(1, int(ceil(float(bag.size()) / 9.0)))
+	rpg_pool_page = clampi(rpg_pool_page, 0, pool_pages - 1)
 	if bag.is_empty():
-		_label(rpg_content, "（没有未装备的装备）", 12, Vector2(424, 124),
+		_label(rpg_content, "（共享池是空的：买入/搜刮的装备会进这里）", 12, Vector2(424, 124),
 			Color(0.68, 0.75, 0.78))
-	for i in bag.size():
+	for i in range(rpg_pool_page * 9, mini(bag.size(), rpg_pool_page * 9 + 9)):
 		var it2: Dictionary = bag[i]
 		var uid2 := str(it2["uid"])
-		_rpg_tile(rpg_content, Vector2(424 + (i % 3) * 164, 120 + (i / 3) * 56),
+		var li := i - rpg_pool_page * 9
+		_rpg_tile(rpg_content, Vector2(424 + (li % 3) * 164, 120 + (li / 3) * 56),
 			Vector2(156, 54), RPG_SLOT_ICON.get(str(it2["slot"]), "物"),
 			str(it2["name"]), "%s · %.1fkg" % [M2B_QUALITY_NAMES[int(it2["quality"])],
 				float(it2["weight"])],
@@ -25822,7 +26226,12 @@ func _rpg_equip_tab() -> void:
 		cons = [["粮", "干粮", int(inv.get("food", 0)), "food"],
 			["绷", "绷带", int(inv.get("bandage", 0)), "bandage"],
 			["铁", "废铁", int(inv.get("scrap", 0)), "scrap"]]
-	var cy := 120 + int(ceil(float(maxi(bag.size(), 1)) / 3.0)) * 56 + 6
+	if pool_pages > 1:
+		_rpg_btn(rpg_content, "共享池下一页 %d/%d" % [rpg_pool_page + 1, pool_pages],
+			Vector2(700, 290), Vector2(200, 30), func() -> void:
+				rpg_pool_page = (rpg_pool_page + 1) % pool_pages
+				_rpg_rebuild(), 13)
+	var cy := 120 + int(ceil(float(maxi(mini(bag.size(), 9), 1)) / 3.0)) * 56 + 38
 	var cf := _m2b_fighter_of(c)
 	_label(rpg_content, "道具（点按直接用）· %s生命 %d/%d" % [
 		str(c.get("name", "")), int(maxf(cf.hp, 0.0)) if cf else 0,
@@ -25844,6 +26253,12 @@ func _rpg_equip_tab() -> void:
 					_rpg_use_consumable(kind))
 	# 详情/对比区
 	var sel := _m2b_find_item(c, rpg_sel_item)
+	var sel_owner := rpg_char
+	if sel.is_empty() and rpg_sel_item != "":
+		var pe2 := _m2b_pool_find(rpg_sel_item) # 共享池件 (在队友背包里)
+		if not pe2.is_empty():
+			sel = pe2["item"]
+			sel_owner = str(pe2["owner"])
 	var dy := 404
 	var detail := _panel(rpg_content)
 	detail.position = Vector2(16, dy)
@@ -25878,13 +26293,15 @@ func _rpg_equip_tab() -> void:
 			hb2.value = clampf(cf.hp / maxf(cf.hp_max, 1.0), 0.0, 1.0)
 		return
 	var slot2 := str(sel["slot"])
+	var equipped2 := eq.values().has(str(sel["uid"]))
 	var cur := _m2b_find_item(c, str(eq.get(slot2, "")))
 	var sel_st := _m2b_item_stats(sel)
 	var cur_st := _m2b_item_stats(cur) if not cur.is_empty() else {}
 	_label(detail, str(sel["name"]), 18, Vector2(16, 8),
 		_rpg_quality_color(int(sel["quality"])))
-	_label(detail, "%s · %s · %.1fkg · 价%d金" % [M2B_QUALITY_NAMES[int(sel["quality"])],
-		M2B_SLOT_NAMES.get(slot2, slot2), float(sel["weight"]), int(sel["price"])],
+	_label(detail, "%s · %s · %.1fkg · 价%d金%s" % [M2B_QUALITY_NAMES[int(sel["quality"])],
+		M2B_SLOT_NAMES.get(slot2, slot2), float(sel["weight"]), int(sel["price"]),
+		"" if equipped2 else " · 在%s包里（共享池）" % str(_m2b_char(sel_owner).get("name", ""))],
 		12, Vector2(16, 36), Color(0.68, 0.75, 0.78))
 	var dur_bar := _bar(detail, Vector2(16, 62), Vector2(240, 10), NEON_AMBER)
 	dur_bar.value = clampf(float(sel["dur"]) / maxf(float(sel["dur_max"]), 1.0), 0.0, 1.0)
@@ -25904,14 +26321,13 @@ func _rpg_equip_tab() -> void:
 	if not cur.is_empty() and str(cur.get("uid", "")) != str(sel["uid"]):
 		_label(detail, "对比已装备：%s" % str(cur["name"]), 12,
 			Vector2(300, 86), Color(0.68, 0.75, 0.78))
-	var equipped2 := eq.values().has(str(sel["uid"]))
 	if equipped2 and slot2 != "weapon":
 		_rpg_btn(detail, "卸下", Vector2(760, 70), Vector2(128, 48),
 			func() -> void:
 				_m2b_unequip(rpg_char, slot2)
 				_rpg_rebuild(), 16)
 	elif not equipped2:
-		_rpg_btn(detail, "装备", Vector2(760, 70), Vector2(128, 48),
+		_rpg_btn(detail, "给%s装备" % str(c.get("name", "")), Vector2(736, 70), Vector2(152, 48),
 			func() -> void:
 				_m2b_equip_item(rpg_char, str(sel["uid"]))
 				_rpg_rebuild(), 16)
@@ -26562,7 +26978,8 @@ func _loot_move_item(uid: String, take: bool) -> void:
 			return
 	var check_w := take or loot_mode == "exchange"
 	if _m2b_transfer_item(src, dst, uid, check_w):
-		loot_msg = "%s %s" % ["拿了" if take else "放过去了（丢弃）", str(it["name"])]
+		loot_msg = ("%s %s（入全队共享池）" % ["拿了", str(it["name"])]) if take \
+			else "放过去了（丢弃） %s" % str(it["name"])
 		# 给活队友武器且他没武器: 自动装备 (旧交换行为保留)
 		if not take and loot_mode == "exchange" \
 				and str(it.get("slot", "")) == "weapon" \
@@ -26644,7 +27061,7 @@ func _loot_rebuild() -> void:
 		func() -> void: _loot_close(), 16)
 	var hint := "点左侧拿走想要的，点右侧把不要的放过去（丢弃）。不会自动全拿。"
 	if loot_mode == "exchange":
-		hint = "队友是活人，不能搜刮：点左侧拿他愿意给的，点右侧把你的给他。不会一键全拿。"
+		hint = "队友是活人，不能搜刮：逐件点选交换消耗品/金币。装备已全队共享，在装备界面给任何队员穿戴。"
 	_label(loot_content, hint, 12, Vector2(16, 42), Color(0.68, 0.75, 0.78))
 	if loot_msg != "":
 		_label(loot_content, loot_msg, 13, Vector2(16, 62), NEON_AMBER)
