@@ -25,7 +25,7 @@ const COL = {
 	"neon_amber": Color(0.85, 0.70, 0.48), "neon_pink": Color(0.78, 0.55, 0.48), # Greyhaven gold #d8b27b
 }
 const QUALITY_NAMES := ["极速", "流畅", "均衡"]
-const QUALITY_DESC := ["缩放0.65·无阴影", "缩放0.85·阴影512·抗锯齿", "缩放1.0·阴影1024·篝火光"]
+const QUALITY_DESC := ["缩放0.70·无阴影·手机推荐", "缩放0.75·阴影512·辉光", "缩放1.0·阴影1024·篝火光"]
 
 var rng := RandomNumberGenerator.new()
 var camera: Camera3D
@@ -36,6 +36,7 @@ var cam_target := Vector3.ZERO
 var cam_dist := 12.5 # 正式版固定45°正交(辐射1/2式), 此值只控制正交视高缩放
 var cam_dist_cur := 12.5
 var cam_yaw := 0.0
+var cam_yaw_override := -999.0 # 演示机位方位覆盖(正式游玩恒-32°)
 var touches := {} # index -> Vector2（双指捏合缩放）
 var pinch_prev := 0.0
 var pinching := false
@@ -102,6 +103,7 @@ var fps_label: Label
 var perf_label: Label
 var quality_btn: Button
 var quality := 0
+var phone_web := false # 手机浏览器: 默认极速档(阴影/辉光/霓虹灯是手机卡顿主因, M2X剖析)
 var adapt_accum := 0.0
 var adapt_frames := 0
 var adapt_low := false
@@ -359,6 +361,13 @@ var lowpoly_all_demo := false # 全员同体系验收: 六武器+队友守卫商
 var district_demo := false
 var occl_demo := false
 var kowloon_demo := false
+var perf_demo := false
+var m2y_demo := false # M2Y 贴图光照验收: 三时段同机位/近景/室内/进门+战斗录帧 # 手机卡顿剖析: draw call/对象/灯光/帧时间 census
+var perf_phase := -1
+var perf_t := 0.0
+var perf_wait := 0.0
+var perf_frames_ms: Array = []
+var perf_last_usec := 0
 var lowpoly_actors := {}
 var lowpoly_enabled := true # P0: 全员 Low Poly; --legacy-visual 显式回退旧适配器(不再修复旧模型)
 var visual_enabled := true # 旧适配器开关 (仅 --legacy-visual 时用)
@@ -796,6 +805,49 @@ func _pbr_mat(pbr_name: String, repeat := Vector2.ONE, tint := Color.WHITE,
 	tex_mats[key] = m
 	return m
 
+## M2Y 贴图包材质 (assets/tex/m2y/, 512级; 原图保留在贴图包, 大图已限512):
+## 共享缓存; 遮挡组由调用方 duplicate 独立 alpha。顶点色乘纹理做逐件明暗。
+const M2Y_TEX := {
+	"asphalt": ["embers_asphalt.jpg", "ground_asphalt_n.png", 0.20, 0.94, 0.0],
+	"concrete": ["embers_concrete.jpg", "wall_plain_n.png", 0.25, 0.92, 0.0],
+	"aged": ["aged_concrete_basecolor.jpg", "", 0.0, 0.94, 0.0],
+	"wall_side": ["wall_plain2.jpg", "wall_plain_n.png", 0.20, 0.92, 0.0],
+	"painted": ["painted_metal_basecolor.jpg", "", 0.0, 0.72, 0.18],
+	"frosted": ["frosted_glass_basecolor.jpg", "", 0.0, 0.85, 0.0],
+	"awning": ["awning_stripes_basecolor.jpg", "", 0.0, 0.95, 0.0],
+	"roof": ["roof_corrugated.jpg", "roof_corrugated_n.png", 0.45, 0.78, 0.22],
+	"metal_floor": ["ground_metal.jpg", "ground_metal_n.png", 0.35, 0.68, 0.30],
+	"stone": ["ground_stone_calm.jpg", "", 0.0, 0.94, 0.0],
+	"sand": ["ground_sand.jpg", "", 0.0, 0.98, 0.0]}
+func _m2y_mat(key: String, repeat := Vector2.ONE, tint := Color.WHITE,
+		vc := true) -> StandardMaterial3D:
+	var ck := "m2y|" + key + "|r" + str(repeat) + "|t" + tint.to_html() + "|vc" + str(vc)
+	if tex_mats.has(ck):
+		return tex_mats[ck]
+	var spec: Array = M2Y_TEX[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = load("res://assets/tex/m2y/" + str(spec[0]))
+	m.albedo_color = tint
+	m.vertex_color_use_as_albedo = vc
+	m.roughness = float(spec[3])
+	m.metallic = float(spec[4])
+	if str(spec[1]) != "":
+		m.normal_enabled = true
+		m.normal_texture = load("res://assets/tex/m2y/" + str(spec[1]))
+		m.normal_scale = float(spec[2])
+	m.set("texture_repeat", 1)
+	m.uv1_scale = Vector3(repeat.x, repeat.y, 1)
+	if key == "wall_side": # 464x512 非方形: 横向补偿防拉伸
+		m.uv1_scale.x *= 512.0 / 464.0
+	if key == "roof": # 384x379 非方形
+		m.uv1_scale.x *= 379.0 / 384.0
+	if key == "awning": # 整图单块棚布: 偏移使世界UV落在[0,1]不横向平铺, 双面
+		m.uv1_offset = Vector3(0.5, 0.5, 0)
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	tex_mats[ck] = m
+	return m
+
 func _pbr_quad(parent: Node, pbr_name: String, size: Vector2, pos: Vector3,
 		rot := Vector3.ZERO, tint := Color.WHITE, metallic := 0.0) -> MeshInstance3D:
 	var repeat := Vector2(maxf(size.x / 3.2, 0.5), maxf(size.y / 3.2, 0.5))
@@ -900,6 +952,16 @@ func _ground_pbr_quad(pbr_name: String, size: Vector2, pos: Vector3,
 	inst.custom_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
 	return inst
 
+
+func _ground_m2y_quad(key: String, size: Vector2, pos: Vector3,
+		rot: Vector3, tint: Color, tile: float) -> MeshInstance3D:
+	var repeat := Vector2(maxf(size.x / tile, 0.4), maxf(size.y / tile, 0.4))
+	var inst := mi(_ground_fade_mesh(size, tint),
+		_ground_fade_mat(_m2y_mat(key, repeat)),
+		self, pos, rot, Vector3(size.x, size.y, 1))
+	inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inst.custom_aabb = AABB(Vector3(-2, -2, -2), Vector3(4, 4, 4))
+	return inst
 
 ## ---------------------------------------------------------------- 人物 UV 分件
 ## 真 UV 分件模型（替代平面面片，解决侧面/背面纸片感）：锥台盒体有厚度，
@@ -1341,6 +1403,8 @@ func _ready() -> void:
 	district_demo = "--district-demo" in args
 	occl_demo = "--occlusion-demo" in args
 	kowloon_demo = "--kowloon-demo" in args
+	perf_demo = "--perf-demo" in args
+	m2y_demo = "--m2y-demo" in args
 	lowpoly_enabled = not ("--legacy-visual" in args or "--stick-visual" in args)
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
@@ -1356,11 +1420,24 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo
-	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo # 正式世界验收 demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo or perf_demo or m2y_demo
+	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo or hud_demo or rain_demo or greyhaven_demo or lowpoly_all_demo or district_demo or occl_demo or kowloon_demo or perf_demo or m2y_demo # 正式世界验收 demo
+	var quality_arg := false
 	for a in args:
 		if a.begins_with("--quality="):
+			quality_arg = true
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
+	# 手机浏览器识别 (iPhone/Android Mobile, 不含iPad): 默认极速档。
+	# 剖析(M2X): 流畅档702 draw call/19盏Omni/辉光+阴影, 极速档428 draw call。
+	# 存档里存的高画质在手机上启动时压到极速, 设置里仍可手动调高。
+	if OS.has_feature("web"):
+		var nav = JavaScriptBridge.get_interface("navigator")
+		if nav:
+			var ua := str(nav.userAgent)
+			phone_web = "iPhone" in ua or ("Android" in ua and "Mobile" in ua)
+	if phone_web and not quality_arg:
+		demo_quality = 0
+		print("[perf] phone web -> default quality 极速")
 	# UI字体 (#11): 英文/数值 Rajdhani SemiBold + 中文思源黑体(Noto Sans CJK SC)子集
 	if ResourceLoader.exists("res://assets/font_rajdhani.ttf"):
 		font = load("res://assets/font_rajdhani.ttf")
@@ -1667,27 +1744,32 @@ func _adaptive_res(delta: float) -> void:
 		return
 	adapt_accum += delta
 	adapt_frames += 1
-	if adapt_accum < 1.0:
+	if adapt_accum < 0.6: # 0.6s窗口快速反应, 不等1秒
 		return
 	var fps := adapt_frames / adapt_accum
 	adapt_accum = 0.0
 	adapt_frames = 0
 	var vp := get_viewport()
-	var cap: float = [0.65, 0.75, 1.0][quality]
-	if fps < 45.0 and vp.scaling_3d_scale > 0.45:
-		vp.scaling_3d_scale = maxf(0.45, vp.scaling_3d_scale - (0.15 if fps < 28.0 else 0.1))
-	elif fps < 30.0 and not adapt_low:
-		adapt_low = true # 分辨率已到底仍卡: 关辉光+阴影保帧率
+	var cap: float = [0.70, 0.75, 1.0][quality]
+	if fps < 26.0 and not adapt_low:
+		# 重卡立刻关辉光+阴影+霓虹灯 (旧逻辑elif被降分辨率分支挡住, 要等数秒)
+		adapt_low = true
 		env.glow_enabled = false
 		sun.shadow_enabled = false
-		print("[adapt] fps=", fps, " glow/shadow off")
-	elif fps > 57.0:
-		if adapt_low:
+		for nl in neon_lights:
+			(nl as OmniLight3D).visible = false
+		print("[adapt] fps=", fps, " glow/shadow/neon off")
+	if fps < 38.0 and vp.scaling_3d_scale > 0.50:
+		vp.scaling_3d_scale = maxf(0.50, vp.scaling_3d_scale - (0.15 if fps < 26.0 else 0.1))
+	elif fps > 55.0:
+		if vp.scaling_3d_scale < cap:
+			vp.scaling_3d_scale = minf(cap, vp.scaling_3d_scale + 0.05)
+		elif adapt_low:
 			adapt_low = false
 			env.glow_enabled = quality >= 1
 			sun.shadow_enabled = quality >= 1
-		elif vp.scaling_3d_scale < cap:
-			vp.scaling_3d_scale = minf(cap, vp.scaling_3d_scale + 0.05)
+			for nl in neon_lights:
+				(nl as OmniLight3D).visible = quality >= 1
 
 # ---------------------------------------------------------------- 画质档位
 func _apply_quality(q: int, announce: bool) -> void:
@@ -1696,8 +1778,8 @@ func _apply_quality(q: int, announce: bool) -> void:
 	vp.msaa_3d = Viewport.MSAA_2X if quality >= 2 else Viewport.MSAA_DISABLED # MSAA 只均衡档, 流畅档省带宽
 	vp.use_taa = false
 	match quality:
-		0: # 极速：0.5 缩放、无阴影、无雾、无动态灯、粒子最少
-			vp.scaling_3d_scale = 0.65
+		0: # 极速(手机默认)：0.70缩放、无阴影(假阴影)、无辉光、无霓虹灯、粒子最少
+			vp.scaling_3d_scale = 0.70
 			sun.shadow_enabled = false
 			env.fog_enabled = true # 雾是废土氛围骨架，极速档也开（密度低）
 			if fire_light:
@@ -1780,15 +1862,15 @@ func _build_environment() -> void:
 	env.fog_density = 0.008
 	env.fog_height_density = 0.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.02
+	env.tonemap_exposure = 1.0 # M2Y 基准曝光, 三时段靠光色/环境分层不靠堆曝光
 	env.adjustment_enabled = true # 低饱和+微对比：废土夜色不艳俗
-	env.adjustment_saturation = 0.82
-	env.adjustment_contrast = 1.22
-	env.adjustment_brightness = 0.97
-	env.glow_enabled = false # 由画质档控制
-	env.glow_intensity = 0.32
-	env.glow_strength = 0.60
-	env.glow_bloom = 0.08
+	env.adjustment_saturation = 0.87
+	env.adjustment_contrast = 1.10
+	env.adjustment_brightness = 1.0
+	env.glow_enabled = false # 由画质档控制(手机极速档关)
+	env.glow_intensity = 0.26
+	env.glow_strength = 0.50
+	env.glow_bloom = 0.06
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -1835,35 +1917,36 @@ func _refresh_sun() -> void:
 	var day := clampf(elev * 2.2 + 0.25, 0.0, 1.0)
 	var dusk: float = clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.30 else 0.0) # Greyhaven 18:40 仍黄昏余光
 	var night := clampf(-elev * 3.0, 0.0, 1.0)
-	sun.light_energy = lerpf(0.85, 2.2, day) + dusk * 0.55 # Greyhaven 黄昏暖阳, 夜不死黑 # 白天强方向光压惨白, 阴影面靠低环境拉开层次 # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
-	sun.light_color = Color(0.62, 0.70, 0.78).lerp(Color(1.0, 0.82, 0.63), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk)) # #ffd0a0
-	# Hao 追加: 夜晚偏蓝调不死黑 (天空/地平线/环境/雾全蓝移抬亮)
-	sky_mat.sky_top_color = Color(0.10, 0.13, 0.15).lerp(Color(0.22, 0.32, 0.36), day).lerp(Color(0.36, 0.34, 0.30), dusk) # Greyhaven 灰蓝黄昏, 非深蓝夜
-	sky_mat.sky_horizon_color = Color(0.16, 0.19, 0.20).lerp(Color(0.42, 0.46, 0.42), day).lerp(Color(0.72, 0.55, 0.38), dusk) # 暖灰地平线
-	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.12).lerp(Color(0.30, 0.24, 0.18), day)
+	# M2Y 三时段(既有时钟平滑插值, 单一WorldEnvironment+单太阳):
+	# 白天中性灰蓝低饱和暖白阳 / 傍晚暖灰橙主光+冷阴影窗灯渐亮 /
+	# 夜深蓝灰青灰+暖窗/诊所青/路灯暖白, 无雨。参考色 暗#222d31 冷灰绿#52645f
+	# 混凝土#75827d 锈褐#745243 暖灯#f2ad6c 青绿#70c4b8 人工对照起点。
+	sun.light_energy = lerpf(0.55, 1.75, day) + dusk * 0.35 # 夜月光不死黑, 白天不惨白
+	sun.light_color = Color(0.49, 0.56, 0.64).lerp(Color(1.0, 0.72, 0.50), dusk).lerp(Color(1.0, 0.95, 0.88), day * (1.0 - dusk))
+	sky_mat.sky_top_color = Color(0.05, 0.08, 0.11).lerp(Color(0.38, 0.46, 0.52), day).lerp(Color(0.30, 0.32, 0.34), dusk)
+	sky_mat.sky_horizon_color = Color(0.10, 0.14, 0.16).lerp(Color(0.62, 0.64, 0.60), day).lerp(Color(0.78, 0.55, 0.36), dusk)
+	sky_mat.ground_bottom_color = Color(0.04, 0.05, 0.07).lerp(Color(0.26, 0.24, 0.20), day)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.18)
-	env.ambient_light_color = Color(0.52, 0.60, 0.62).lerp(Color(0.58, 0.62, 0.56), day).lerp(Color(0.65, 0.73, 0.77), dusk) # Greyhaven ambient #a6bac5
-	env.ambient_light_energy = lerpf(1.05, 0.55, day) + dusk * 0.35 # 黄昏环境托底, 建筑/地面可读
+	env.ambient_light_color = Color(0.30, 0.38, 0.42).lerp(Color(0.55, 0.60, 0.62), day).lerp(Color(0.50, 0.54, 0.55), dusk) # 冷阴影
+	env.ambient_light_energy = lerpf(0.88, 0.44, day) + dusk * 0.16 # 人物/道路/门夜里可读, 不灰白洗
 	if env.fog_enabled:
-		# 夜雾蓝调 HAZY: 密度略升+雾光增亮, 霓虹在雾里泛射而不是硬点
-		env.fog_light_color = Color(0.18, 0.22, 0.23).lerp(Color(0.40, 0.44, 0.43), day).lerp(Color(0.48, 0.50, 0.47), dusk) # Greyhaven fog #67706d
-		env.fog_density = lerpf(0.0038, 0.0028, day) # 夜雾克制(正交机位远, 密度须低否则全屏压黑)
-		env.fog_light_energy = lerpf(1.05, 0.7, day)
-	# 夜晚辉光增强 (HAZY 泛射), 白天收回防糊
-	env.adjustment_brightness = lerpf(1.10, 1.00, day) + dusk * 0.04
-	env.adjustment_contrast = lerpf(1.06, 1.12, day) # 参考工程低对比电影感
-	env.adjustment_saturation = lerpf(0.92, 0.88, day) # 低饱和灰绿/锈/琥珀
-	env.glow_intensity = lerpf(0.34, 0.24, day)
-	env.glow_strength = lerpf(0.58, 0.45, day) # 霓虹克制不糊
-	env.glow_bloom = lerpf(0.09, 0.08, day)
-	sun.shadow_opacity = lerpf(0.55, 0.92, day) # 白天影子压深, 光影到位
+		env.fog_light_color = Color(0.09, 0.12, 0.14).lerp(Color(0.48, 0.52, 0.50), day).lerp(Color(0.52, 0.46, 0.40), dusk)
+		env.fog_density = lerpf(0.0032, 0.0022, day) # 轻雾, 不压黑
+		env.fog_light_energy = lerpf(0.9, 0.65, day)
+	env.adjustment_brightness = lerpf(1.04, 1.0, day) + dusk * 0.02
+	env.adjustment_contrast = lerpf(1.08, 1.12, day)
+	env.adjustment_saturation = lerpf(0.90, 0.82, day) # 低饱和灰绿/锈/琥珀
+	env.glow_intensity = lerpf(0.30, 0.18, day) # 辉光克制, 不满屏霓虹
+	env.glow_strength = lerpf(0.52, 0.42, day)
+	env.glow_bloom = lerpf(0.07, 0.05, day)
+	sun.shadow_opacity = lerpf(0.45, 0.88, day)
 	lamp_factor = clampf(night + dusk * 0.85, 0.0, 1.0)
 	for nl in neon_lights: # 霓虹动态灯随夜幕增亮, 白天近熄
 		var ol := nl as OmniLight3D
-		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.15 + 1.35 * lamp_factor) # 夜里真灯照亮立面/街道
-	win_mat.emission_energy_multiplier = 0.15 + 2.4 * lamp_factor
+		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.10 + 1.05 * lamp_factor) # M2Y 动态点光只重要地点, 强度克制 # 夜里真灯照亮立面/街道
+	win_mat.emission_energy_multiplier = 0.12 + 1.7 * lamp_factor
 	if mat_neon: # 霓虹描边/招牌夜里提亮过辉光阈值, HAZY 泛射
-		var nb := 0.85 + 1.25 * lamp_factor
+		var nb := 0.80 + 0.95 * lamp_factor
 		mat_neon.albedo_color = Color(nb, nb, nb)
 	for g in glow_sprites:
 		var sp := g["node"] as Sprite3D
@@ -1900,7 +1983,7 @@ func _ground_texture() -> ImageTexture:
 
 func _build_town() -> void:
 	# 地面
-	var gm := _pbr_mat("worn_asphalt", Vector2(16, 16), Color(1.55, 1.38, 1.12)) # Greyhaven 暖灰棕地表 # M2V 参考图: 暖棕灰沥青, 4m/tile 细纹理, 夜里可读不死黑
+	var gm := _m2y_mat("asphalt", Vector2(30, 30), Color(0.92, 0.90, 0.84), false) # M2Y 沥青4m/tile+法线0.20 # Greyhaven 暖灰棕地表 # M2V 参考图: 暖棕灰沥青, 4m/tile 细纹理, 夜里可读不死黑
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(120, 120)
 	var ground_inst := mi(ground, gm, self, Vector3(0, 0, 0))
@@ -1916,26 +1999,26 @@ func _build_town() -> void:
 	# 西北市场石板、东南金属地板区、外围沙土荒地；中央交战区保持清晰无障碍
 	# Hao 追加: 分区地面边缘渐隐柔化 (顶点 alpha), 尺寸略放大加宽交融带
 	if formal: # 方位重规划: 主街东西向(西门左-东广场右)+横街南北向, 不再北门在上
-		_ground_pbr_quad("worn_asphalt", Vector2(72.0, 6.0), Vector3(-6.0, 0.025, 0),
-			Vector3(-PI / 2, 0, PI / 2), Color(1.42, 1.26, 1.02)) # 主街 E-W
-		_ground_pbr_quad("worn_asphalt", Vector2(6.0, 46.0), Vector3(5.0, 0.022, 0),
-			Vector3(-PI / 2, 0, 0), Color(1.38, 1.22, 0.98)) # 横街 N-S
+		_ground_m2y_quad("asphalt", Vector2(72.0, 6.0), Vector3(-6.0, 0.025, 0),
+			Vector3(-PI / 2, 0, PI / 2), Color(1.02, 0.98, 0.90), 4.0) # 主街 E-W
+		_ground_m2y_quad("asphalt", Vector2(6.0, 46.0), Vector3(5.0, 0.022, 0),
+			Vector3(-PI / 2, 0, 0), Color(1.0, 0.96, 0.88), 4.0) # 横街 N-S
 		# 支路: 西工业支路 / 北居民支路 / 南居民支路 / 东广场石板 / 小巷铺装
-		_ground_pbr_quad("worn_asphalt", Vector2(4.2, 38.0), Vector3(-15.2, 0.021, 0),
-			Vector3(-PI / 2, 0, 0), Color(1.30, 1.16, 0.94))
-		_ground_pbr_quad("worn_asphalt", Vector2(3.6, 20.0), Vector3(10.0, 0.021, -11.0),
-			Vector3(-PI / 2, 0, 0), Color(1.30, 1.16, 0.94))
-		_ground_pbr_quad("worn_asphalt", Vector2(3.6, 18.0), Vector3(13.5, 0.021, 10.0),
-			Vector3(-PI / 2, 0, 0), Color(1.28, 1.14, 0.92))
-		_ground_tex_quad("ground_stone.jpg", Vector2(13.0, 19.0), Vector3(24.5, 0.023, 1.0),
-			Vector3(-PI / 2, 0, 0.04), Color(0.96, 0.92, 0.84), Vector2(3.4, 5)) # 东广场
-		_ground_tex_quad("ground_stone.jpg", Vector2(12.0, 3.2), Vector3(-1.0, 0.020, -7.2),
-			Vector3(-PI / 2, 0, PI / 2), Color(0.88, 0.84, 0.76), Vector2(3.4, 1)) # 北小巷
-		_ground_tex_quad("ground_stone.jpg", Vector2(12.0, 3.2), Vector3(3.0, 0.020, 7.2),
-			Vector3(-PI / 2, 0, PI / 2), Color(0.86, 0.82, 0.74), Vector2(3.4, 1)) # 南小巷
+		_ground_m2y_quad("asphalt", Vector2(4.2, 38.0), Vector3(-15.2, 0.021, 0),
+			Vector3(-PI / 2, 0, 0), Color(0.96, 0.92, 0.85), 4.0)
+		_ground_m2y_quad("asphalt", Vector2(3.6, 20.0), Vector3(10.0, 0.021, -11.0),
+			Vector3(-PI / 2, 0, 0), Color(0.96, 0.92, 0.85), 4.0)
+		_ground_m2y_quad("asphalt", Vector2(3.6, 18.0), Vector3(13.5, 0.021, 10.0),
+			Vector3(-PI / 2, 0, 0), Color(0.94, 0.90, 0.83), 4.0)
+		_ground_m2y_quad("stone", Vector2(13.0, 19.0), Vector3(24.5, 0.023, 1.0),
+			Vector3(-PI / 2, 0, 0.04), Color(1.05, 1.02, 0.96), 3.2) # 东市场石板 ground_stone_calm
+		_ground_m2y_quad("stone", Vector2(12.0, 3.2), Vector3(-1.0, 0.020, -7.2),
+			Vector3(-PI / 2, 0, PI / 2), Color(1.0, 0.98, 0.92), 3.2) # 北小巷石板
+		_ground_m2y_quad("stone", Vector2(12.0, 3.2), Vector3(3.0, 0.020, 7.2),
+			Vector3(-PI / 2, 0, PI / 2), Color(0.98, 0.96, 0.90), 3.2) # 南小巷石板
 	else:
-		_ground_pbr_quad("worn_asphalt", Vector2(11.0, 36.0), Vector3(0.4, 0.025, 0),
-			Vector3(-PI / 2, 0, 0), Color(0.88, 0.87, 0.90)) # 中央街道 PBR 平铺
+		_ground_m2y_quad("asphalt", Vector2(11.0, 36.0), Vector3(0.4, 0.025, 0),
+			Vector3(-PI / 2, 0, 0), Color(0.88, 0.87, 0.90), 4.0) # 中央街道 PBR 平铺
 	if not formal: # 旧分区贴图互相重叠, 正式版只留中央路+城外荒野沙土
 		_ground_tex_quad("ground_stone.jpg", Vector2(16.5, 12.5), Vector3(-11.5, 0.02, -6.0),
 			Vector3(-PI / 2, 0, 0.3), Color(1.02, 1.02, 1.05), Vector2(4, 3))
@@ -1945,8 +2028,8 @@ func _build_town() -> void:
 			Vector3(-PI / 2, 0, 0.15), Color(0.92, 0.86, 0.76), Vector2(6, 3.5))
 		_ground_tex_quad("ground_stone.jpg", Vector2(13.5, 10.5), Vector3(12.5, 0.018, -8.0),
 			Vector3(-PI / 2, 0, 0.9), Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
-	_ground_tex_quad("ground_sand.jpg", Vector2(22.0, 80.0) if formal else Vector2(38.0, 8.0), Vector3(-37.0, 0.015, 0) if formal else Vector3(0, 0.015, -16.2),
-		Vector3(-PI / 2, 0, 0), Color(0.88, 0.82, 0.72), Vector2(4, 16) if formal else Vector2(8, 2)) # 城外荒野带(西门外)
+	_ground_m2y_quad("sand", Vector2(22.0, 80.0) if formal else Vector2(38.0, 8.0), Vector3(-37.0, 0.015, 0) if formal else Vector3(0, 0.015, -16.2),
+		Vector3(-PI / 2, 0, 0), Color(0.72, 0.68, 0.60), 4.5) # 城外荒地沙土 ground_sand(压暗防过黄)
 	# M2V: 地面无霓虹铺满, 只保留招牌下三处微弱光池(酒馆青/市场琥珀/北门红)
 	var puddles := [[-2.2, 6.8, COL.neon_cyan], [3.4, -3.6, COL.neon_red], [-4.6, -2.4, COL.neon_amber], [5.8, 5.4, COL.neon_cyan]]
 	if formal:
@@ -2024,6 +2107,7 @@ func _build_town() -> void:
 	blob_node = _bbuild("blob", mat_blob, false)
 	pool_node = _bbuild("pool", mat_pool, false)
 	_bbuild("far", mat_vc, false)
+	_bbuild("roof_corr", _m2y_mat("roof"), true) # M2Y 波纹铁皮屋面批(九龙棚屋顶)
 	var scatter_inst := _bbuild("scatter", mat_vc, true)
 	if scatter_inst:
 		scatter_inst.visibility_range_end = 60.0
@@ -2882,7 +2966,7 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	for sx in [-1.0, 1.0]:
 		_add_cyl(canopy, 0.045, 0.045, 2.5, Vector3(sx * 1.35, 1.25, 0.75), COL.metal.darkened(0.35), 8)
 		_add_cyl(canopy, 0.045, 0.045, 2.2, Vector3(sx * 1.35, 1.1, -0.55), COL.metal.darkened(0.35), 8)
-	_add_box(canopy, Vector3(3.1, 0.07, 1.9), Vector3(0, 2.42, 0.1), Color(0.24, 0.20, 0.18), Vector3(0.16, 0, 0)) # 篷布斜顶
+	_add_box(canopy, Vector3(3.1, 0.07, 1.9), Vector3(0, 2.42, 0.1), Color(0.95, 0.93, 0.90), Vector3(0.16, 0, 0)) # M2Y 条纹帆布整图单块斜顶
 	_add_box(_batch("neon"), Vector3(3.12, 0.05, 0.05), Vector3(0, 2.28, 1.02), neon_c.darkened(0.15), Vector3.ZERO, xf) # 篷沿灯带
 	for i in 5: # 柜台货物：罐/箱/发光小件
 		var gx := -1.0 + i * 0.5
@@ -2908,7 +2992,8 @@ func _stall(pos: Vector3, yaw: float, neon_c: Color, sign_text: String) -> void:
 	stall_root.rotation.y = yaw
 	var stall_mat := mat_vc.duplicate() as StandardMaterial3D
 	stall_root.add_child(m.build(stall_mat, true))
-	var canopy_mat := mat_vc.duplicate() as StandardMaterial3D
+	var canopy_mat := _m2y_mat("awning", Vector2.ONE, Color(0.95, 0.93, 0.90)).duplicate() as StandardMaterial3D
+	canopy_mat.uv1_offset = Vector3.ZERO # 摊棚盒UV整图单块, 不偏移
 	stall_root.add_child(canopy.build(canopy_mat, true))
 	var sign := Label3D.new()
 	sign.text = sign_text
@@ -3129,7 +3214,8 @@ var building_registry: Array = [] # {name,root,insts,mats,labels,tris,pos,yaw}
 var buildings_grey := false
 var _grey_mat: StandardMaterial3D = null
 const B_PBR_CATS := ["concrete_layers", "concrete", "painted_metal", "rusty_metal",
-	"shutter_rust", "bare_steel", "wood", "fabric"]
+	"shutter_rust", "bare_steel", "wood", "fabric", "wall_side", "awning",
+	"roof_corr", "metal_floor"]
 const B_METAL := {"rusty_metal": 0.25, "shutter_rust": 0.25, "bare_steel": 0.35,
 	"painted_metal": 0.30} # M2V 夜里无环境反射, 高金属=死黑, 压低靠漫反射读纹理
 
@@ -3137,18 +3223,41 @@ func _b_mats(palette: Dictionary) -> Dictionary:
 	var mats := {}
 	for cat in B_PBR_CATS:
 		var tint: Color = palette.get(cat, Color.WHITE)
-		var m := _pbr_mat(cat, Vector2.ONE, tint,
-			float(B_METAL.get(cat, 0.0))).duplicate() as StandardMaterial3D
-		m.vertex_color_use_as_albedo = true # 逐件明暗/污渍色乘 PBR
+		# M2Y 贴图包接管: 混凝土/旧墙/涂漆金属/侧墙/帆布/屋面/金属地板
+		var m2y_key: String = {"concrete_layers": "aged", "concrete": "concrete",
+			"painted_metal": "painted", "wall_side": "wall_side",
+			"awning": "awning", "roof_corr": "roof",
+			"metal_floor": "metal_floor"}.get(cat, "")
+		var m: StandardMaterial3D
+		if m2y_key != "":
+			var mtint := tint
+			if m2y_key == "aged":
+				mtint = tint * Color(1.02, 0.90, 0.94) # 旧混凝土去青, 近冷灰绿#52645f
+			if m2y_key == "roof":
+				mtint = tint * Color(0.86, 0.82, 0.80)
+			m = _m2y_mat(m2y_key, Vector2.ONE, mtint).duplicate() as StandardMaterial3D
+		else:
+			m = _pbr_mat(cat, Vector2.ONE, tint,
+				float(B_METAL.get(cat, 0.0))).duplicate() as StandardMaterial3D
+		m.vertex_color_use_as_albedo = true # 逐件明暗/污渍色乘纹理
 		mats[cat] = m
 	var vc := mat_vc_tex.duplicate() as StandardMaterial3D
 	mats["vc"] = vc
 	mats["glass_dark"] = mat(Color(0.055, 0.085, 0.10), 0.16, 0.35)
 	# M2V 参考图磨砂玻璃: 青灰微亮不死黑, 逐格顶点色做明暗差
-	var gf := mat(Color(0.32, 0.40, 0.41), 0.42, 0.15, 0.22)
+	# M2Y 磨砂玻璃: 不透明高粗糙面板(无透明通道不当透射玻璃)+深框窗台(几何已有)
+	var gf := _m2y_mat("frosted", Vector2.ONE, Color(0.82, 0.95, 0.95)).duplicate() as StandardMaterial3D
+	gf.emission_enabled = true
+	gf.emission_texture = gf.albedo_texture
+	gf.emission = Color(0.35, 0.62, 0.60) # 诊所青绿微光, 夜里可辨不过曝
+	gf.emission_energy_multiplier = 0.16
 	gf.vertex_color_use_as_albedo = true
 	mats["glass_frost"] = gf
-	var gw := mat(Color(0.68, 0.42, 0.22), 0.35, 0.0, 0.30) # 暖窗克制, 不过曝
+	var gw := _m2y_mat("frosted", Vector2.ONE, Color(1.05, 0.78, 0.52)).duplicate() as StandardMaterial3D
+	gw.emission_enabled = true
+	gw.emission_texture = gw.albedo_texture
+	gw.emission = Color(1.0, 0.62, 0.30) # 暖灯 #f2ad6c 方向, 克制不过曝
+	gw.emission_energy_multiplier = 0.30
 	gw.vertex_color_use_as_albedo = true # 暖窗逐格明暗
 	mats["glass_warm"] = gw
 	mats["glass_cyan"] = mat(Color(0.10, 0.42, 0.48), 0.22, 0.1, 0.70)
@@ -3173,9 +3282,11 @@ func _b_merger(b: Dictionary, cat: String) -> Merger:
 		ms[cat] = Merger.new()
 	return ms[cat]
 
-const B_UV_TILE := {"concrete_layers": 2.6, "concrete": 2.2,
+const B_UV_TILE := {"concrete_layers": 2.6, "concrete": 2.4,
 	"painted_metal": 1.9, "rusty_metal": 2.0, "shutter_rust": 1.5,
-	"bare_steel": 1.6, "wood": 2.4, "fabric": 1.8} # M2V 世界尺度细纹理 (m/tile)
+	"bare_steel": 1.6, "wood": 2.4, "fabric": 1.8, "wall_side": 4.4,
+	"awning": 4.0, "roof_corr": 3.0, "metal_floor": 1.8,
+	"glass_frost": 1.2, "glass_warm": 1.2} # M2Y 世界尺度 (m/tile): 混凝土2-3/金属地板1.5-2/帆布整图单块
 func _b_uv(cat: String) -> float:
 	return float(B_UV_TILE.get(cat, 0.0))
 
@@ -3481,9 +3592,9 @@ func _b_shutter(b: Dictionary, cx: float, zf: float, w: float, h: float) -> void
 ## 布雨棚: 斜面 + 前垂边 + 撑杆
 func _b_awning(b: Dictionary, cx: float, cy: float, zf: float, w: float,
 		depth: float, color: Color) -> void:
-	_bx(b, "fabric", Vector3(w, 0.045, depth),
+	_bx(b, "awning", Vector3(w, 0.045, depth),
 		Vector3(cx, cy, zf + depth * 0.42), color, Vector3(0.38, 0, 0))
-	_bx(b, "fabric", Vector3(w, 0.24, 0.04),
+	_bx(b, "awning", Vector3(w, 0.24, 0.04),
 		Vector3(cx, cy - depth * 0.19 - 0.08, zf + depth * 0.84), color.darkened(0.12))
 	for sx in [-1.0, 1.0]:
 		_bpipe(b, Vector3(cx + sx * (w * 0.5 - 0.08), cy - 0.85, zf + 0.03),
@@ -3773,7 +3884,7 @@ func _gh_canopy(b: Dictionary, p: Vector3, w: float, d: float, h: float, cat: St
 		var xm := x0 + w / 12
 		var ym := h - 0.16 * sin(PI * (i + 0.5) / 6)
 		_bx(b, cat, Vector3(w / 6 + 0.02, 0.045, d), p + Vector3(xm, ym - 0.17, 0),
-			Color(0.84, 0.80, 0.74), Vector3(atan2(0.35, d), 0, 0))
+			Color(0.92, 0.90, 0.86) if cat == "awning" else Color(0.84, 0.80, 0.74), Vector3(atan2(0.35, d), 0, 0))
 	for dx in [-w * 0.5 + 0.12, w * 0.5 - 0.12]:
 		_bcyl(b, "vc", 0.05, h - 0.35, p + Vector3(dx, (h - 0.35) / 2, d * 0.5), Color(0.16, 0.17, 0.17), Vector3.ZERO, 8)
 		_bcyl(b, "vc", 0.05, h, p + Vector3(dx, h / 2, -d * 0.5), Color(0.16, 0.17, 0.17), Vector3.ZERO, 8)
@@ -3781,7 +3892,7 @@ func _gh_canopy(b: Dictionary, p: Vector3, w: float, d: float, h: float, cat: St
 
 func _gh_market(pos: Vector3, yaw: float) -> void:
 	var b := _b_begin("gh_market", pos, yaw, {})
-	_gh_canopy(b, Vector3.ZERO, 3.8, 2.2, 2.42, "fabric")
+	_gh_canopy(b, Vector3.ZERO, 3.8, 2.2, 2.42, "awning")
 	_bx(b, "wood", Vector3(3.35, 0.13, 0.86), Vector3(0, 0.92, 0), Color(0.82, 0.76, 0.68))
 	for x in [-1.4, 1.4]:
 		_bx(b, "vc", Vector3(0.12, 0.86, 0.75), Vector3(x, 0.43, 0), Color(0.16, 0.17, 0.17))
@@ -3834,6 +3945,13 @@ func _gh_cable(a: Vector3, c: Vector3, sag: float) -> void:
 func _gh_lamp_post(pos: Vector3) -> void:
 	_add_cyl(_batch("vc"), 0.065, 0.065, 4.1, pos + Vector3(0, 2.05, 0), Color(0.16, 0.17, 0.17), 8)
 	_add_box(_batch("vc_tex"), Vector3(0.33, 0.30, 0.33), pos + Vector3(0, 0.15, 0), Color(0.62, 0.58, 0.50))
+	# M2Y 灯有可见承载: 灯臂+灯罩+暖白灯泡(自发光批)+地面假光池, 不新增动态点光
+	var arm_dir := 1.0 if pos.z < 0.0 else -1.0
+	_add_box(_batch("vc"), Vector3(0.07, 0.07, 0.85), pos + Vector3(0, 4.08, arm_dir * 0.38), Color(0.16, 0.17, 0.17))
+	_add_box(_batch("vc"), Vector3(0.34, 0.10, 0.46), pos + Vector3(0, 4.06, arm_dir * 0.78), Color(0.20, 0.21, 0.20))
+	_add_box(_batch("neon"), Vector3(0.26, 0.07, 0.36), pos + Vector3(0, 3.99, arm_dir * 0.78), Color(1.0, 0.82, 0.58))
+	_batch("pool").add(_unit_plane(), _xf(pos + Vector3(0, 0.055, arm_dir * 0.85), Vector3.ZERO,
+		Vector3(3.4, 1, 3.4)), Color(1.0, 0.72, 0.42, 0.13))
 	_nav_solid(pos.x, pos.z, 0.17, 0.17, 0, 0, 4.1)
 
 ## ---- 义体诊所: 二层退台 + 东侧屋顶露台 + 青色十字/招牌 + 大玻璃门面
@@ -4279,7 +4397,7 @@ func _ref_facade(b: Dictionary, front: Dictionary, keep: Dictionary,
 	_bx(upper, "concrete_layers", Vector3(hx * 2, 2.9, 0.3), Vector3(0, h + 1.45, hz), upper_c)
 	for sx in [-1.0, 1.0]:
 		_bx(upper, "concrete_layers", Vector3(0.3, 2.9, hz * 2), Vector3(sx * hx, h + 1.45, 0), upper_c.darkened(0.08))
-	_bx(upper, "rusty_metal", Vector3(hx * 2 + 0.5, 0.22, hz * 2 + 0.5), Vector3(0, h + 3.0, 0), Color(0.95, 0.88, 0.80)) # 屋顶板波纹锈面
+	_bx(upper, "roof_corr", Vector3(hx * 2 + 0.5, 0.22, hz * 2 + 0.5), Vector3(0, h + 3.0, 0), Color(0.95, 0.92, 0.88)) # M2Y 波纹铁皮屋面
 	# 屋顶面分格缝 + 女儿墙压顶 + 通风箱/排气管 (参考图屋顶)
 	for gx in range(-2, 3):
 		_bx(upper, "vc", Vector3(0.05, 0.03, hz * 2 + 0.3), Vector3(gx * 2.4, h + 3.12, 0), seam_c)
@@ -4460,7 +4578,7 @@ func _district_facade(b: Dictionary, front: Dictionary, keep: Dictionary,
 	for sx in [-1.0, 1.0]:
 		_bx(upper, "concrete_layers", Vector3(0.3, 2.6, hz * 2), Vector3(sx * hx, h + 1.3, 0), upper_c.darkened(0.08))
 		_bx(upper, "concrete", Vector3(0.14, h + 2.6, 0.14), Vector3(sx * (hx + 0.02), (h + 2.6) * 0.5, hz + 0.02), Color(0.60, 0.64, 0.60))
-	_bx(upper, "rusty_metal", Vector3(hx * 2 + 0.5, 0.22, hz * 2 + 0.5), Vector3(0, h + 2.72, 0), Color(0.92, 0.86, 0.78))
+	_bx(upper, "roof_corr", Vector3(hx * 2 + 0.5, 0.22, hz * 2 + 0.5), Vector3(0, h + 2.72, 0), Color(0.95, 0.92, 0.88))
 	_bx(front, "vc", Vector3(hx * 2, 0.62, 0.04), Vector3(0, 0.31, hz + 0.16), Color(0.17, 0.20, 0.17))
 	# 二层窗 (数量随宽度) + 灯管
 	var nwin := 3 if hx >= 4.2 else 2
@@ -4493,7 +4611,7 @@ func _district_facade(b: Dictionary, front: Dictionary, keep: Dictionary,
 		_bx(front, "rusty_metal", Vector3(1.5, 0.045, 0.04), Vector3(shx, 0.16 + i * 0.2, hz + 0.25),
 			Color(0.52, 0.32, 0.26) if i % 2 == 0 else Color(0.62, 0.40, 0.32))
 	_bcyl(front, "rusty_metal", 0.15, 1.65, Vector3(shx, 2.45, hz + 0.22), Color(0.70, 0.50, 0.42), Vector3(0, 0, PI / 2), 12)
-	_gh_canopy(front, Vector3(-hx + 1.55, 0, hz + 0.95), 2.7, 1.7, 2.62, "fabric")
+	_gh_canopy(front, Vector3(-hx + 1.55, 0, hz + 0.95), 2.7, 1.7, 2.62, "awning")
 	_b_solid(b, Vector3(-hx + 0.35, 0, hz + 1.7), Vector2(0.16, 0.16), 0, 2.3)
 	_b_solid(b, Vector3(-hx + 2.75, 0, hz + 1.7), Vector2(0.16, 0.16), 0, 2.3)
 	_gh_crate(keep, Vector3(-hx + 1.0, 0, hz + 1.15), 0.78, 0.64, 0.72)
@@ -4524,13 +4642,13 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 	# 室内外材质区分: 外墙混凝土 PBR; 室内地板按场所分色
 	# (酒馆暖木/诊所冷青地砖/居民楼灰褐木+地毯), 内墙衬板随墙分组
 	var floor_c := Color(0.92, 0.76, 0.58) if kind == "tavern" else \
-		(Color(0.46, 0.62, 0.62) if kind == "clinic" else \
-		(Color(0.52, 0.50, 0.46) if kind in ["workshop", "warehouse"] else Color(0.78, 0.70, 0.62)))
+		(Color(0.85, 1.0, 1.0) if kind == "clinic" else \
+		(Color(0.95, 0.92, 0.88) if kind in ["workshop", "warehouse"] else Color(0.78, 0.70, 0.62))) # M2Y 金属地板纹理自带明暗, 染色近白
 	var lining_c := Color(0.55, 0.38, 0.26) if kind == "tavern" else \
 		(Color(0.72, 0.82, 0.82) if kind == "clinic" else \
 		(Color(0.44, 0.46, 0.44) if kind in ["workshop", "warehouse"] else Color(0.62, 0.56, 0.50)))
 	_bx(keep, "concrete", Vector3(hx * 2 + 0.6, 0.12, hz * 2 + 0.6), Vector3(0, 0.06, 0), Color(0.62, 0.60, 0.56))
-	_bx(keep, "wood" if kind != "clinic" else "vc", Vector3(hx * 2 - 0.3, 0.06, hz * 2 - 0.3), Vector3(0, 0.13, 0), floor_c)
+	_bx(keep, "metal_floor" if kind in ["clinic", "workshop", "warehouse"] else "wood", Vector3(hx * 2 - 0.3, 0.06, hz * 2 - 0.3), Vector3(0, 0.13, 0), floor_c) # M2Y 金属地板1.8m/tile
 	if kind in ["home", "home2"]: # 地毯与室内区隔
 		_bx(keep, "fabric", Vector3(5.4, 0.03, 3.6), Vector3(0, 0.17, 0.3), Color(0.48, 0.30, 0.28))
 	if kind == "clinic": # 地砖拼缝线
@@ -4540,9 +4658,10 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 	_bx(walls["back"], "concrete_layers", Vector3(hx * 2, h, 0.3), Vector3(0, h / 2, -hz), wall_c)
 	_bx(walls["back"], "wood" if kind == "tavern" else "vc", Vector3(hx * 2 - 0.4, h - 0.5, 0.06), Vector3(0, h / 2, -hz + 0.19), lining_c)
 	_b_solid(b, Vector3(0, 0, -hz), Vector2(hx, 0.18), 0, h)
+	var side_cat := "wall_side" if grey_buildings.size() % 2 == 0 else "concrete_layers" # M2Y 侧墙交替 wall_plain2/旧混凝土
 	for sx in [-1.0, 1.0]:
 		var wn := "left" if sx < 0.0 else "right"
-		_bx(walls[wn], "concrete_layers", Vector3(0.3, h, hz * 2), Vector3(sx * hx, h / 2, 0), wall_c.darkened(0.06))
+		_bx(walls[wn], side_cat, Vector3(0.3, h, hz * 2), Vector3(sx * hx, h / 2, 0), wall_c.darkened(0.06))
 		_bx(walls[wn], "wood" if kind == "tavern" else "vc", Vector3(0.06, h - 0.5, hz * 2 - 0.4), Vector3(sx * (hx - 0.19), h / 2, 0), lining_c.darkened(0.05))
 		_b_solid(b, Vector3(sx * hx, 0, 0), Vector2(0.18, hz), 0, h)
 	# 前墙: 门洞净宽1.8m居中, 两侧墙段+门楣+窗+招牌同组
@@ -4574,7 +4693,7 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 	_bx(walls["front"], "wood", Vector3(0.85, 2.25, 0.07), Vector3(1.35, 1.13, hz - 0.25), Color(0.8, 0.75, 0.7), Vector3(0, 0.5, 0))
 	_bsph(walls["front"], "lamp_warm", 0.075, Vector3(1.25, 2.62, hz + 0.30), Color(1.0, 0.80, 0.55), Vector3.ONE, 8) # 门灯
 	_bx(walls["front"], "bare_steel", Vector3(0.05, 0.05, 0.30), Vector3(1.25, 2.72, hz + 0.16), Color(0.32, 0.35, 0.35))
-	var sign_cat := "neon_orange" if kind in ["tavern", "shop", "workshop"] else ("neon_cyan" if kind == "clinic" else "neon_pink")
+	var sign_cat := "neon_orange" if kind in ["tavern", "shop", "workshop"] else ("neon_cyan" if kind == "clinic" else "neon_orange")
 	_b_sign(walls["front"], sign_text, Vector3(0, 3.05, hz + 0.28), 3.4, 0.62, neon, sign_cat)
 	if hx >= 5.9:
 		_ref_facade(b, walls["front"], keep, hx, hz, h, wall_c, upper) # 参考图立面: 二层/格栅阳台/外楼梯/锈门/串灯
@@ -4643,7 +4762,7 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 2.9, 0)
 	lamp.light_color = Color(1.0, 0.82, 0.62) if kind in ["tavern", "shop", "home", "home2"] else Color(0.85, 0.95, 0.98)
-	lamp.light_energy = 0.55 if kind == "clinic" else 0.85
+	lamp.light_energy = 0.95 if kind == "clinic" else 1.1 # M2Y 室内灯可读
 	lamp.visible = false
 	lamp.omni_range = 10.0
 	lamp.shadow_enabled = false
@@ -4652,13 +4771,17 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 	var roof_root := node3d(self, center)
 	roof_root.rotation.y = yaw
 	var rm := Merger.new()
-	_add_box(rm, Vector3(hx * 2 + 0.7, 0.22, hz * 2 + 0.7), Vector3(0, h + 0.11, 0), Color(0.62, 0.63, 0.59))
-	_add_box(rm, Vector3(hx * 2 + 0.7, 0.5, 0.18), Vector3(0, h + 0.42, hz + 0.26), Color(0.52, 0.50, 0.46))
-	_add_box(rm, Vector3(hx * 2 + 0.7, 0.5, 0.18), Vector3(0, h + 0.42, -hz - 0.26), Color(0.52, 0.50, 0.46))
-	var roof_mat: Material = mat_vc.duplicate() # 独立材质: 遮挡半透明不串全镇
+	rm.add(_unit_box(), _xf(Vector3(0, h + 0.11, 0), Vector3.ZERO,
+		Vector3(hx * 2 + 0.7, 0.22, hz * 2 + 0.7)), Color(0.80, 0.76, 0.74), 3.0) # M2Y 波纹铁皮屋面世界UV
+	var rm2 := Merger.new()
+	_add_box(rm2, Vector3(hx * 2 + 0.7, 0.5, 0.18), Vector3(0, h + 0.42, hz + 0.26), Color(0.52, 0.50, 0.46))
+	_add_box(rm2, Vector3(hx * 2 + 0.7, 0.5, 0.18), Vector3(0, h + 0.42, -hz - 0.26), Color(0.52, 0.50, 0.46))
+	var roof_mat: Material = _m2y_mat("roof").duplicate() # 独立材质: 遮挡半透明不串全镇
+	var parapet_mat: Material = mat_vc.duplicate()
 	roof_root.add_child(rm.build(roof_mat, true))
+	roof_root.add_child(rm2.build(parapet_mat, true))
 	var group_mats := {"keep": (keep["mats"] as Dictionary).values(),
-		"upper": (upper["mats"] as Dictionary).values(), "roof": [roof_mat]}
+		"upper": (upper["mats"] as Dictionary).values(), "roof": [roof_mat, parapet_mat]}
 	var group_labels := {"keep": keep["labels"], "upper": upper["labels"], "roof": []}
 	for wn in walls:
 		group_mats[wn] = (walls[wn]["mats"] as Dictionary).values()
@@ -4767,10 +4890,10 @@ func _build_formal_settlement() -> void:
 	_grey_building("tavern", Vector3(-8, 0, -13), 0, "酒馆", COL.neon_amber, Color(0.82, 0.84, 0.74), "tavern") # Greyhaven 灰绿墙 #a2a796
 	_grey_building("clinic", Vector3(-8, 0, 13), PI, "义体诊所", COL.neon_cyan, Color(0.74, 0.82, 0.76), "clinic")
 	_grey_building("shop", Vector3(4.5, 0, -13.2), 0, "废铁商会", COL.neon_amber, Color(0.86, 0.76, 0.60), "shop", Vector3(4.5, 3.2, 3.2))
-	_grey_building("home", Vector3(17, 0, -14), 0, "居民楼", COL.neon_pink, Color(0.78, 0.80, 0.70), "home")
+	_grey_building("home", Vector3(17, 0, -14), 0, "居民楼", COL.neon_amber, Color(0.78, 0.80, 0.70), "home")
 	_grey_building("workshop", Vector3(-20, 0, 13.5), PI, "工坊", COL.neon_amber, Color(0.66, 0.68, 0.62), "workshop", Vector3(4.2, 3.6, 3.6))
 	_grey_building("warehouse", Vector3(-20.5, 0, -14.5), 0, "仓库", COL.neon_cyan, Color(0.64, 0.74, 0.72), "warehouse", Vector3(4.6, 3.8, 3.8))
-	_grey_building("home2", Vector3(6, 0, 13), PI, "居民楼", COL.neon_pink, Color(0.72, 0.80, 0.64), "home2", Vector3(3.6, 3.4, 3.1))
+	_grey_building("home2", Vector3(6, 0, 13), PI, "居民楼", COL.neon_amber, Color(0.72, 0.80, 0.64), "home2", Vector3(3.6, 3.4, 3.1))
 	# M2V 参考图街道细节: 磨损车道虚线+路缘石+碎石散布 (确定性伪随机, 不耗 rng,
 	# 全并入 vc/scatter 批零新增 draw call; 贴边不堵路不改碰撞)
 	for i in 16:
@@ -4889,7 +5012,7 @@ func _build_formal_settlement() -> void:
 func _kowloon_street() -> void:
 	var roof_cols := [Color(0.36, 0.30, 0.24), Color(0.28, 0.34, 0.32),
 		Color(0.42, 0.30, 0.22), Color(0.30, 0.30, 0.34)]
-	var sign_cols := [COL.neon_cyan, COL.neon_amber, COL.neon_red, COL.neon_pink]
+	var sign_cols := [COL.neon_cyan, COL.neon_amber] # M2Y 招牌只青绿/琥珀
 	var sign_texts := ["当", "面", "修", "酒", "药", "宿", "茶", "铁", "衣", "杂"]
 	var idx := 0
 	for side in [-1.0, 1.0]: # -1 北侧朝南, +1 南侧朝北
@@ -4919,7 +5042,7 @@ func _kowloon_street() -> void:
 					Color(0.34, 0.32, 0.28))
 			_add_box(_batch("vc"), Vector3(w * 0.92, 0.95, 0.55), Vector3(cx, 0.48, z - side * 0.85),
 				Color(0.38, 0.28, 0.18)) # 柜台
-			_add_box(_batch("vc"), Vector3(w + 0.5, 0.09, 3.1), Vector3(cx, h + 0.28, z - side * 0.25),
+			_add_box(_batch("roof_corr"), Vector3(w + 0.5, 0.09, 3.1), Vector3(cx, h + 0.28, z - side * 0.25),
 				rc, Vector3(side * 0.20, 0, 0.02 * (idx % 3 - 1))) # 斜雨棚侵占街道
 			for i in 5: # 雨棚波纹肋
 				_add_box(_batch("vc"), Vector3(0.07, 0.05, 3.0),
@@ -4931,11 +5054,11 @@ func _kowloon_street() -> void:
 				_add_box(_batch("neon"), Vector3(0.62, 0.62, 0.06),
 					Vector3(cx + 0.3, h + 1.1, z - side * 0.52),
 					(COL.neon_amber if idx % 4 == 0 else COL.neon_cyan).darkened(0.35))
-				_add_box(_batch("vc"), Vector3(w * 0.8, 0.08, 2.0),
+				_add_box(_batch("roof_corr"), Vector3(w * 0.8, 0.08, 2.0),
 					Vector3(cx + 0.3, h + 1.86, z + side * 0.3), rc.darkened(0.15),
 					Vector3(side * 0.14, 0, 0))
 			# 垂直招牌探入街道 + 单字
-			var sc: Color = sign_cols[idx % 4]
+			var sc: Color = sign_cols[idx % 2]
 			var sign_x := cx + w * 0.38
 			_add_box(_batch("vc"), Vector3(0.09, 1.5, 0.62), Vector3(sign_x, h - 0.35, z - side * 1.75),
 				Color(0.12, 0.12, 0.13))
@@ -5060,6 +5183,85 @@ func _giant_ruin_south() -> void:
 		COL.neon_red.darkened(0.72), Vector3(0, 0, 0.14)) # 残存招牌条
 
 ## 九龙街/巨物废墟截图验收 (--kowloon-demo): 新游戏->主街->南废墟->全景
+
+func _perf_census(tag: String) -> void:
+	var counts := {}
+	var stack: Array = [self]
+	var total := 0
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		total += 1
+		var cls := n.get_class()
+		counts[cls] = int(counts.get(cls, 0)) + 1
+		if n is MeshInstance3D and (n as MeshInstance3D).is_visible_in_tree():
+			counts["MeshInstance3D_visible"] = int(counts.get("MeshInstance3D_visible", 0)) + 1
+		if n is OmniLight3D and (n as OmniLight3D).is_visible_in_tree():
+			counts["OmniLight_visible"] = int(counts.get("OmniLight_visible", 0)) + 1
+		if n is Label3D and (n as Label3D).is_visible_in_tree():
+			counts["Label3D_visible"] = int(counts.get("Label3D_visible", 0)) + 1
+		for c in n.get_children():
+			stack.append(c)
+	var ms := perf_frames_ms.duplicate()
+	ms.sort()
+	var avg := 0.0
+	for v in ms: avg += float(v)
+	avg = avg / maxf(float(ms.size()), 1.0)
+	var p95: float = float(ms[int(ms.size() * 0.95)]) if ms.size() > 4 else 0.0
+	print("[perf] ", tag, " quality=", QUALITY_NAMES[quality],
+		" scale=", get_viewport().scaling_3d_scale,
+		" glow=", env.glow_enabled, " shadow=", sun.shadow_enabled,
+		" draw_calls=", int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		" objects=", int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		" prims=", int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		" frame_ms_avg=", snappedf(avg, 0.1), " p95=", snappedf(p95, 0.1),
+		" fighter_ms=", snappedf(perf_fighter_ms / maxf(float(perf_frames), 1.0), 0.01),
+		" nodes=", total, " mesh_vis=", int(counts.get("MeshInstance3D_visible", 0)),
+		" omni_vis=", int(counts.get("OmniLight_visible", 0)),
+		" label3d_vis=", int(counts.get("Label3D_visible", 0)),
+		" label3d=", int(counts.get("Label3D", 0)),
+		" particles_cpu=", int(counts.get("CPUParticles3D", 0)),
+		" fighters=", fighters.size(), " occluders=", occluders.size(),
+		" neon_lights=", neon_lights.size())
+
+func _perf_demo(delta: float) -> void:
+	perf_t += maxf(delta, m2_real_dt)
+	var now := Time.get_ticks_usec()
+	if perf_phase >= 1 and perf_last_usec > 0:
+		perf_frames_ms.append(float(now - perf_last_usec) / 1000.0)
+	perf_last_usec = now
+	match perf_phase:
+		-1:
+			if perf_t > 0.8:
+				_gb_press("新游戏")
+				perf_phase = 0
+				perf_wait = perf_t
+		0:
+			if perf_t > perf_wait + 2.0:
+				time_of_day = 0.76
+				tod_target = -1.0
+				_refresh_sun()
+				perf_frames_ms.clear()
+				perf_fighter_ms = 0.0
+				perf_frames = 0
+				perf_phase = 1
+				perf_wait = perf_t
+		1:
+			if perf_frames_ms.size() >= 90:
+				_perf_census("street-default")
+				_shot("perf-phone.png")
+				_apply_quality(0, false)
+				perf_frames_ms.clear()
+				perf_fighter_ms = 0.0
+				perf_frames = 0
+				perf_phase = 2
+				perf_wait = perf_t
+		2:
+			if perf_frames_ms.size() >= 90:
+				_perf_census("street-quality0")
+				_shot("perf-phone-q0.png")
+				print("[perf] DONE")
+				get_tree().quit(0)
+
 func _kowloon_demo(delta: float) -> void:
 	dist_t += maxf(delta, m2_real_dt)
 	var t := dist_t
@@ -7123,6 +7325,7 @@ func _build_spark_pool() -> void:
 		fl.omni_range = 2.2
 		fl.omni_attenuation = 1.8
 		fl.light_energy = 0.0
+		fl.visible = false # 能量0的OmniLight仍进光照循环, 平时隐藏(M2X)
 		fl.shadow_enabled = false
 		fl.set_meta("flash_t", 0.0)
 		add_child(fl)
@@ -7242,6 +7445,7 @@ func _emit_guard_sparks(attacker: Fighter, defender: Fighter, kind: String,
 		clash_flash_next = (clash_flash_next + 1) % clash_flash_pool.size()
 		fl.global_position = contact
 		fl.light_energy = 2.7 * strength
+		fl.visible = true
 		fl.set_meta("flash_t", 0.085)
 	for j in 2:
 		var p := spark_pool[spark_next] as CPUParticles3D
@@ -12956,6 +13160,7 @@ func _process(delta: float) -> void:
 			ft = maxf(0.0, ft - m2_real_dt)
 			fl.set_meta("flash_t", ft)
 			fl.light_energy = 2.7 * (ft / 0.085) if ft > 0.0 else 0.0
+			fl.visible = ft > 0.0
 	frame_count += 1
 	if elapsed > 1.0:
 		fps_accum += 1.0 / maxf(delta, 0.0001)
@@ -12969,7 +13174,7 @@ func _process(delta: float) -> void:
 		_refresh_sun()
 	# 步伐摩擦子步：低帧率大 delta 会让身体单帧跳移、落脚决策跳过，
 	# 支撑脚被拖滑。战斗/步伐按 ≤1/40s 子步推进（60fps 真机无子步）。
-	var sub_n := clampi(int(ceil(delta / 0.025)), 1, 10)
+	var sub_n := clampi(int(ceil(delta / 0.025)), 1, 3) # 上限3防低帧螺旋: 帧越慢子步越多CPU越爆(M2X)
 	var sub_dt := delta / float(sub_n)
 	_refresh_fighters()
 	var fighter_t0 := Time.get_ticks_usec()
@@ -13069,7 +13274,7 @@ func _process(delta: float) -> void:
 	var aspect := vp_size.x / maxf(vp_size.y, 1.0)
 	var want_dist := cam_override_dist if cam_override_dist > 0.0 \
 		else (cam_dist * 0.85 if player.state == "combat" else cam_dist)
-	var eff_yaw := deg_to_rad(-32.0) if formal else cam_yaw # M2U 参考图斜角2.5D: 西南向东北看建筑转角
+	var eff_yaw := (cam_yaw_override if cam_yaw_override > -900.0 else deg_to_rad(-32.0)) if formal else cam_yaw # M2U 参考图斜角2.5D: 西南向东北看建筑转角
 	var pitch := deg_to_rad(45.0) if formal else (cam_pitch_override if cam_pitch_override > 0.0 else deg_to_rad(47.0))
 	var dist_rate := 3.2
 	cam_dist_cur = lerpf(cam_dist_cur, want_dist, clampf(rdelta * dist_rate, 0.0, 1.0))
@@ -13113,7 +13318,10 @@ func _process(delta: float) -> void:
 				or f.state == "combat" or f.hp < f.hp_max - 0.5)
 			f.bar_bg.visible = show_bar
 			f.bar_fg.visible = show_bar
-			f.name_label.visible = f.state != "dead"
+			# 远处名牌隐藏省Label3D绘制 (36个常显); 战斗/队友/近处保留
+			f.name_label.visible = f.state != "dead" and (not formal or f == player \
+				or f.state == "combat" or _m2_is_companion_fighter(f) \
+				or f.global_position.distance_squared_to(player.global_position) < 484.0)
 			f.name_label.position.y = 0.94 if f.crawling else 2.22
 			if f.blob and f.blob.visible:
 				f.blob.global_position = Vector3(f.global_position.x, f.nav_y + 0.06, f.global_position.z)
@@ -13231,7 +13439,11 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if kowloon_demo:
+		if m2y_demo:
+			_m2y_demo(delta)
+		elif perf_demo:
+			_perf_demo(delta)
+		elif kowloon_demo:
 			_kowloon_demo(delta)
 		elif occl_demo:
 			_occl_demo(delta)
@@ -14891,6 +15103,158 @@ func _occl_demo(delta: float) -> void:
 					"opacity restored outside", "cur_a=%.2f" % float(cl2.get("cur_a", 0.0)))
 				_shot("occlusion-restored.png")
 				print("[occlusion] DONE fail=", dist_fail)
+				get_tree().quit(1 if dist_fail > 0 else 0)
+
+## M2Y 贴图光照验收 (--m2y-demo): 点地到酒馆门前主街, 同机位白天/傍晚/夜晚
+## (主街+可进门+主角/FABIO 两名LowPoly) -> 诊所/酒馆近景+侧背面 ->
+## 点地进诊所录帧(进门视频) -> 室内截图 -> 出门 -> 点扎克街道战斗录帧。
+## 摆位只改相机/时刻, 移动全真实点地无传送。
+var m2y_frames := 0
+func _m2y_set_tod(v: float) -> void:
+	time_of_day = v
+	tod_target = -1.0
+	_refresh_sun()
+func _m2y_cam(focus: Vector3, dist: float, yaw := 0.0) -> void:
+	cam_focus_override = focus
+	cam_target = focus
+	cam_yaw = yaw
+	cam_override_dist = dist
+	cam_dist_cur = dist
+func _m2y_demo(delta: float) -> void:
+	dist_t += maxf(delta, m2_real_dt)
+	var t := dist_t
+	if hud_layer:
+		hud_layer.visible = false
+	match dist_phase:
+		-1:
+			if t > 0.8:
+				_dist_assert(_gb_press("新游戏"), "m2y press new game")
+				dist_phase = 0
+				dist_wait = t
+		0:
+			if t > dist_wait + 1.5:
+				_dist_assert(grey_buildings.size() == 7, "m2y 7 buildings")
+				_dist_assert(tex_mats.keys().any(func(k): return str(k).begins_with("m2y|")), "m2y textures loaded")
+				_m2y_set_tod(0.42)
+				cam_focus_override = Vector3.INF
+				cam_override_dist = 12.0
+				cam_dist_cur = 12.0
+				dist_route = [Vector3(15, 0, 0), Vector3(5, 0, 0), Vector3(-4, 0, -2.0), Vector3(-5.5, 0, -3.2)]
+				dist_phase = 1
+				dist_wait = t
+				dist_tap = 0.0
+		1: # 点地到酒馆门前主街 (FABIO 跟随)
+			var r := _dist_route_go(dist_route, 120.0, t)
+			if r != 0:
+				_dist_assert(r == 1, "m2y walk to tavern street", str(player.global_position))
+				dist_phase = 2
+				dist_wait = t
+		2:
+			if t > dist_wait + 2.2: # 等 FABIO 跟上, 同机位三时段
+				_m2y_cam(Vector3(-6.5, 1.2, -5.5), 16.0)
+				_m2y_set_tod(0.42)
+				dist_phase = 3
+				dist_wait = t
+		3:
+			if t > dist_wait + 1.6:
+				_shot("m2y-street-day.png")
+				_m2y_set_tod(0.7778)
+				dist_phase = 4
+				dist_wait = t
+		4:
+			if t > dist_wait + 1.6:
+				_shot("m2y-street-dusk.png")
+				_m2y_set_tod(0.92)
+				dist_phase = 5
+				dist_wait = t
+		5:
+			if t > dist_wait + 1.6:
+				_shot("m2y-street-night.png")
+				_m2y_cam(Vector3(-8.0, 1.4, -8.5), 12.0) # 酒馆近景夜
+				dist_phase = 6
+				dist_wait = t
+		6:
+			if t > dist_wait + 1.6:
+				_shot("m2y-tavern-close-night.png")
+				_m2y_set_tod(0.42)
+				cam_yaw_override = deg_to_rad(148.0) # 诊所门朝北, 演示机位转东北看正面
+				_m2y_cam(Vector3(-8.0, 1.4, 10.0), 13.0)
+				dist_phase = 7
+				dist_wait = t
+		7:
+			if t > dist_wait + 1.6:
+				_shot("m2y-clinic-close-day.png")
+				cam_yaw_override = -999.0 # 回正式机位看侧背面/屋面
+				_m2y_cam(Vector3(-8.0, 1.4, 13.0), 14.0)
+				dist_phase = 8
+				dist_wait = t
+		8:
+			if t > dist_wait + 1.6:
+				_shot("m2y-clinic-back-day.png")
+				_m2y_set_tod(0.92)
+				cam_focus_override = Vector3.INF
+				cam_override_dist = 11.0
+				cam_dist_cur = 11.0
+				DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_m2y_enter")
+				m2y_frames = 0
+				dist_route = [Vector3(-8.0, 0, -2.0), Vector3(-8.0, 0, 4.2), Vector3(-8.0, 0, 8.2), Vector3(-8.0, 0, 11.8)]
+				dist_phase = 9
+				dist_wait = t
+				dist_tap = 0.0
+		9: # 夜里点地进诊所录帧 (真实点击, 无跳剪)
+			if t - dist_cap_t > 0.12 and m2y_frames < 220:
+				dist_cap_t = t
+				_capture_frame("frames_m2y_enter", m2y_frames)
+				m2y_frames += 1
+			if _grey_inside(player.global_position) == "clinic" and player.global_position.z > 10.5:
+				_dist_assert(true, "m2y enter clinic by tap", str(player.global_position))
+				dist_phase = 10
+				dist_wait = t
+			elif _dist_route_go(dist_route, 120.0, t) == -1:
+				_dist_assert(false, "m2y enter clinic timeout", str(player.global_position))
+				dist_phase = 10
+				dist_wait = t
+		10:
+			if t > dist_wait + 1.8:
+				_shot("m2y-clinic-inside-night.png")
+				_dist_assert(not (_occl_grey("clinic")["roof"] as Node3D).visible, "m2y roof hidden inside")
+				dist_route = [Vector3(-8.0, 0, 7.6), Vector3(-8.0, 0, 2.0), Vector3(5.0, 0, 0), Vector3(15.0, 0, 0),
+					Vector3(24.0, 0, -3.0), Vector3(27.0, 0, -10.0), Vector3(25.0, 0, -15.0)]
+				dist_phase = 11
+				dist_wait = t
+				dist_tap = 0.0
+		11: # 出门沿主街到东北角
+			var r11 := _dist_route_go(dist_route, 150.0, t)
+			if r11 != 0:
+				_dist_assert(r11 == 1, "m2y exit and street to corner", str(player.global_position))
+				_m2y_set_tod(0.7778)
+				DirAccess.make_dir_recursive_absolute(capture_dir + "/frames_m2y_combat")
+				m2y_frames = 0
+				dist_frames = 0
+				dist_phase = 12
+				dist_wait = t
+				dist_tap = 0.0
+		12: # 点扎克真实自动战斗录帧
+			var zak: Fighter = _m2_npc("zak")["f"]
+			if player.hp < player.hp_max * 0.4:
+				player.hp = player.hp_max * 0.85
+			if zak.hp < zak.hp_max * 0.4 and zak.state not in ["dead", "coma"]:
+				zak.hp = zak.hp_max * 0.85
+			if t - dist_tap > 1.2 and player.state != "combat":
+				dist_tap = t
+				_gb_tap_world(zak.global_position)
+			if player.state == "combat" and t - dist_cap_t > 0.12:
+				dist_frames += 1
+			if t - dist_cap_t > 0.12 and m2y_frames < 400:
+				dist_cap_t = t
+				_capture_frame("frames_m2y_combat", m2y_frames)
+				m2y_frames += 1
+			if m2y_frames == 120:
+				_shot("m2y-combat-dusk.png")
+			if m2y_frames >= 260 or t - dist_wait > 120.0:
+				_dist_assert(m2y_frames >= 200, "m2y combat recorded frames", str(m2y_frames))
+				_dist_assert(spark_audit_count > 0, "m2y clash sparks", str(spark_audit_count))
+				print("[m2y] DONE fail=", dist_fail, " stats=", combat_stats)
 				get_tree().quit(1 if dist_fail > 0 else 0)
 
 ## P0 灰烬镇街区验收 (--district-demo, 正式世界单入口):
@@ -20666,8 +21030,8 @@ func _greybox_demo(delta: float) -> void:
 				gb_phase = 3
 				gb_wait = t
 				_gb_assert(not _gb_roof_visible("tavern"), "tavern roof cut on enter")
-				_gb_assert(not _gb_wall_visible("tavern", "right"), "tavern camera wall hidden")
-				_gb_assert(_gb_wall_visible("tavern", "left"), "tavern far wall kept")
+				_gb_assert(not _gb_wall_visible("tavern", "left"), "tavern camera wall hidden") # M2Y: -32°机位朝镜头墙=左+前(旧断言方向已过期)
+				_gb_assert(_gb_wall_visible("tavern", "right"), "tavern far wall kept")
 				_gb_assert(_gb_keep_visible("tavern"), "tavern floor/furniture kept opaque")
 				_shot("greybox-tavern-inside.png")
 				_shot("m2e-tavern-inside.png")

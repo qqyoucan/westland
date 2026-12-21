@@ -1,5 +1,38 @@
 # 旷野余烬 · Godot 4 对比小样
 
+## M2Y 贴图包+环境光照 (2026-12-21)
+按贴图包两份说明落地正式街区(原参数备份 backup/pre-m2y-2026-12-21/):
+assets/tex/m2y/ 15张512级(1024/1254原图限512入工程, 原图保留贴图包;
+wall_plain2 464x512/roof 384x379非方形UV补偿不拉伸, 法线按法线导入+mipmap)。
+沥青embers_asphalt 4m/tile+法线0.20(主街/横街/支路/基底), 混凝土
+embers_concrete 2.4m+wall_plain_n 0.25, aged_concrete补充墙面2.6m,
+wall_plain2侧墙交替4.4m, painted_metal补充金属件, 金属地板ground_metal
+1.8m+法线(诊所/工坊/仓库室内), 市场ground_stone_calm 3.2m, 荒地
+ground_sand, 屋面roof_corrugated 3.0m+法线0.45(建筑屋顶/二层板/九龙棚屋,
+边缘裁切减接缝), 磨砂玻璃不透明高粗糙面板+深框窗台(诊所青/酒馆暖微自发光),
+条纹帆布整图单块双面不横向平铺(市场棚/建筑雨棚/摊棚)。共享材质缓存,
+遮挡组逐组duplicate独立alpha(只主角逻辑未动)。光照: 单一WorldEnvironment
++单太阳既有时钟平滑三时段, 白天中性灰蓝低饱和暖白阳, 傍晚暖灰橙主光冷阴影
+窗灯渐亮, 夜深蓝灰青灰暖窗/诊所青/路灯暖白无雨; 参考色暗#222d31冷灰绿
+#52645f混凝土#75827d锈褐#745243暖灯#f2ad6c青绿#70c4b8人工对照, 辉光/霓虹
+克制, 招牌只青绿/琥珀, 路灯补灯臂灯罩灯泡+假光池不新增动态点光, 手机极速档
+仍关辉光阴影霓虹灯。LowPoly/48招/任务/进出/寻路/存档未动, 不扩地图不进M3。
+验收(Xvfb 1280x720亲眼迭代三轮): --m2y-demo fail=0(同机位白天/傍晚/夜晚
+m2y-street-*.png含主街酒馆门YH+FABIO, 诊所/酒馆近景, 诊所侧背面, 夜进诊所
+室内, 点地进门录帧m2y-enter-clinic.mp4, 街道点扎克自动战斗录帧
+m2y-street-combat.mp4); --district/--occlusion/--kowloon/--perf fail=0
+(perf流畅draw728/Omni16, 极速draw508/Omni0, 新材质类使极速draw较M2X+44);
+--greybox 16 PASS后2 FAIL为旧断言与-32°机位方向过期(已修正断言)且
+enter clinic路线点位过期超时(occlusion/m2y/district进诊所均PASS, 如实记录)。
+托管包export/hosting-m2y(加载提示M2Y版) pck 59964720 sha256 11f7f4d5
+19分片重组校验通过, 交父代理原slug托管不重新share。未完成: 招牌发光字仍
+Label3D独立字(无贴图字), 水渍涂鸦海报/井盖裂缝贴花/橱窗货架商品贴图仍缺
+(几何/现有道具替代不算完成), 新增图无PBR通道未证无缝, iPad触屏/声音/流畅
+与手机真机未测不宣称流畅。等Hao验收, 未确认不进M3A。
+
+## M2X 手机性能修复 (2026-12-21)
+手机玩很卡剖析: 默认流畅档在手机上开阴影(多约274 draw call)+辉光+16盏霓虹OmniLight, 实测(--perf-demo)流畅档draw~700-790/prims~219k/Omni可见16-19, 极速档draw~464/prims~106k/Omni0。修复: 手机浏览器(iPhone/Android Mobile, 不含iPad)启动自动极速档(缩放0.70/假阴影/无辉光无霓虹灯, 存档高画质启动时压下, 设置可手动调高); 动态分辨率改0.6s窗口, fps<26立刻关辉光+阴影+霓虹(旧elif逻辑被降分辨率挡住); 拼刀闪光Omni平时隐藏; 22m外名牌隐藏; 战斗子步上限10->3防低帧CPU螺旋。--perf-demo/--kowloon-demo fail=0, 截图screenshots/perf-phone-q0.png。托管包export/hosting-m2x pck 54522504 sha256 152d858c。手机真机未测不宣称流畅。
+
 ## 项目规矩（Hao 2026-12-20 定）
 
 1. 托管与同步 GitHub `qqyoucan/westland` Hao 已授权默认允许（2026-12-20 12:48「不要每次询问我 所有都允许」），直接做并回报；上传时提交注明版本号、修改内容、测试结果、已知问题、下一步计划，并更新本 README。
