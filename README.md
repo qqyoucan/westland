@@ -9,6 +9,32 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.21-m2w 灰烬镇街区+LowPoly全员+九龙城寨街 (2026-12-21)
+
+Hao看街区照片后定交付, Greyhaven分支合并正式版: 以灰烬镇
+Godot V2为唯一美术基准, Low Poly关节人物全员同体系
+(scripts/lowpoly_actor.gd make_actor/pose_actor/ik_two/
+apply_arm源自参考duel.gd, 真人七头身弱关节四肢匀称,
+体型头型装备颜色区分主角队友敌人守卫平民商人医生,
+旧MakeHuman/Rocketbox/兜帽身体网格隐藏); 正式地图重建
+东西向主街(西工业-商业-居民-东市场广场, 无城墙无大门,
+红名扎克米洛东北角空地雷恩东南角), 7栋全可进入,
+NPC任务保留; 九龙城寨收窄街道(违建棚屋斜雨棚阁楼
+垂直招牌堆货跨街电线连廊, 净宽约7m), 删外围大石柱,
+南侧巨物废墟精细化; 建筑遮挡只看主角(NPC不触发),
+进室内隐藏屋顶+遮挡墙保留地板家具室内NPC。48招判定
+时钟伤害AI/成长/存档未动, 不进M3。验收: --district-demo
+fail=0, --kowloon-demo fail=0, --occlusion-demo合并后
+重跑fail=0(九龙街加入后回归: NPC在诊所内不触发/
+主角墙后半透明/进屋藏顶藏墙/出门恢复), 截图
+kowloon-street/kowloon-panorama/giant-ruin-south/
+occlusion-behind-clinic/lowpoly-proportion-closeup
+亲眼核对。托管包export/hosting-m2w pck 54519112
+sha256 523ef3cf, 交父代理原地址不重新share,
+iPad真机帧率/触屏/出声未测。缺贴图如实: 磨砂脏玻璃/
+招牌发光字/墙面贴花/井盖裂缝/橱窗/条纹帆布/货架商品/
+侧背墙立面, 现纯色几何替代不算完成。
+
 ## v2026.12.21-m2v 立面精细化+无雨赛博夜+镜头平移+扁平UI (2026-12-21)
 
 Hao定立面版继续(不转2D), 按参考图精细化: 青灰混凝土分格缝/
