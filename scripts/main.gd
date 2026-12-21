@@ -82,6 +82,11 @@ var banner_label: Label
 var banner_t := 0.0
 var banner_queue: Array = [] # 对话菜单队列: 全进底部对话框, 不大横幅
 var banner_panel: Panel
+var event_history: Array = [] # 事件记录(可回滚查看)
+var event_expanded := false
+var event_hist_panel: Panel
+var event_hist_label: Label
+var event_scroll: ScrollContainer
 var fps_label: Label
 var perf_label: Label
 var quality_btn: Button
@@ -6117,10 +6122,22 @@ func _refresh_weapon_hud() -> void:
 	else:
 		prof_label.text = "%s · %s · %s · 熟练 %d · %s · %s" % [WEAPON_NAMES[w], TIER_NAMES[t],
 			STYLE_NAMES[player.style], xp, nxt, _stance_name(player)]
+	# 打法高亮按选中成员: 全员同打法才亮, 选队友也看得出是否生效
+	var sel_style := player.style
+	if formal and not m2b_sel.is_empty():
+		sel_style = -1
+		for id2 in m2b_sel:
+			var f2 := _m2b_fighter_of(_m2b_char(id2))
+			if f2 == null:
+				continue
+			if sel_style == -1:
+				sel_style = f2.style
+			elif sel_style != f2.style:
+				sel_style = -2
 	for i in style_btns.size():
 		var sb := style_btns[i] as Button
 		sb.add_theme_color_override("font_color",
-			Color(1.0, 0.85, 0.40) if i == player.style else Color(0.95, 0.92, 0.85))
+			Color(1.0, 0.85, 0.40) if i == sel_style else Color(0.95, 0.92, 0.85))
 	for i in weapon_btns.size():
 		var b := weapon_btns[i] as Button
 		b.add_theme_color_override("font_color",
@@ -7232,13 +7249,13 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			p["wlx"] = -0.18
 			p["ply"] = PI
 	if f.crawling or f.crawl_k > 0.35:
-		# 趴地爬行: 双臂交替前扒、双腿拖地交替蹬, 头抬起看前方;
+		# 匍匐爬行: 胸脸朝下, 双臂交替前扒、双腿拖地交替蹬;
 		# 武器收纳, 不走站立步态 IK (见 _apply_gait)
 		f.crawl_phase += delta * (3.4 if moving else 0.7)
 		var cs := sin(f.crawl_phase)
 		p["hy"] = 0.80
 		p["tx"] = 0.18
-		p["hx"] = -0.62 # 抬头
+		p["hx"] = 0.30 # 脸朝下, 收下巴不抬头
 		p["alx"] = -1.95 + cs * 0.95 # 一臂前伸扒地一臂后拉, 交替
 		p["arx"] = -1.95 - cs * 0.95
 		p["alz"] = -0.42
@@ -7577,15 +7594,26 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			f.crawl_k = move_toward(f.crawl_k, 1.0 if f.crawling else 0.0,
 				delta * 1.5 if delta > 0.0 else 1.0)
 		if f.crawl_k > 0.001:
-			# 活人爬行与昏迷/尸体分开: 双肘撑起上身约60度+起伏, 昏迷才全平躺
-			var prone := -PI / 2.0 * 0.94
+			# 匍匐: 胸部和脸朝下贴地 (rotation.x正=向前扑倒俯卧;
+			# 负值是仰面朝天, 旧版错误)。昏迷/尸体同样俯卧。
+			var prone := PI / 2.0 * 0.96
 			if f.crawling and f.state != "dead":
-				prone = -1.38 + sin(f.crawl_phase) * 0.04 # Kenshi式低趴拖行, 头胸微抬
-			f.visual_root.rotation = Vector3(prone * f.crawl_k, 0, sin(f.crawl_phase) * 0.07 * f.crawl_k if f.crawling else 0.0)
-			f.visual_root.position.y = (0.20 if f.crawling and f.state != "dead" else 0.16) * f.crawl_k
+				prone = 1.50 + sin(f.crawl_phase) * 0.03 # 胸脸朝下匍匐拖行
+			f.visual_root.rotation = Vector3(prone * f.crawl_k, 0, sin(f.crawl_phase) * 0.05 * f.crawl_k if f.crawling else 0.0)
+			f.visual_root.position.y = (0.18 if f.crawling and f.state != "dead" else 0.16) * f.crawl_k
+			# 身体向前扑倒后头在+Z, 后移半身长使躯干居中于根/脚环/镜头
+			f.visual_root.position.z = -0.85 * f.crawl_k
+			# 匍匐/昏迷武器脱手收起, 不竖在背上
+			if f.sword: f.sword.visible = f.crawl_k < 0.35
+			if f.dagger2: f.dagger2.visible = f.weapon == 4 and f.crawl_k < 0.35
+			if f.shield: f.shield.visible = f.weapon == 3 and f.crawl_k < 0.35
 		else:
 			f.visual_root.rotation = Vector3.ZERO
 			f.visual_root.position.y = 0.0
+			f.visual_root.position.z = 0.0
+			if f.sword: f.sword.visible = true
+			if f.dagger2: f.dagger2.visible = f.weapon == 4
+			if f.shield: f.shield.visible = f.weapon == 3
 
 ## 刃光拖尾更新：刃速够快才采样历史刃段，条带 alpha 头浓尾淡；
 ## 淡（峰值 0.15，匕首 0.11）、短（寿命 0.15s），不廉价不糊屏。
@@ -9735,6 +9763,16 @@ func _refresh_speed_hud() -> void:
 func _banner(text: String) -> void:
 	if banner_label == null:
 		return
+	if formal:
+		# 事件记录: 全部进历史, 底部小横框点开可回滚看
+		if event_history.is_empty() or str(event_history[-1]) != text:
+			event_history.append(text)
+			if event_history.size() > 60:
+				event_history.pop_front()
+			if event_hist_label:
+				event_hist_label.text = "\n".join(event_history)
+				if event_expanded and event_scroll:
+					event_scroll.set_deferred("scroll_vertical", 100000)
 	if formal and banner_panel:
 		if banner_t > 0.4 and banner_label.text != text:
 			banner_queue.append(text)
@@ -9742,9 +9780,22 @@ func _banner(text: String) -> void:
 				banner_queue.pop_front()
 			return
 		banner_panel.visible = true
+		banner_panel.modulate.a = 1.0
 	banner_label.text = text
 	banner_t = clampf(1.6 + float(text.length()) * 0.06, 2.2, 4.5)
 	banner_label.modulate.a = 1.0
+
+## 事件小横框点击展开/收起历史, 展开时滚到最新一条
+func _toggle_event_history() -> void:
+	event_expanded = not event_expanded
+	if event_hist_panel:
+		event_hist_panel.visible = event_expanded
+	if banner_panel:
+		var eb := banner_panel.get_node_or_null("event_record_btn") as Button
+		if eb:
+			eb.text = "▼记录" if event_expanded else "▲记录"
+	if event_expanded and event_scroll:
+		event_scroll.set_deferred("scroll_vertical", 100000)
 
 # ---------------------------------------------------------------- 输入
 func _unhandled_input(event: InputEvent) -> void:
@@ -9960,15 +10011,14 @@ func _revive_player() -> void:
 		return
 	_revive_guard_msec = now
 	_reset_player_fighter()
-	if m1_wake_clinic and not demo: # M1: 诊所醒来, 半血
+	if m1_wake_clinic and not demo: # 原地醒来, 不传送诊所
 		m1_wake_clinic = false
-		player.global_position = Vector3(-14, 0, -8)
 		player.move_target = player.global_position
-		player.hp = player.hp_max * 0.55
+		player.hp = player.hp_max * 0.30
 	enemy_respawn_t = -1.0
 	_spawn_enemy()
 	_stat("revive")
-	_banner("在诊所醒来 · 丢了些金币干粮" if not demo else "重生 · 点匪徒再战")
+	_banner("在原地醒来 · 丢了些金币干粮" if not demo else "重生 · 点匪徒再战")
 	print("[revive] player hp=", player.hp, " state=", player.state,
 		" rot=", player.rotation, " pos=", player.position)
 
@@ -9976,7 +10026,7 @@ func _click(screen_pos: Vector2) -> void:
 	if player.state == "dead":
 		if not formal:
 			_revive_player() # demo: 死后点任意处重生
-		return # 正式: 诊所醒来走面板按钮, 无手动复活
+		return # 正式: 昏迷留原地自醒/包扎, 无手动复活无传送
 	if formal:
 		# 唯一输入仲裁: UI(Control先行) > 人物 > 门/建筑代理 > 地面
 		if _m2_click_npc(screen_pos):
@@ -12100,12 +12150,9 @@ func _process(delta: float) -> void:
 	if banner_t > 0.0:
 		banner_t -= m2_real_dt if formal else delta
 		if formal and banner_panel:
-			banner_panel.modulate.a = clampf(banner_t / 0.4, 0.0, 1.0)
-			if banner_t <= 0.0:
-				if not banner_queue.is_empty():
-					_banner(str(banner_queue.pop_front()))
-				else:
-					banner_panel.visible = false
+			banner_panel.modulate.a = 1.0 # 事件小横框常驻最下面
+			if banner_t <= 0.0 and not banner_queue.is_empty():
+				_banner(str(banner_queue.pop_front()))
 		else:
 			banner_label.modulate.a = clampf(banner_t / 0.6, 0.0, 1.0)
 	var hp_text := "生命 %d / %d    击杀 %d" % [int(player.hp), int(player.hp_max), kills]
@@ -16787,7 +16834,7 @@ func _m1_update(delta: float) -> void:
 	if str(m2b_player.get("carrying", "")) != "":
 		p_base = minf(p_base, 1.9) # 搬运只能慢走
 	player.speed = p_base
-	# 死亡惩罚一次: 丢部分金币/干粮, 诊所醒来(见 _revive_player 钩子)
+	# 重伤超时惩罚一次: 丢部分金币/干粮, 原地趴地醒来(不传送诊所)
 	if player.state == "dead" and not m1_dead_seen \
 			and float(m2b_player.get("downed_t", -1.0)) <= 0.0: # 昏迷中先等自醒/包扎
 		m1_dead_seen = true
@@ -16796,8 +16843,7 @@ func _m1_update(delta: float) -> void:
 		m1.food = maxi(0, int(m1.food) - 1)
 		m1.hunger = maxf(20.0, float(m1.hunger) - 20.0)
 		if formal:
-			_m1_panel_show("你倒下了", "FABIO 把你拖回了聚落。诊所的灯还亮着，丢了些金币干粮。", [
-				["在诊所醒来", func() -> void: _m2_wake_clinic()]])
+			_wake_in_place()
 	if player.state != "dead":
 		m1_dead_seen = false
 	m1_ctx_t -= delta
@@ -17204,14 +17250,37 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 		_anchor(gb, Control.PRESET_TOP_RIGHT, -8 - (3 - i) * 56, 32, -8 - (2 - i) * 56 + 2, 58)
 		speed_btns.append(gb)
 	_refresh_speed_hud()
-	# 对话菜单: 底部小对话框, 所有提示/对话进这里, 禁大屏幕横幅
+	# 事件小横框: 最下面常驻一条显示最新事件; 只有右侧"▲记录"按钮
+	# 可点展开回滚, 横框其余部分点击穿透到地面不挡操作
 	banner_panel = _panel(layer)
-	_anchor(banner_panel, Control.PRESET_CENTER_BOTTOM, -290, -176, 290, -104)
-	banner_panel.visible = false
-	banner_label = _label(banner_panel, "", 15, Vector2(14, 8), Color(0.92, 0.95, 0.96))
-	banner_label.size = Vector2(552, 56)
-	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_anchor(banner_panel, Control.PRESET_CENTER_BOTTOM, -40, -42, 340, -6) # 右移避开左下头像卡
+	banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_label = _label(banner_panel, "事件记录", 13, Vector2(12, 4), Color(0.92, 0.95, 0.96))
+	banner_label.size = Vector2(290, 28)
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	banner_label.clip_text = true
+	banner_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ev_btn := _button(banner_panel, "▲记录", func() -> void: _toggle_event_history())
+	ev_btn.name = "event_record_btn"
+	ev_btn.position = Vector2(300, 3)
+	ev_btn.size = Vector2(72, 30)
+	ev_btn.add_theme_font_size_override("font_size", 12)
+	# 展开的历史面板(在小横框上方), ScrollContainer可上下回滚
+	event_hist_panel = _panel(layer)
+	_anchor(event_hist_panel, Control.PRESET_CENTER_BOTTOM, -40, -360, 340, -94) # 展开在底栏上方不遮指令
+	event_hist_panel.visible = false
+	event_scroll = ScrollContainer.new()
+	event_scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	event_scroll.offset_left = 10
+	event_scroll.offset_top = 8
+	event_scroll.offset_right = -10
+	event_scroll.offset_bottom = -8
+	event_hist_panel.add_child(event_scroll)
+	event_hist_label = _label(event_scroll, "", 13, Vector2.ZERO, Color(0.88, 0.92, 0.94))
+	event_hist_label.custom_minimum_size = Vector2(340, 0)
+	event_hist_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_m2b_build_squad_hud(layer) # M2A 头像/指令条
 
 # ---------------------------------------------------------------- 入口/设置
@@ -17635,7 +17704,7 @@ func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 	if defender.is_player:
 		_coma_setup(m2b_player, defender)
 		if bool(m2b_player.get("coma_severe", false)):
-			_banner("你重伤倒地! 不会自己醒, 队友需接近包扎3-5秒稳定伤势, 否则诊所醒来")
+			_banner("你重伤倒地! 不会自己醒, 队友需接近包扎3-5秒稳定伤势, 否则原地重伤醒来")
 		else:
 			_banner("你昏迷倒地了…约%d秒后醒来, 队友包扎可稳定伤势提前醒" % int(ceil(float(m2b_player["coma_t"]))))
 		# M2J: 不再统一脱战; 敌人按阵营/性格继续打队友或抢/拘捕/救援
@@ -18323,32 +18392,40 @@ func _m2_rest_companions() -> void:
 		e["wound_leg"] = false
 		e["wound_arm"] = false
 
-func _m2_wake_clinic() -> void:
-	m1_panel.visible = false
+## 原地醒来: 昏迷/重伤留原地, 不传送诊所。趴地爬行低血,
+## 出血保留须自己打绷带止血; 队友不传送, 各自留在原地。
+func _wake_in_place() -> void:
+	if m1_panel:
+		m1_panel.visible = false
 	m1_wake_clinic = false
 	m2b_player["permadead"] = false
-	_coma_clear(m2b_player)
+	var was_bleeding := bool(m2b_player.get("bleeding", false))
+	_coma_clear(m2b_player, was_bleeding)
+	m2b_player["stabilized"] = false
+	m2b_player["bleed_outs"] = 0
+	var stay_pos := player.global_position
+	var stay_rot := player.rotation
 	_reset_player_fighter()
-	player.hp_max = 80.0
-	player.hp = 44.0
-	player.skill = 0
-	player.global_position = Vector3(-14, 0, -8)
-	player.move_target = player.global_position
+	player.global_position = stay_pos # 留原地: reset的出生点传送取消
+	player.rotation = stay_rot
+	player.hp = maxf(8.0, player.hp_max * 0.12)
 	player.state = "idle"
 	player.opponent = null
-	for e in _m2_companions():
-		var f: Fighter = e["f"]
-		if bool(e.get("permadead", false)):
-			continue
-		if f.state == "dead":
-			f.state = "idle"
-			f.hp = f.hp_max * 0.4
-			f.pose_cur.clear()
-			_coma_clear(e)
-		f.global_position = player.global_position + Vector3(1.4, 0, 0.8)
-		f.move_target = f.global_position
-		_m2_leave_combat(e)
-	_banner("在诊所醒来 · 生命%d" % int(player.hp))
+	player.move_target = player.global_position # 留在倒地原地
+	player.crawling = true
+	player.crawl_k = 1.0
+	m2b_player["crawling"] = true
+	m2b_player["wound_leg"] = true
+	m2b_player["wound_arm"] = true
+	if was_bleeding:
+		player.bleed_stacks = clampi(maxi(player.bleed_stacks, 1), 1, 2)
+	_banner("你在原地趴地醒来，生命%d/%d%s。没人把你送去诊所，先止血再爬" % [
+		int(player.hp), int(player.hp_max),
+		"，还在出血" if was_bleeding else ""])
+	_m2b_refresh_portraits(true)
+
+func _m2_wake_clinic() -> void:
+	_wake_in_place() # 旧入口保留, 实际原地醒来不传送
 
 # ---------------------------------------------------------------- 存档
 func _m2_new_game() -> void:
@@ -18666,6 +18743,10 @@ func _gb_press(text: String) -> bool:
 			extra.append(hb)
 	if m1_ctx_btn:
 		extra.append(m1_ctx_btn)
+	if banner_panel:
+		var eb0 := banner_panel.get_node_or_null("event_record_btn")
+		if eb0:
+			extra.append(eb0)
 	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns + loot_btns + extra:
 		if is_instance_valid(b) and (b as Button).visible and ((b as Button).text.contains(text) or (b as Button).tooltip_text.contains(text)):
 			(b as Button).pressed.emit()
@@ -19758,11 +19839,12 @@ func _m2m_demo(delta: float) -> void:
 		1:
 			if player.crawling and t > m2m_wait + 2.2:
 				_m2m_assert(player.state != "dead", "A wake alive crawling")
-				_m2m_assert(player.visual_root.rotation.x < -1.25 and player.visual_root.rotation.x > -1.45,
-					"A prone visual", str(player.visual_root.rotation.x))
+				# 胸脸朝下匍匐: rotation.x须为正(向前扑倒), 负值=仰面朝天
+				_m2m_assert(player.visual_root.rotation.x > 1.40 and player.visual_root.rotation.x < 1.62,
+					"A prone chest-face-down visual", str(player.visual_root.rotation.x))
 				_m2m_assert(bool(m2b_player.get("bleeding", false)),
 					"A bleeding kept on wake (no auto stop)")
-				_shot("m2n-crawl-wake.png")
+				_shot("m2o-crawl-wake.png")
 				m2m_mark = {"hp": player.hp, "pos": player.global_position}
 				m2m_phase = 2
 				m2m_wait = t
@@ -19781,14 +19863,14 @@ func _m2m_demo(delta: float) -> void:
 		3:
 			var gi := int((t - m2m_wait) / 0.35)
 			if gi >= 0 and gi < 10:
-				_shot("m2n-crawl-gif-%d.png" % gi)
+				_shot("m2o-crawl-gif-%d.png" % gi)
 			if player.global_position.distance_to(m2m_mark["pos"]) > 0.8 \
 					or t - m2m_wait > 8.0:
 				var moved := player.global_position.distance_to(m2m_mark["pos"])
 				_m2m_assert(moved > 0.8 and moved < 3.2,
 					"A crawl move slow", "moved=%.2f" % moved)
 				_m2m_assert(player.crawling, "A still crawling after move")
-				_shot("m2n-crawl-move.png")
+				_shot("m2o-crawl-move.png")
 				_m2m_assert(_gb_press("自止血包扎"),
 					"A press context self-bandage while crawling")
 				m2m_phase = 4
@@ -19953,8 +20035,62 @@ func _m2m_demo(delta: float) -> void:
 				_m2b_hire(kahn)
 				_m2m_assert(bool(kahn["companion"]) and int(m1.gold) == 55, "F hire pay gold joins", str(int(m1.gold)))
 				_shot("m2n-hire.png")
+				# G 事件横框: 只有记录按钮可点展开回滚, 横框穿透
+				_m2m_assert(banner_panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+					"G event bar pass-through except record btn")
+				_m2m_assert(_gb_press("▲记录"), "G press record btn")
+				_m2m_assert(event_expanded and event_hist_panel.visible
+					and event_history.size() > 3,
+					"G event history expanded scrollable", str(event_history.size()))
+				m2m_phase = 16
+				m2m_wait = t
+		16:
+			if t > m2m_wait + 0.9:
+				_shot("m2o-event.png")
+				_gb_press("▼记录")
+				_m2m_assert(not event_expanded, "G event history collapsed")
+				# H 指令确认: 选FABIO点死守, 高亮按选中成员+事件确认
+				_m2l_reset(Vector3(0, 0, -16), Vector3(3, 0, -16), false, false)
+				player.style = 0
+				fabio_f.style = 0
+				(m2b_portrait_btns["fabio"] as Button).pressed.emit()
+				_m2m_assert(_gb_press("死守"), "H press hold stance for fabio")
+				_m2m_assert(fabio_f.style == 2 and player.style == 0,
+				"H stance applied to selected only")
+				var fc: Color = (style_btns[2] as Button).get_theme_color("font_color")
+				_m2m_assert(fc.r > 0.9 and fc.g > 0.7,
+				"H stance highlight follows selection", str(fc))
+				_m2m_assert(event_history.any(func(x): return str(x).contains("打法 死守")),
+				"H stance confirmed in event log")
+				# I 重伤昏迷超时: 原地低血趴地醒, 不传送诊所
+				_m2l_reset(Vector3(6, 0, -34), Vector3(20, 0, -16), true, false)
+				fabio["order"] = "wait"
+				m2b_player["coma_t"] = -1.0
+				m2b_player["coma_severe"] = true
+				m2b_player["downed_t"] = 0.5
+				m2b_player["bleeding"] = true
+				m1_dead_seen = false
+				m2m_mark = {"pos": player.global_position}
+				m2m_phase = 15
+				m2m_wait = t
+		15:
+			cam_override_dist = 7.0
+			cam_target = player.global_position
+			if player.crawling and player.state != "dead" and t > m2m_wait + 1.5:
+				var dp: float = player.global_position.distance_to(m2m_mark["pos"])
+				_m2m_assert(dp < 0.6, "I severe wake in place no teleport", "dp=%.2f" % dp)
+				_m2m_assert(player.hp <= player.hp_max * 0.20,
+					"I severe wake low hp crawling", str(int(player.hp)))
+				_m2m_assert(player.visual_root.rotation.x > 1.40,
+					"I prone chest-face-down after wake")
+				_shot("m2o-wake-in-place.png")
 				print("[m2m] DONE fail=", m2m_fail)
 				get_tree().quit(1 if m2m_fail > 0 else 0)
+			elif t - m2m_wait > 15.0:
+				_m2m_assert(false, "I severe wake timeout",
+					"state=%s downed=%s" % [player.state, str(m2b_player.get("downed_t"))])
+				print("[m2m] DONE fail=", m2m_fail)
+				get_tree().quit(1)
 
 
 func _m2_assert(cond: bool, name: String, detail := "") -> void:
@@ -20727,6 +20863,7 @@ func _m2b_squad_ids() -> Array:
 func _m2b_select_all() -> void:
 	m2b_sel = _m2b_squad_ids()
 	_banner("全队选中 (%d人): 点地面移动, 点敌人攻击" % m2b_sel.size())
+	_refresh_weapon_hud()
 	_m2b_refresh_portraits(true)
 
 func _m2b_portrait_click(id: String) -> void:
@@ -20741,6 +20878,7 @@ func _m2b_portrait_click(id: String) -> void:
 		m2b_sel = [id]
 	var c := _m2b_char(id)
 	_banner("选中 %s" % str(c.get("name", id)))
+	_refresh_weapon_hud() # 打法高亮跟随选中成员
 	_m2b_refresh_portraits(true)
 
 var m2b_portrait_bars := {} # id -> {hp:ProgressBar, stam:ProgressBar, name:Label}
@@ -21017,7 +21155,13 @@ func _m2b_issue_order(order: String) -> void:
 		else:
 			_m2b_exec_cmd(c, cmd)
 	if any and not queued:
-		_banner("指令: %s" % str(M2B_ORDER_NAMES.get(order, order)))
+		var onames: Array = []
+		for id2 in m2b_sel:
+			var c2 := _m2b_char(id2)
+			if not c2.is_empty():
+				onames.append(str(c2.get("name", id2)))
+		_banner("指令 %s: %s" % [str(M2B_ORDER_NAMES.get(order, order)), "、".join(onames)])
+	_refresh_weapon_hud()
 	_m2b_refresh_portraits()
 
 # 点击地面小队分发: 选中成员编队移动; 暂停/排队模式入队。
@@ -22245,7 +22389,7 @@ func _rob_squad(e: Dictionary) -> void:
 	_m1_refresh()
 
 func _arrest_player(e: Dictionary) -> void:
-	# 拘捕接口(无监狱系统): 罚金后在城门醒来, 通缉清除
+	# 拘捕接口(无监狱系统): 原地罚金稳定伤势, 不传送, 通缉清除
 	var fine := mini(int(m1.gold), 20)
 	m1.gold = int(m1.gold) - fine
 	m2_wanted = false
@@ -22256,9 +22400,11 @@ func _arrest_player(e: Dictionary) -> void:
 	player.state = "idle"
 	player.opponent = null
 	player.pose_cur.clear()
-	player.global_position = Vector3(0, 0, -20)
-	player.move_target = player.global_position
-	_banner("%s把你拘捕带回城门：罚金%d，伤势已稳定（监狱系统未实装）" % [
+	player.move_target = player.global_position # 留原地, 不传送城门
+	player.crawling = true
+	player.crawl_k = 1.0
+	m2b_player["crawling"] = true
+	_banner("%s拘捕了你：罚金%d，伤势已稳定，你趴在原地（监狱系统未实装）" % [
 		str(e.get("name", "")), fine])
 	_m1_refresh()
 	_m2b_refresh_portraits(true)
