@@ -16188,8 +16188,9 @@ func _m1_build_ui() -> void:
 	_anchor(m1_label, Control.PRESET_TOP_LEFT, 14, 96, 380, 118)
 	if formal:
 		# M2 右下: 互动(上下文)/背包/队伍/菜单; 吃与包扎在背包内
+		# 上下文按钮(进入城门等)放角色/装备按钮组上方, 不与之重叠遮挡
 		m1_ctx_btn = _button(hud_layer, "互动", func() -> void: _m1_open_near())
-		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -168, -150, -8, -112)
+		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -168, -188, -8, -152)
 		m1_ctx_btn.add_theme_font_size_override("font_size", 16)
 		m1_ctx_btn.visible = false
 		var char_btn := _button(hud_layer, "角色", func() -> void: _rpg_open("char"))
@@ -16252,7 +16253,9 @@ func _m1_panel_show(title: String, body: String, actions: Array) -> void:
 			_m1_refresh())
 		btn.position = Vector2(18 + (i % 2) * 258, 200 + (i / 2) * 46)
 		btn.size = Vector2(246, 38)
-		btn.add_theme_font_size_override("font_size", 14)
+		# 两行标签(交易装备: 价格行+属性行)缩小字号, 保证价格不被裁
+		btn.add_theme_font_size_override("font_size",
+			12 if str(all[i][0]).contains("\n") else 14)
 		m1_panel_btns.append(btn)
 	m1_panel.visible = true
 	banner_t = 0.0
@@ -18416,14 +18419,46 @@ func _greybox_demo(delta: float) -> void:
 			elif t - gb_tap_t > 1.6:
 				gb_tap_t = t
 				_gb_tap_world(Vector3(8.5, 0, -8))
-		3: # 点玛拉交谈
+		3: # 点玛拉交谈 -> 先开交易验装备价格显示 (M2K)
 			if m1_panel.visible:
-				gb_phase = 4
+				gb_phase = 31
 				gb_wait = t
 				_shot("greybox-mara-dialogue.png")
-				_gb_assert(_gb_press("委托"), "press quest button")
+				_gb_assert(_gb_press("交易"), "press trade button")
 			elif t - gb_wait > 20.0:
 				_gb_assert(false, "mara dialogue timeout", str(player.global_position))
+				gb_phase = 4
+				gb_wait = t
+			elif t - gb_tap_t > 1.6:
+				gb_tap_t = t
+				_gb_tap_world((_m2_npc("mara")["f"] as Fighter).global_position)
+		31: # 交易界面: 买装备按钮第一行必须带价格 (M2K修价格被裁)
+			if t > gb_wait + 0.8:
+				_shot("m2k-trade.png")
+				var priced := 0
+				var labels: Array = []
+				for b in m1_panel_btns:
+					if is_instance_valid(b) and (b as Button).visible:
+						var tx := (b as Button).text
+						labels.append(tx.replace("\n", "/"))
+						if tx.begins_with("买 [") \
+								and tx.split("\n")[0].contains("金"):
+							priced += 1
+				_gb_assert(priced >= 1,
+					"trade equipment price on first line",
+					"priced=%d labels=%s" % [priced, " | ".join(labels)])
+				_gb_assert(_gb_press("关闭"), "close trade panel")
+				gb_phase = 32
+				gb_wait = t
+				gb_tap_t = 0.0
+		32: # 关交易后再点玛拉接委托流程
+			if m1_panel.visible and t > gb_wait + 0.5:
+				gb_phase = 4
+				gb_wait = t
+				_gb_assert(_gb_press("委托"), "press quest button")
+			elif t - gb_wait > 20.0:
+				_gb_assert(false, "mara dialogue again timeout",
+					str(player.global_position))
 				gb_phase = 4
 				gb_wait = t
 			elif t - gb_tap_t > 1.6:
@@ -18556,6 +18591,14 @@ func _greybox_demo(delta: float) -> void:
 					str(_m2_npc("fabio").get("order", "")))
 				_shot("greybox-returned.png")
 				_shot("m2h-flee.png")
+				_shot("m2k-gate-ctx.png")
+				_gb_assert(m1_ctx_btn.get_global_rect().end.y
+					<= get_viewport().get_visible_rect().size.y - 148.0,
+					"context button above char/equip buttons, no overlap",
+					"ctx=%s viewport_h=%.0f text=%s" % [
+						str(m1_ctx_btn.get_global_rect()),
+						get_viewport().get_visible_rect().size.y,
+						m1_ctx_btn.text])
 				_gb_key(KEY_B)
 			elif t - gb_wait > 70.0:
 				_gb_assert(false, "retreat timeout", str(player.global_position))
@@ -19353,15 +19396,29 @@ func _m2b_item_line(item: Dictionary) -> String:
 		M2B_SLOT_NAMES.get(str(item.get("slot", "")), ""), float(item.get("weight", 0.0)),
 		dur_txt, " ".join(parts)]
 
-func _m2b_item_short(item: Dictionary) -> String:
-	var q := clampi(int(item.get("quality", 0)), 0, 5)
+func _m2b_item_stat_parts(item: Dictionary, limit: int = 3) -> Array:
 	var st := _m2b_item_stats(item)
 	var parts: Array = []
 	for k in ["atk", "def", "stam", "block", "counter", "carry", "speed"]:
 		if absf(float(st[k])) > 0.05:
 			parts.append("%s%+.0f" % [M2B_STAT_NAMES[k], float(st[k])])
+	return parts.slice(0, limit)
+
+func _m2b_item_short(item: Dictionary) -> String:
+	var q := clampi(int(item.get("quality", 0)), 0, 5)
 	return "[%s]%s %s" % [M2B_QUALITY_NAMES[q], str(item.get("name", "?")),
-		" ".join(parts.slice(0, 3))]
+		" ".join(_m2b_item_stat_parts(item))]
+
+## 交易按钮标签: 价格紧跟装备名放第一行, 属性第二行。
+## 旧版把价格拼在整串末尾, 按钮宽246容不下整串, 价格被裁掉看不见。
+func _m2b_item_trade_label(prefix: String, item: Dictionary, price: int) -> String:
+	var q := clampi(int(item.get("quality", 0)), 0, 5)
+	var head := "%s[%s]%s · %d金" % [prefix, M2B_QUALITY_NAMES[q],
+		str(item.get("name", "?")), price]
+	var parts := _m2b_item_stat_parts(item)
+	if parts.is_empty():
+		return head
+	return head + "\n" + " ".join(parts)
 
 # ---------------------------------------------------------------- 角色统一访问
 func _m2b_char(id: String) -> Dictionary:
@@ -20599,9 +20656,7 @@ func _m2b_open_trade(e: Dictionary) -> void:
 	for i in range(m2b_trade_page * 3, mini(shop.size(), m2b_trade_page * 3 + 3)):
 		var it: Dictionary = shop[i]
 		var price2 := _m2_price(e, int(it["price"]))
-		var label2 := "买 " + _m2b_item_short(it) + " %d金" % price2
-		if label2.length() > 36:
-			label2 = label2.substr(0, 36)
+		var label2 := _m2b_item_trade_label("买 ", it, price2)
 		actions.append([label2, func() -> void:
 			if not shop.has(it):
 				_m1_msg("这件已经卖掉了")
@@ -20631,7 +20686,7 @@ func _m2b_open_trade(e: Dictionary) -> void:
 		var sit: Dictionary = sellable[0]
 		var sprice := maxi(1, int(int(sit["price"]) * 0.5
 			* clampf(float(sit["dur"]) / maxf(float(sit["dur_max"]), 1.0), 0.2, 1.0)))
-		actions.append(["卖%s(%d金)" % [str(sit["name"]), sprice], func() -> void:
+		actions.append([_m2b_item_trade_label("卖 ", sit, sprice), func() -> void:
 			if int(e["gold"]) < sprice:
 				_m1_msg("%s钱不够" % str(e["name"]))
 				return
