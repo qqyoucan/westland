@@ -7237,14 +7237,14 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 		p["hy"] = 0.80
 		p["tx"] = 0.18
 		p["hx"] = -0.62 # 抬头
-		p["alx"] = -1.15 + cs * 0.55
-		p["arx"] = -1.15 - cs * 0.55
+		p["alx"] = -1.95 + cs * 0.95 # 一臂前伸扒地一臂后拉, 交替
+		p["arx"] = -1.95 - cs * 0.95
 		p["alz"] = -0.42
 		p["arz"] = 0.42
-		p["flx"] = -0.55 - maxf(cs, 0.0) * 0.65
-		p["frx"] = -0.55 - maxf(-cs, 0.0) * 0.65
-		p["llx"] = 0.30 - cs * 0.38
-		p["lrx"] = 0.30 + cs * 0.38
+		p["flx"] = -0.35 - maxf(-cs, 0.0) * 1.05 # 后拉臂屈肘
+		p["frx"] = -0.35 - maxf(cs, 0.0) * 1.05
+		p["llx"] = 0.45 - cs * 0.55 # 双腿拖地交替蹬
+		p["lrx"] = 0.45 + cs * 0.55
 		p["slx"] = 0.55 + maxf(-cs, 0.0) * 0.45
 		p["srx"] = 0.55 + maxf(cs, 0.0) * 0.45
 		rate = maxf(rate, 16.0)
@@ -7575,8 +7575,12 @@ func _pose(f: Fighter, delta: float, advance_gait := true) -> void:
 			f.crawl_k = move_toward(f.crawl_k, 1.0 if f.crawling else 0.0,
 				delta * 1.5 if delta > 0.0 else 1.0)
 		if f.crawl_k > 0.001:
-			f.visual_root.rotation = Vector3(-PI / 2.0 * f.crawl_k * 0.94, 0, 0)
-			f.visual_root.position.y = 0.16 * f.crawl_k # 趴在支撑面高度
+			# 活人爬行与昏迷/尸体分开: 双肘撑起上身约60度+起伏, 昏迷才全平躺
+			var prone := -PI / 2.0 * 0.94
+			if f.crawling and f.state != "dead":
+				prone = -1.38 + sin(f.crawl_phase) * 0.04 # Kenshi式低趴拖行, 头胸微抬
+			f.visual_root.rotation = Vector3(prone * f.crawl_k, 0, sin(f.crawl_phase) * 0.07 * f.crawl_k if f.crawling else 0.0)
+			f.visual_root.position.y = (0.20 if f.crawling and f.state != "dead" else 0.16) * f.crawl_k
 		else:
 			f.visual_root.rotation = Vector3.ZERO
 			f.visual_root.position.y = 0.0
@@ -11719,7 +11723,7 @@ func _floater(pos: Vector3, text: String, color: Color) -> void:
 	l.text = text
 	l.font_size = 46
 	l.pixel_size = 0.0024
-	l.modulate = color
+	l.modulate = Color(1, 1, 1) # 喊话统一白字
 	l.outline_size = 8
 	l.outline_modulate = Color(0.05, 0.03, 0.03, 0.9)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -11737,6 +11741,7 @@ var shout_last_msec := 0
 var shout_chat_t := 7.0 # 路人闲聊计时, 偶尔一句
 var shout_flee_cd_until := 0
 var shout_was_chased_until := 0
+var shout_flee_armed_until := 0 # 逃跑中被追过: 到达后指令清除也不丢吐槽
 const SHOUT_BANDIT := ["操你娘的，钱和命都留下！", "狗杂种，肠子给你掏出来喂狗！",
 	"他妈的，砍死你个穷鬼！", "跑啊，腿给你剁了炖汤！",
 	"老子今天拿你头盖骨喝酒！", "操，骨头都给你敲碎了卖！"]
@@ -11769,18 +11774,18 @@ func _shout(f: Fighter, lines: Array, color: Color, cd_sec := 8.0) -> bool:
 	shout_last_msec = now
 	var l := Label3D.new()
 	l.text = "「" + str(lines[rng.randi_range(0, lines.size() - 1)]) + "」"
-	l.font_size = 34 # 头上小字
-	l.pixel_size = 0.0020
+	l.font_size = 48 # 头顶小字白字但须看清: 字高接近名字(Hao判旧版看不清)
+	l.pixel_size = 0.0033 # 小字白字: 正常机位约13px可读
 	l.modulate = color
-	l.outline_size = 10
+	l.outline_size = 14
 	l.outline_modulate = Color(0.04, 0.03, 0.03, 0.92)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
 	if font:
 		l.font = font
-	l.position = f.global_position + Vector3(0, 2.08, 0)
+	l.position = f.global_position + Vector3(0, 2.62, 0) # 名字2.22/血条2.02上方不遮
 	add_child(l)
-	floaters.append({"node": l, "t": 0.0, "life": 1.9, "follow": f})
+	floaters.append({"node": l, "t": 0.0, "life": 3.2, "follow": f})
 	return true
 
 func _shout_combat_start(f: Fighter, e: Dictionary = {}) -> void:
@@ -11807,16 +11812,19 @@ func _shout_tick(dt: float) -> void:
 		if f.team == 1 and f.state == "combat" and f.opponent != null \
 				and f.opponent.team == 0:
 			chaser_near = true
-			if f.global_position.distance_to(player.global_position) > 7.0:
+			if f.global_position.distance_to(player.global_position) > 6.0:
 				chaser_far = true
 	if chaser_near:
 		shout_was_chased_until = Time.get_ticks_msec() + 4000
 	var fleeing := _squad_fleeing() or Time.get_ticks_msec() < m2_retreat_until
+	if fleeing and Time.get_ticks_msec() < shout_was_chased_until:
+		shout_flee_armed_until = Time.get_ticks_msec() + 6000
+	fleeing = fleeing or Time.get_ticks_msec() < shout_flee_armed_until
 	if fleeing and Time.get_ticks_msec() < shout_was_chased_until \
 			and (not chaser_near or chaser_far) \
 			and Time.get_ticks_msec() >= shout_flee_cd_until \
 			and not player.crawling \
-			and (player.state == "move" or _squad_fleeing()):
+			and true:
 		var speaker: Fighter = player
 		for c in _m2_companions():
 			var cf: Fighter = c["f"]
@@ -11826,6 +11834,7 @@ func _shout_tick(dt: float) -> void:
 		# 气泡真发出来才进冷却, 被节流挡下时下帧重试不吞吐槽
 		if _shout(speaker, SHOUT_FLEE_TAUNT, Color(1.0, 0.85, 0.55), 12.0):
 			shout_flee_cd_until = Time.get_ticks_msec() + 14000
+			shout_flee_armed_until = 0
 		return
 	shout_chat_t -= dt
 	if shout_chat_t > 0.0 or player.state == "combat":
@@ -11836,10 +11845,13 @@ func _shout_tick(dt: float) -> void:
 		var f2: Fighter = e["f"]
 		if f2.team == 2 and f2.state != "dead" and f2.state != "combat" \
 				and not f2.crawling and not bool(e.get("companion", false)) \
-				and f2.global_position.distance_to(player.global_position) < 16.0:
+				and f2.global_position.distance_to(player.global_position) < 9.0: # 闲聊须在可见近处
 			cands.append(f2)
-	if not cands.is_empty() and rng.randf() < 0.75:
-		_shout(cands[rng.randi_range(0, cands.size() - 1)],
+	if cands.is_empty():
+		shout_chat_t = 2.0
+	elif rng.randf() < 0.9:
+		cands.sort_custom(func(a: Fighter, b: Fighter) -> bool: return a.global_position.distance_to(player.global_position) < b.global_position.distance_to(player.global_position))
+		_shout(cands[rng.randi_range(0, mini(2, cands.size() - 1))],
 			SHOUT_CHAT, Color(0.82, 0.84, 0.80), 25.0)
 
 
@@ -11971,7 +11983,7 @@ func _process(delta: float) -> void:
 				continue
 			var ratio := clampf(f.hp / f.hp_max, 0.0, 1.0)
 			f.bar_fg.scale.x = maxf(0.74 * ratio, 0.001)
-			var bp: Vector3 = f.global_position + Vector3(0, 2.02, 0)
+			var bp: Vector3 = f.global_position + Vector3(0, 0.72 if f.crawling else 2.02, 0)
 			f.bar_bg.global_position = bp
 			var to_cam := (camera.global_position - bp).normalized()
 			f.bar_fg.global_position = bp + to_cam * 0.01
@@ -11985,6 +11997,7 @@ func _process(delta: float) -> void:
 			f.bar_bg.visible = show_bar
 			f.bar_fg.visible = show_bar
 			f.name_label.visible = f.state != "dead"
+			f.name_label.position.y = 0.94 if f.crawling else 2.22
 			if f.blob and f.blob.visible:
 				f.blob.global_position = Vector3(f.global_position.x, f.nav_y + 0.06, f.global_position.z)
 				f.blob.global_rotation = Vector3.ZERO
@@ -12068,7 +12081,7 @@ func _process(delta: float) -> void:
 		var follow: Fighter = fl.get("follow", null)
 		if follow != null and is_instance_valid(follow):
 			# 喊话气泡跟头顶小字, 不随人跑丢
-			n.position = follow.global_position + Vector3(0, 2.08 + float(fl["t"]) * 0.12, 0)
+			n.position = follow.global_position + Vector3(0, 2.62 + float(fl["t"]) * 0.10, 0)
 		else:
 			n.position.y += delta * 0.55
 		n.modulate.a = clampf((life - float(fl["t"])) / 0.4, 0.0, 0.95)
@@ -14910,7 +14923,7 @@ func _p0_demo(delta: float) -> void:
 				_p0_assert(player.state == "dead" and player.hp <= 0.0, "dead_state")
 				_p0_assert(absf(player.rotation.x) < 0.001 and absf(player.rotation.z) < 0.001,
 					"root_not_rotated_dead", "root_rot=%s" % str(player.rotation))
-				_p0_assert(player.visual_root.rotation.x < -1.2, "visual_lying",
+				_p0_assert(player.visual_root.rotation.x < -1.25 and player.visual_root.rotation.x > -1.45, "visual_lying",
 					"visual_rot_x=%.3f" % player.visual_root.rotation.x)
 				var rr: Vector3 = player.ring_inst.global_rotation
 				_p0_assert(absf(rr.x) < 0.01 and absf(rr.z) < 0.01, "ring_flat_dead",
@@ -18074,7 +18087,8 @@ func _m2_open_dialogue(e: Dictionary, extra := "") -> void:
 						_m2b_gain_prof(_m2_companions()[0], 18)
 						_m1_msg("同伴熟练度+18")])
 			if not bool(e.get("companion", false)):
-				actions.append(["招募卡恩", func() -> void: _m2b_recruit(e)])
+				actions.append(["招募卡恩(关系)", func() -> void: _m2b_recruit(e)])
+				actions.append(["雇佣卡恩(付45金)", func() -> void: _m2b_hire(e)])
 		"luka":
 			actions.append(["问城外", func() -> void: _m2_open_dialogue(e, _m2_rumor(e))])
 			if str(m2_quest["id"]) == "roamer":
@@ -18082,10 +18096,12 @@ func _m2_open_dialogue(e: Dictionary, extra := "") -> void:
 		"shir":
 			actions.append(["交易", func() -> void: _m2_open_trade(e)])
 			if not bool(e["companion"]):
-				actions.append(["招募希尔", func() -> void: _m2_recruit(e)])
+				actions.append(["招募希尔(关系)", func() -> void: _m2_recruit(e)])
+				actions.append(["雇佣希尔(付30金)", func() -> void: _m2b_hire(e)])
 		"bruno":
 			if not bool(e.get("companion", false)):
-				actions.append(["招募布鲁诺", func() -> void: _m2b_recruit(e)])
+				actions.append(["招募布鲁诺(关系)", func() -> void: _m2_recruit(e)])
+				actions.append(["雇佣布鲁诺(付45金)", func() -> void: _m2b_hire(e)])
 		_:
 			if str(e["job"]) in ["商人", "医生", "酒馆老板", "拾荒者"]:
 				actions.append(["交易", func() -> void: _m2_open_trade(e)])
@@ -19708,6 +19724,7 @@ func _m2m_demo(delta: float) -> void:
 		0: # A 玩家出血昏迷, 醒来趴地
 			if t > m2m_wait + 1.0:
 				_m2l_reset(Vector3(0, 0, -16), Vector3(6, 0, -16), true, false)
+				cam_override_dist = 6.2
 				m2b_player["bleeding"] = true
 				m2b_player["coma_t"] = 1.5
 				player.bleed_stacks = 1
@@ -19717,13 +19734,13 @@ func _m2m_demo(delta: float) -> void:
 				m2m_phase = 1
 				m2m_wait = t
 		1:
-			if player.crawling:
+			if player.crawling and t > m2m_wait + 2.2:
 				_m2m_assert(player.state != "dead", "A wake alive crawling")
-				_m2m_assert(player.visual_root.rotation.x < -1.2,
+				_m2m_assert(player.visual_root.rotation.x < -1.25 and player.visual_root.rotation.x > -1.45,
 					"A prone visual", str(player.visual_root.rotation.x))
 				_m2m_assert(bool(m2b_player.get("bleeding", false)),
 					"A bleeding kept on wake (no auto stop)")
-				_shot("m2m-crawl-wake.png")
+				_shot("m2n-crawl-wake.png")
 				m2m_mark = {"hp": player.hp, "pos": player.global_position}
 				m2m_phase = 2
 				m2m_wait = t
@@ -19740,13 +19757,16 @@ func _m2m_demo(delta: float) -> void:
 				m2m_phase = 3
 				m2m_wait = t
 		3:
+			var gi := int((t - m2m_wait) / 0.35)
+			if gi >= 0 and gi < 10:
+				_shot("m2n-crawl-gif-%d.png" % gi)
 			if player.global_position.distance_to(m2m_mark["pos"]) > 0.8 \
 					or t - m2m_wait > 8.0:
 				var moved := player.global_position.distance_to(m2m_mark["pos"])
 				_m2m_assert(moved > 0.8 and moved < 3.2,
 					"A crawl move slow", "moved=%.2f" % moved)
 				_m2m_assert(player.crawling, "A still crawling after move")
-				_shot("m2m-crawl-move.png")
+				_shot("m2n-crawl-move.png")
 				_m2m_assert(_gb_press("自止血包扎"),
 					"A press context self-bandage while crawling")
 				m2m_phase = 4
@@ -19839,6 +19859,7 @@ func _m2m_demo(delta: float) -> void:
 				_m2l_reset(Vector3(0, 0, -34), Vector3(1.5, 0, -34), false, false)
 				var zak := _m2_npc("zak")
 				_m2l_place(zak, Vector3(2.5, 0, -36), false)
+				cam_override_dist = 8.5
 				zak["aggro"] = false
 				m2b_sel = ["player"]
 				m2m_phase = 11
@@ -19859,9 +19880,9 @@ func _m2m_demo(delta: float) -> void:
 					shout_found = true
 			if shout_found or t - m2m_wait > 6.0:
 				_m2m_assert(shout_found, "D combat shout bubble above head")
-				_shot("m2m-shout.png")
+				_shot("m2n-shout.png")
 				_m2m_assert(_gb_press("跟随撤退"), "D press follow-retreat")
-				_gb_tap_world(Vector3(0, 0, -18))
+				_gb_tap_world(Vector3(0, 0, -10))
 				m2m_phase = 13
 				m2m_wait = t
 		13: # 逃跑对方不追 -> 脏吐槽; 路人闲聊偶尔一句
@@ -19874,13 +19895,14 @@ func _m2m_demo(delta: float) -> void:
 							taunt_found = true
 			if taunt_found:
 				m2m_mark["taunt"] = true
-			if t - m2m_wait > 14.0:
+			if t - m2m_wait > 22.0:
 				_m2m_assert(bool(m2m_mark.get("taunt", false)),
 					"D flee taunt when chaser gives up",
-					"cd=%d" % shout_flee_cd_until)
-				_shot("m2m-flee-taunt.png")
+					"cd=%d flee=%s chased=%d pstate=%s" % [shout_flee_cd_until, str(_squad_fleeing()), shout_was_chased_until - Time.get_ticks_msec(), player.state])
+				_shot("m2n-flee-taunt.png")
 				# 路人闲聊: 回聚落站玛拉附近等一句抱怨(计时加速布置)
-				_m2l_reset(Vector3(10, 0, -4), Vector3(11.5, 0, -4), false, false)
+				cam_override_dist = -1.0
+				_m2l_reset(Vector3(4, 0, -6), Vector3(5.5, 0, -6), false, false)
 				m2b_sel = ["player"]
 				shout_chat_t = 2.5
 				m2m_phase = 14
@@ -19893,9 +19915,22 @@ func _m2m_demo(delta: float) -> void:
 					for line3 in SHOUT_CHAT:
 						if tx3.contains(line3):
 							chat_found = true
-			if chat_found or t - m2m_wait > 12.0:
-				_m2m_assert(chat_found, "D passerby occasional complaint chat")
-				_shot("m2m-chat.png")
+			if chat_found and not bool(m2m_mark.get("chat_seen", false)):
+				m2m_mark["chat_seen"] = true
+				m2m_mark["chat_t"] = t
+			if (chat_found and t > float(m2m_mark.get("chat_t", 0.0)) + 0.6) or t - m2m_wait > 20.0:
+				_m2m_assert(chat_found, "D passerby occasional complaint chat", "chat_t=%.1f pstate=%s pos=%s" % [shout_chat_t, player.state, str(player.global_position)])
+				_shot("m2n-chat.png")
+				var rb0: bool = m2b_run_mode
+				_m2m_assert(_gb_press("跑" if rb0 else "走"), "E run/walk toggle button")
+				_m2m_assert(m2b_run_mode != rb0, "E run mode flipped")
+				_gb_press("走" if rb0 else "跑")
+				m1.gold = 100
+				var kahn := _m2_npc("kahn")
+				kahn["relation"] = 0
+				_m2b_hire(kahn)
+				_m2m_assert(bool(kahn["companion"]) and int(m1.gold) == 55, "F hire pay gold joins", str(int(m1.gold)))
+				_shot("m2n-hire.png")
 				print("[m2m] DONE fail=", m2m_fail)
 				get_tree().quit(1 if m2m_fail > 0 else 0)
 
@@ -20622,6 +20657,15 @@ func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
 		_anchor(b, Control.PRESET_CENTER_BOTTOM, order_x[i], -88,
 			order_x[i] + order_w[i], -52)
 		m2b_order_btns.append(b)
+	var rb := _button(layer, "跑", func() -> void:
+		m2b_run_mode = not m2b_run_mode
+		_banner("移动: " + ("跑" if m2b_run_mode else "走"))
+		_m2b_refresh_portraits())
+	rb.name = "m2b_run_btn"
+	rb.tooltip_text = "跑/走切换"
+	rb.add_theme_font_size_override("font_size", 15)
+	_anchor(rb, Control.PRESET_CENTER_BOTTOM, 242, -134, 296, -96) # 死守上方, 不遮头像卡/底栏
+	m2b_order_btns.append(rb)
 	for i in 3:
 		var si := i
 		var sb := _button(layer, STYLE_NAMES[i],
@@ -23546,6 +23590,24 @@ func _m2b_open_cache(id: String) -> void:
 	(cont["bag"] as Array).append(_m2b_make_item(tpl, q, srng))
 	(m1.caches as Dictionary)[key] = cont
 	_loot_open(cont, "搜刮 · %s" % str(M1_POI[id][0]), "cache")
+
+func _m2b_hire(e: Dictionary) -> void:
+	# 雇佣付钱: 不看关系, 付雇佣金直接加入; 钱不够明确拒绝不扣
+	var cost := 30 if str(e["id"]) == "shir" else 45
+	if bool(e.get("companion", false)) or bool(e.get("permadead", false)):
+		_m2b_recruit(e)
+		return
+	if _m2_companions().size() >= 3:
+		_m1_msg("队伍满了 (最多3名同伴), 先让一人离队")
+		return
+	if int(m1.gold) < cost:
+		_m1_msg("%s:「雇我%d金, 你只有%d金。」" % [str(e["name"]), cost, int(m1.gold)])
+		return
+	m1.gold = int(m1.gold) - cost
+	e["gold"] = int(e["gold"]) + cost
+	e["relation"] = maxi(int(e["relation"]), 15)
+	_m1_msg("付了%d金雇佣%s" % [cost, str(e["name"])])
+	_m2b_recruit(e)
 
 func _m2b_recruit(e: Dictionary) -> void:
 	if bool(e.get("companion", false)):
