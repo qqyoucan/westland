@@ -10001,7 +10001,7 @@ func _click_ground(p: Vector3, layer := NAV_GROUND) -> void:
 		if e.team == 1 and e.state == "combat" and player.state == "combat":
 			aggro = true
 			aggro_near = minf(aggro_near, p.distance_to(e.global_position))
-	if aggro and aggro_near <= (11.0 if formal else 20.0): # 正式: 点11m外真撤离(触屏可达)
+	if aggro and not _squad_fleeing() and aggro_near <= (11.0 if formal else 20.0): # 正式: 点11m外真撤离(触屏可达); 跟随撤退时点哪都逃
 		player.reposition = true
 		player.reposition_target = p
 		player.move_target = p
@@ -11695,7 +11695,8 @@ func _process(delta: float) -> void:
 	var base_scale: float = GAME_SPEEDS[game_speed_idx] if (repos_demo or m2_demo or m2b_demo or not demo) \
 		else (1.0 if (run_demo or dagger_demo or carry_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo) else 2.5)
 	# M2: 标题/对话面板打开冻结世界模拟 (UI 仍可操作); 暂停档 delta=0 同样冻结
-	var m2_frozen := formal and (m2_title_open or (m1_panel != null and m1_panel.visible))
+	var m2_frozen := formal and (m2_title_open or (m1_panel != null and m1_panel.visible) \
+		or (loot_panel != null and loot_panel.visible))
 	if m2_frozen:
 		base_scale = 0.0
 		delta = 0.0
@@ -16305,6 +16306,7 @@ func _m1_open_near() -> void:
 		"home": _m1_open_home()
 		"gate": _m1_open_gate()
 		"corpse": _m1_loot_corpse()
+		"rescue": _bandage_target(m2_corpse_id) # 倒地队友: 只救, 不搜刮
 		"frag": _m1_take_frag()
 		_: _m1_open_cache(m1_near)
 
@@ -16583,18 +16585,24 @@ func _m1_update(delta: float) -> void:
 	if m1_ctx_t > 0.0:
 		return # 上下文扫描10Hz足够, 省每帧距离判定与文本刷新
 	m1_ctx_t = 0.1
-	# 尸体搜刮点 (正式: 任一未搜刮死者; 死人不自动给钱)
+	# 尸体搜刮点 (正式: 只认真死者; 倒地队友没死, 只救不搜)
+	var rescue_id := ""
+	var rescue_name := ""
 	if formal:
 		m1_corpse = Vector3.INF
 		var best_cd := 3.0
+		var best_rd := 2.6
 		for e in m2_npcs:
 			var nf: Fighter = e["f"]
-			if nf.state == "dead" and not bool(e.get("looted", false)):
-				var cd := player.global_position.distance_to(nf.global_position)
-				if cd < best_cd:
-					best_cd = cd
-					m1_corpse = nf.global_position
-					m2_corpse_id = str(e["id"])
+			var cd := player.global_position.distance_to(nf.global_position)
+			if _is_downed(e) and cd < best_rd:
+				best_rd = cd
+				rescue_id = str(e["id"])
+				rescue_name = str(e["name"])
+			elif _is_truly_dead(e) and not bool(e.get("looted", false)) and cd < best_cd:
+				best_cd = cd
+				m1_corpse = nf.global_position
+				m2_corpse_id = str(e["id"])
 	elif enemy and is_instance_valid(enemy) and enemy.state == "dead" and m1_corpse == Vector3.INF \
 			and enemy.dead_t < 1.0:
 		m1_corpse = enemy.global_position
@@ -16605,9 +16613,13 @@ func _m1_update(delta: float) -> void:
 	# 上下文互动(节流到每帧距离判定, 8 POI 廉价)
 	var near := ""
 	var near_name := ""
-	if m1_corpse != Vector3.INF and player.global_position.distance_to(m1_corpse) < 2.6:
+	if rescue_id != "":
+		near = "rescue"
+		near_name = "包扎救起%s（人没死）" % rescue_name
+		m2_corpse_id = rescue_id
+	elif m1_corpse != Vector3.INF and player.global_position.distance_to(m1_corpse) < 2.6:
 		near = "corpse"
-		near_name = "搜刮尸体"
+		near_name = "打开搜刮界面"
 	else:
 		for i in M1_FRAGS.size():
 			if not (m1.fragments as Array).has(i) and player.global_position.distance_to(M1_FRAGS[i]) < 3.0:
@@ -17153,8 +17165,10 @@ func _m2_engage(clicked: Fighter) -> void:
 		if f == clicked:
 			e["aggro"] = true
 			_m2_enter_combat(e, player)
-		elif bool(e["companion"]) and (str(e["order"]) in ["follow", "attack"]
+		elif bool(e["companion"]) and (str(e["order"]) in ["follow", "attack", "flee"]
 				or m2b_sel.has(str(e["id"]))):
+			if str(e["order"]) == "flee":
+				e["order"] = "follow" # 玩家点敌人=取消跟随撤退, 回头打
 			_m2_enter_combat(e, clicked)
 		elif str(e["job"]).contains("守卫") and f.global_position.distance_to(clicked.global_position) < 11.0:
 			_m2_enter_combat(e, clicked)
@@ -17226,7 +17240,7 @@ func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 		if defender.team == 1:
 			kills += 1
 			_gain_xp(25)
-			_banner("%s%s倒下 · 击杀%d · 点尸体搜刮" % [defender.display_name,
+			_banner("%s%s倒下 · 击杀%d · 点尸体打开搜刮界面" % [defender.display_name,
 				"失血" if bleed else "", kills])
 			for w in m2_npcs:
 				if str(w["faction"]) == "聚落":
@@ -17336,8 +17350,16 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 		return false
 	var f2: Fighter = best["f"]
 	if f2.state == "dead":
-		# 走过去搜刮
 		m2_corpse_id = str(best["id"])
+		if _is_downed(best):
+			# 队友只是倒地, 人没死: 禁止搜刮, 点他是走过去包扎救起
+			if player.global_position.distance_to(f2.global_position) < 2.6:
+				_bandage_target(str(best["id"]))
+			else:
+				_click_ground(f2.global_position, NAV_GROUND)
+				_banner("走过去救起%s（人没死，不能搜刮）" % f2.display_name)
+			return true
+		# 真死者: 走近后打开搜刮界面自选, 不一键全拿
 		if player.global_position.distance_to(f2.global_position) < 2.6:
 			_m2_loot_corpse()
 		else:
@@ -17499,6 +17521,11 @@ func _m2_brain_bandit(e: Dictionary) -> void:
 	var aggro_range := 7.5 if str(e["id"]) != "ren" else 8.5
 	if best and best.is_player and Time.get_ticks_msec() < m2_retreat_until and best_d > 3.0:
 		best = null # 玩家撤退宽限内不追打(拉开即脱战)
+	if best and not best.is_player and best_d > 3.0:
+		for ce in _m2_companions():
+			if ce["f"] == best and str(ce.get("order", "")) == "flee":
+				best = null # 跟随撤退的队友拉开即脱战, 不被追打拖回
+				break
 	if best and (best_d < aggro_range or (bool(e["aggro"]) and best_d < 16.0)):
 		if f.state != "combat" or f.opponent != best:
 			_m2_enter_combat(e, best)
@@ -18174,6 +18201,8 @@ var gb_fail := 0
 var gb_gif_i := 0
 var gb_gif_t := 0.0
 var gb_tap_t := 0.0
+var gb_loot_p := 0
+var gb_loot_f := 0
 
 func _gb_assert(cond: bool, name: String, detail := "") -> void:
 	print("[greybox] ", "PASS " if cond else "FAIL ", name, " ", detail)
@@ -18203,10 +18232,23 @@ func _gb_tap_world(pos: Vector3) -> void:
 	_gb_tap_screen(camera.unproject_position(pos + Vector3(0, 1.0, 0)))
 
 func _gb_press(text: String) -> bool:
-	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns:
+	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns + loot_btns:
 		if is_instance_valid(b) and (b as Button).visible and ((b as Button).text.contains(text) or (b as Button).tooltip_text == text):
 			(b as Button).pressed.emit()
 			return true
+	return false
+
+func _loot_press(prefix: String, last := false) -> bool:
+	var found: Button = null
+	for b in loot_btns:
+		if is_instance_valid(b) and (b as Button).visible \
+				and (b as Button).tooltip_text.begins_with(prefix):
+			found = b
+			if not last:
+				break
+	if found:
+		found.pressed.emit()
+		return true
 	return false
 
 func _gb_key(code: Key) -> void:
@@ -18422,7 +18464,11 @@ func _greybox_demo(delta: float) -> void:
 				gb_phase = 14
 				gb_wait = t
 				_gb_assert(true, "retreated inside gate", str(player.global_position))
+				_gb_assert(str(_m2_npc("fabio").get("order", "")) == "flee",
+					"teammate follow-flee order kept",
+					str(_m2_npc("fabio").get("order", "")))
 				_shot("greybox-returned.png")
+				_shot("m2h-flee.png")
 				_gb_key(KEY_B)
 			elif t - gb_wait > 70.0:
 				_gb_assert(false, "retreat timeout", str(player.global_position))
@@ -18431,7 +18477,9 @@ func _greybox_demo(delta: float) -> void:
 				_gb_key(KEY_B)
 			elif t - gb_tap_t > 2.5:
 				gb_tap_t = t
-				if not _gb_press("撤退"):
+				if _gb_press("跟随撤退"):
+					_gb_tap_world(Vector3(0, 0, -20))
+				else:
 					_gb_tap_world(Vector3(0, 0, -20))
 		14: # 背包
 			if t > gb_wait + 1.0:
@@ -18487,6 +18535,46 @@ func _greybox_demo(delta: float) -> void:
 		20:
 			if t > gb_wait + 0.5:
 				_shot("m2e-map.png")
+				_gb_press("关闭")
+				gb_phase = 25
+				gb_wait = t
+		25: # 队伍页打开与FABIO交换界面 (活人自选, 不一键搜刮)
+			if t > gb_wait + 0.5:
+				_gb_key(KEY_T)
+				gb_phase = 26
+				gb_wait = t
+		26:
+			if t > gb_wait + 0.5:
+				gb_loot_p = _m2b_bag(m2b_player).size()
+				gb_loot_f = _m2b_bag(_m2_npc("fabio")).size()
+				_gb_assert(_gb_press("交换物资"), "team exchange button")
+				gb_phase = 27
+				gb_wait = t
+		27:
+			if t > gb_wait + 0.5:
+				_gb_assert(loot_panel != null and loot_panel.visible,
+					"exchange UI opens")
+				_gb_assert(_m2b_bag(m2b_player).size() == gb_loot_p
+					and _m2b_bag(_m2_npc("fabio")).size() == gb_loot_f,
+					"no one-click loot of living teammate")
+				_shot("m2h-exchange.png")
+				_gb_assert(_loot_press("拿 "), "pick one item from teammate")
+				gb_phase = 28
+				gb_wait = t
+		28:
+			if t > gb_wait + 0.5:
+				_gb_assert(_m2b_bag(m2b_player).size() == gb_loot_p + 1
+					and _m2b_bag(_m2_npc("fabio")).size() == gb_loot_f - 1,
+					"only picked item transferred")
+				_shot("m2h-exchange-taken.png")
+				_gb_assert(_loot_press("放 ", true), "discard/give back one item")
+				gb_phase = 29
+				gb_wait = t
+		29:
+			if t > gb_wait + 0.5:
+				_gb_assert(_m2b_bag(m2b_player).size() == gb_loot_p
+					and _m2b_bag(_m2_npc("fabio")).size() == gb_loot_f,
+					"bidirectional transfer back")
 				_gb_press("关闭")
 				gb_phase = 15
 				gb_wait = t
@@ -18729,7 +18817,7 @@ const M2B_SLOT_NAMES := {"weapon": "武器", "offhand": "副手", "head": "头",
 const M2B_STAT_NAMES := {"atk": "攻击", "def": "防御", "stam": "耐力", "block": "格挡",
 	"counter": "反击", "carry": "负重", "speed": "移速"}
 const M2B_ORDER_NAMES := {"follow": "跟随", "wait": "待命", "defend": "防守",
-	"attack": "攻击", "retreat": "撤退", "move": "移动"}
+	"attack": "攻击", "retreat": "撤退", "move": "移动", "flee": "跟随撤退"}
 
 # 模板: name/slot/weapon/two_hand/weight/dur/price/base{stat}
 func _m2b_tpl(tpl: String) -> Dictionary:
@@ -19177,21 +19265,28 @@ func _m2b_init() -> void:
 # ---------------------------------------------------------------- 小队 HUD
 func _m2b_build_squad_hud(layer: CanvasLayer) -> void:
 	m2b_squad_layer = layer
-	# 底部精简: 跟随/待命/撤退 + 己方打法 进攻/防反/死守 (删防守/攻击/全队/多选/排队/跑)
-	var orders := [["跟随", "follow"], ["待命", "wait"], ["撤退", "retreat"]]
+	# 底部精简: 跟随/待命/撤退/跟随撤退(全队) + 己方打法 进攻/防反/死守
+	var orders := [["跟随", "follow"], ["待命", "wait"], ["撤退", "retreat"],
+		["跟随撤退", "flee"]]
+	var order_x := [-256, -186, -116, -46]
+	var order_w := [64, 64, 64, 92]
 	for i in orders.size():
 		var oid: String = orders[i][1]
 		var b := _button(layer, str(orders[i][0]),
 			func() -> void: _m2b_issue_order(oid))
 		b.add_theme_font_size_override("font_size", 14)
-		_anchor(b, Control.PRESET_CENTER_BOTTOM, -246 + i * 70, -88, -182 + i * 70, -52)
+		if oid == "flee":
+			b.tooltip_text = "全队跟随撤退"
+			b.modulate = Color(1.25, 1.05, 0.75)
+		_anchor(b, Control.PRESET_CENTER_BOTTOM, order_x[i], -88,
+			order_x[i] + order_w[i], -52)
 		m2b_order_btns.append(b)
 	for i in 3:
 		var si := i
 		var sb := _button(layer, STYLE_NAMES[i],
 			func() -> void: _m2b_set_stance(si))
 		sb.add_theme_font_size_override("font_size", 14)
-		_anchor(sb, Control.PRESET_CENTER_BOTTOM, -24 + i * 70, -88, 40 + i * 70, -52)
+		_anchor(sb, Control.PRESET_CENTER_BOTTOM, 52 + i * 70, -88, 116 + i * 70, -52)
 		m2b_order_btns.append(sb)
 		style_btns.append(sb)
 
@@ -19353,7 +19448,8 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 func _m2b_paused() -> bool:
 	return game_speed_idx == 0 or m2_title_open \
 		or (m1_panel != null and m1_panel.visible) \
-		or (rpg_panel != null and rpg_panel.visible)
+		or (rpg_panel != null and rpg_panel.visible) \
+		or (loot_panel != null and loot_panel.visible)
 
 func _m2b_enqueue(c: Dictionary, cmd: Dictionary) -> void:
 	if not c.has("queue") or not (c["queue"] is Array):
@@ -19412,6 +19508,9 @@ func _m2b_exec_cmd(c: Dictionary, cmd: Dictionary) -> void:
 			_m2_leave_combat(c)
 			var p4: Array = cmd.get("pos", [0.0, -8.6])
 			_m2_go(c, Vector3(float(p4[0]), 0, float(p4[1])), 4.6)
+		"flee":
+			c["order"] = "flee"
+			_m2_leave_combat(c)
 	_m2b_refresh_portraits()
 
 func _m2b_nearest_enemy(pos: Vector3, max_d: float) -> Fighter:
@@ -19426,7 +19525,41 @@ func _m2b_nearest_enemy(pos: Vector3, max_d: float) -> Fighter:
 				best = f
 	return best
 
+func _squad_fleeing() -> bool:
+	for e in _m2_companions():
+		if str(e.get("order", "")) == "flee" and not _is_downed(e):
+			return true
+	return false
+
+## 全队跟随撤退: 不管当前选中谁, 全队脱战跑步跟随玩家逃跑,
+## 不回头迎敌; 点地面带队逃, 点敌人/下跟随指令取消。
+func _m2b_flee_all() -> void:
+	_unlock_audio()
+	m2b_sel = _m2b_squad_ids()
+	m2b_run_mode = true
+	m2_retreat_until = Time.get_ticks_msec() + 8000
+	if player.state == "combat":
+		player.state = "idle"
+		player.opponent = null
+		player.reposition = false
+	var names: Array = []
+	for e in _m2_companions():
+		var f: Fighter = e["f"]
+		if f.state == "dead":
+			continue # 倒地队友救不了带不走, 不假装跟随
+		e["order"] = "flee"
+		e["queue"] = []
+		e["cur_cmd"] = {}
+		_m2_leave_combat(e)
+		names.append(str(e["name"]))
+	_banner("全队跟随撤退%s：点地面带队逃跑，队友不回头打" %
+		("（" + "、".join(names) + "）" if not names.is_empty() else ""))
+	_m2b_refresh_portraits(true)
+
 func _m2b_issue_order(order: String) -> void:
+	if order == "flee":
+		_m2b_flee_all()
+		return
 	_unlock_audio()
 	var queued := _m2b_paused() or m2b_queue_mode
 	var any := false
@@ -19463,6 +19596,8 @@ func _m2b_issue_order(order: String) -> void:
 func _m2b_click_ground(p: Vector3, layer: int) -> bool:
 	if m2b_internal_click:
 		return false
+	if _squad_fleeing() and not _m2b_paused():
+		return false # 跟随撤退: 只点玩家逃跑方向, 队友大脑跟随, 不改成编队移动
 	var queued := _m2b_paused() or m2b_queue_mode \
 		or Input.is_key_pressed(KEY_SHIFT)
 	var sel: Array = []
@@ -19564,6 +19699,25 @@ func _m2b_brain_companion(e: Dictionary) -> void:
 		return
 	var order := str(e.get("order", "follow"))
 	match order:
+		"flee": # 跟随撤退: 脱战跑步贴身跟随玩家, 永不回头迎敌
+			if f.state == "combat":
+				_m2_leave_combat(e)
+			var near_e := _m2b_nearest_enemy(f.global_position, 10.0)
+			if near_e:
+				m2_retreat_until = maxi(m2_retreat_until,
+					Time.get_ticks_msec() + 3000)
+			var fidx := _m2_companions().find(e)
+			var foff := Vector3(1.3, 0, 1.0) if fidx % 2 == 0 else Vector3(-1.3, 0, 1.0)
+			var fdest := player.global_position + foff
+			var fd := f.global_position.distance_to(fdest)
+			if fd > 1.7:
+				var fspd := 4.8
+				if bool(e.get("exhausted", false)):
+					fspd = minf(fspd, 2.2)
+				_m2_go(e, fdest, fspd)
+			elif f.state == "move":
+				f.state = "idle"
+			return
 		"retreat":
 			if f.state == "combat":
 				_m2_leave_combat(e)
@@ -19832,80 +19986,19 @@ func _m2b_leave_team(e: Dictionary) -> void:
 	_m2b_refresh_portraits(true)
 
 # ---------------------------------------------------------------- 交换 UI
+## 活队友交换走双向转移界面 (自选拿/给, 不一键搜刮活人)。
 func _m2b_open_exchange(comp_id: String) -> void:
 	var c := _m2b_char(comp_id)
 	if c.is_empty():
 		return
-	var actions: Array = []
-	# 金币/消耗品双向
-	actions.append(["给%s 10金 (你%d/他%d)" % [str(c["name"]), int(m1.gold), _m2b_gold_of(c)],
-		func() -> void:
-			if int(m1.gold) >= 10:
-				m1.gold = int(m1.gold) - 10
-				_m2b_set_gold(c, _m2b_gold_of(c) + 10)
-				_m1_msg("给了%s 10金" % str(c["name"]))
-			else:
-				_m1_msg("金币不够")
-			_m2b_open_exchange(comp_id)])
-	actions.append(["向%s拿10金" % str(c["name"]), func() -> void:
-		if _m2b_gold_of(c) >= 10:
-			_m2b_set_gold(c, _m2b_gold_of(c) - 10)
-			m1.gold = int(m1.gold) + 10
-			_m1_msg("拿了10金")
-		else:
-			_m1_msg("%s没那么多钱" % str(c["name"]))
-		_m2b_open_exchange(comp_id)])
-	actions.append(["给干粮/绷带各1", func() -> void:
-		var inv: Dictionary = c["inv"]
-		if int(m1.food) > 0:
-			m1.food = int(m1.food) - 1
-			inv["food"] = int(inv.get("food", 0)) + 1
-		if int(m1.bandage) > 0:
-			m1.bandage = int(m1.bandage) - 1
-			inv["bandage"] = int(inv.get("bandage", 0)) + 1
-		_m1_msg("物资已交接")
-		_m2b_open_exchange(comp_id)])
-	# 装备双向分页: 先列玩家可给, 再列同伴可拿
-	var entries: Array = []
-	for it in _m2b_bag(m2b_player):
-		entries.append(["给→ " + _m2b_item_short(it), it, true])
-	for it2 in _m2b_bag(c):
-		entries.append(["←拿 " + _m2b_item_short(it2), it2, false])
-	var pages := maxi(1, int(ceil(float(entries.size()) / 4.0)))
-	m2b_exchange_page = clampi(m2b_exchange_page, 0, pages - 1)
-	for i in range(m2b_exchange_page * 4, mini(entries.size(), m2b_exchange_page * 4 + 4)):
-		var ent: Array = entries[i]
-		var it3: Dictionary = ent[1]
-		var give: bool = ent[2]
-		var label := str(ent[0])
-		if label.length() > 34:
-			label = label.substr(0, 34)
-		actions.append([label, func() -> void:
-			var ok := _m2b_transfer_item(m2b_player, c, str(it3["uid"])) if give \
-				else _m2b_transfer_item(c, m2b_player, str(it3["uid"]))
-			if ok:
-				_m1_msg("交换完成: %s" % str(it3["name"]))
-				# 同伴没武器了自动装备背包里的武器
-				var cf := _m2b_fighter_of(c)
-				if not _m2b_equip_map(c).has("weapon"):
-					for bi in _m2b_bag(c):
-						if str(bi["slot"]) == "weapon":
-							_m2b_equip_item(comp_id, str(bi["uid"]), false)
-							break
-				if not _m2b_equip_map(m2b_player).has("weapon"):
-					for bi2 in _m2b_bag(m2b_player):
-						if str(bi2["slot"]) == "weapon":
-							_m2b_equip_item("player", str(bi2["uid"]), false)
-							break
-			_m2b_open_exchange(comp_id)])
-	if pages > 1:
-		actions.append(["下一页 %d/%d" % [m2b_exchange_page + 1, pages], func() -> void:
-			m2b_exchange_page = (m2b_exchange_page + 1) % pages
-			_m2b_open_exchange(comp_id)])
-	_m1_panel_show("交换 · %s" % str(c["name"]),
-		"你负重%.1f/%.1f · %s负重%.1f/%.1f\n装备实例原样转移 (词条耐久不变), 不复制。" % [
-			_m2b_weight(m2b_player), _m2b_carry_cap(m2b_player), str(c["name"]),
-			_m2b_weight(c), _m2b_carry_cap(c)], actions)
+	if _is_downed(c):
+		_m1_msg("%s倒地了，人没死：先包扎救起，不能拿他的东西" % str(c["name"]))
+		return
+	if _is_truly_dead(c):
+		m2_corpse_id = comp_id
+		_m2b_loot_corpse()
+		return
+	_loot_open(c, "交换 · %s" % str(c["name"]), "exchange")
 
 # ---------------------------------------------------------------- 交易 UI (M2C)
 func _m2b_open_trade(e: Dictionary) -> void:
@@ -20169,6 +20262,8 @@ func _rpg_open(tab: String) -> void:
 	rpg_panel.visible = true
 	if m1_panel:
 		m1_panel.visible = false
+	if loot_panel:
+		loot_panel.visible = false
 	_rpg_rebuild()
 
 func _rpg_close() -> void:
@@ -20512,11 +20607,16 @@ func _rpg_team_tab() -> void:
 	_label(rpg_content, "队伍管理（%d人）" % _m2b_squad_ids().size(), 18,
 		Vector2(16, 56), NEON_CYAN)
 	var all_ids := _m2b_squad_ids()
-	for i in 3:
-		var ord: String = ["follow", "wait", "retreat"][i]
+	for i in 4:
+		var ord: String = ["follow", "wait", "retreat", "flee"][i]
 		_rpg_btn(rpg_content, "全队" + str(M2B_ORDER_NAMES[ord]),
-			Vector2(560 + i * 118, 50), Vector2(110, 40),
-			func() -> void: _rpg_team_order(all_ids, ord), 14)
+			Vector2(492 + i * 106, 50), Vector2(100, 40),
+			func() -> void:
+				if ord == "flee":
+					_m2b_flee_all()
+					_rpg_rebuild()
+				else:
+					_rpg_team_order(all_ids, ord), 13)
 	var y := 104.0
 	for id in all_ids:
 		var cid: String = id
@@ -20552,6 +20652,10 @@ func _rpg_team_tab() -> void:
 			heal_btn.modulate = Color(0.55, 0.55, 0.55)
 		elif f.hp < f.hp_max * 0.6 or f.state == "dead":
 			heal_btn.modulate = Color(1.35, 0.85, 0.75)
+		if cid != "player":
+			var ex_btn := _rpg_btn(row, "交换物资", Vector2(576, 8), Vector2(92, 36),
+				func() -> void: _m2b_open_exchange(cid), 13)
+			ex_btn.tooltip_text = "交换物资"
 		_rpg_btn(row, "选中", Vector2(676, 8), Vector2(64, 36),
 			func() -> void:
 				m2b_sel = [cid]
@@ -20575,7 +20679,7 @@ func _rpg_team_tab() -> void:
 					_m2b_leave_team(c)
 					_rpg_rebuild(), 12)
 		y += 112.0
-	_label(rpg_content, "点头像或「选中」单选指挥；底部跟随/待命/撤退与进攻/防反/死守对选中成员生效。",
+	_label(rpg_content, "点头像或「选中」单选指挥；底部跟随/待命/撤退对选中成员生效，「跟随撤退」全队脱战跟你逃跑。",
 		12, Vector2(16, y + 2), Color(0.68, 0.75, 0.78))
 
 func _rpg_quest_target() -> Vector3:
@@ -20952,70 +21056,296 @@ func _m2b_open_credits(from_title: bool) -> void:
 		["返回设置", func() -> void: _m2b_open_settings(from_title)]])
 
 
+# ---------------------------------------------------------------- 双向转移界面 (M2H)
+## 搜刮/交换统一界面: 左侧对方物品点一件拿一件(自选), 右侧自己
+## 物品点一件放过去(丢弃不要的)。禁止一键全拿; 活人/倒地队友
+## 禁止搜刮——队友只能走交换, 倒地队友只能包扎救起。
+var loot_panel: Panel
+var loot_content: Control
+var loot_btns: Array = []
+var loot_other: Dictionary = {}
+var loot_title := ""
+var loot_mode := "" # loot(尸体) / cache(废墟) / exchange(活队友)
+var loot_page_l := 0
+var loot_page_r := 0
+var loot_msg := ""
+
+func _is_downed(e: Dictionary) -> bool:
+	# 同伴倒地待救: state=dead 但人没死 (90秒救援窗口)
+	var f: Fighter = e.get("f", null)
+	return f != null and f.state == "dead" and bool(e.get("companion", false)) \
+		and not bool(e.get("permadead", false))
+
+func _is_truly_dead(e: Dictionary) -> bool:
+	var f: Fighter = e.get("f", null)
+	if f == null or f.state != "dead":
+		return false
+	return not _is_downed(e)
+
+func _loot_gold(c: Dictionary) -> int:
+	return int(m1.gold) if str(c.get("id", "")) == "player" else int(c.get("gold", 0))
+
+func _loot_set_gold(c: Dictionary, v: int) -> void:
+	if str(c.get("id", "")) == "player":
+		m1.gold = maxi(0, v)
+	else:
+		c["gold"] = maxi(0, v)
+
+func _loot_inv(c: Dictionary, k: String) -> int:
+	if str(c.get("id", "")) == "player":
+		return int(m1[k])
+	return int((c.get("inv", {}) as Dictionary).get(k, 0))
+
+func _loot_set_inv(c: Dictionary, k: String, v: int) -> void:
+	if str(c.get("id", "")) == "player":
+		m1[k] = maxi(0, v)
+	else:
+		var inv: Dictionary = c.get("inv", {})
+		inv[k] = maxi(0, v)
+		c["inv"] = inv
+
+func _loot_open(other: Dictionary, title: String, mode: String) -> void:
+	loot_other = other
+	loot_title = title
+	loot_mode = mode
+	loot_page_l = 0
+	loot_page_r = 0
+	loot_msg = ""
+	if loot_panel == null:
+		loot_panel = _panel(hud_layer)
+		_anchor(loot_panel, Control.PRESET_CENTER, -464, -262, 464, 262)
+		loot_content = Control.new()
+		loot_content.set_anchors_preset(Control.PRESET_FULL_RECT)
+		loot_panel.add_child(loot_content)
+	loot_panel.visible = true
+	if m1_panel:
+		m1_panel.visible = false
+	if rpg_panel:
+		rpg_panel.visible = false
+	_loot_rebuild()
+
+func _loot_close() -> void:
+	if loot_panel:
+		loot_panel.visible = false
+	# 尸体被拿空才算搜刮完; 还剩东西(或你丢进去的)可再来打开
+	if loot_mode == "loot" and not loot_other.is_empty():
+		var empty := _loot_gold(loot_other) <= 0 and _m2b_bag(loot_other).is_empty()
+		for k in ["food", "bandage", "scrap"]:
+			if _loot_inv(loot_other, k) > 0:
+				empty = false
+		loot_other["looted"] = empty
+	_m1_refresh()
+	_m2b_refresh_portraits()
+
+func _loot_btn(text: String, pos: Vector2, size: Vector2, cb: Callable,
+		font_size := 14) -> Button:
+	var b := _button(loot_content, text, cb)
+	b.position = pos
+	b.size = size
+	b.add_theme_font_size_override("font_size", font_size)
+	loot_btns.append(b)
+	return b
+
+func _loot_tile(pos: Vector2, size: Vector2, icon: String, title: String,
+		sub: String, accent: Color, tip: String, cb: Callable) -> Button:
+	var b := _loot_btn("", pos, size, cb)
+	b.tooltip_text = tip
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.11, 0.13, 0.15, 0.95)
+	sb.border_color = accent
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(5)
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", sb)
+	b.add_theme_stylebox_override("pressed", sb)
+	var ic := _label(b, icon, 20, Vector2(8, 3), accent)
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var t := _label(b, title, 13, Vector2(38, 3))
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var s2 := _label(b, sub, 11, Vector2(38, 24), Color(0.65, 0.72, 0.75))
+	s2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return b
+
+func _loot_move_consumable(kind: String, take: bool) -> void:
+	# take=true 左->你; false 你->左(丢弃/给予)。金币一次10, 其余一次1。
+	var names := {"gold": "金币", "food": "干粮", "bandage": "绷带", "scrap": "废铁"}
+	var weights := {"gold": 0.0, "food": 0.4, "bandage": 0.2, "scrap": 1.2}
+	var src: Dictionary = loot_other if take else m2b_player
+	var dst: Dictionary = m2b_player if take else loot_other
+	var have := _loot_gold(src) if kind == "gold" else _loot_inv(src, kind)
+	if have <= 0:
+		loot_msg = "%s没有%s了" % [str(src.get("name", "")), str(names[kind])]
+		_loot_rebuild()
+		return
+	var amt := mini(10, have) if kind == "gold" else 1
+	# 负重: 拿进自己背包要算; 交换给活队友要算他的; 丢进尸体/废墟不算
+	var check_dst := take or loot_mode == "exchange"
+	if check_dst and _m2b_weight(dst) + float(weights[kind]) * amt \
+			> _m2b_carry_cap(dst) * 1.6:
+		loot_msg = "%s负重已满，拿不动%s" % [str(dst.get("name", "")), str(names[kind])]
+		_loot_rebuild()
+		return
+	if kind == "gold":
+		_loot_set_gold(src, have - amt)
+		_loot_set_gold(dst, _loot_gold(dst) + amt)
+	else:
+		_loot_set_inv(src, kind, have - amt)
+		_loot_set_inv(dst, kind, _loot_inv(dst, kind) + amt)
+	loot_msg = ("%s %s×%d" % ["拿了" if take else "放过去了", str(names[kind]), amt])
+	_m1_refresh()
+	_loot_rebuild()
+
+func _loot_move_item(uid: String, take: bool) -> void:
+	var src: Dictionary = loot_other if take else m2b_player
+	var dst: Dictionary = m2b_player if take else loot_other
+	var it := _m2b_find_item(src, uid)
+	if it.is_empty():
+		_loot_rebuild()
+		return
+	if not take:
+		# 自己已装备的武器不能直接丢弃 (与卸下规则一致, 先换另一把)
+		var eq := _m2b_equip_map(m2b_player)
+		if str(it.get("slot", "")) == "weapon" and str(eq.get("weapon", "")) == uid:
+			loot_msg = "这是你正拿着的武器：先换另一把，再丢弃它"
+			_loot_rebuild()
+			return
+	var check_w := take or loot_mode == "exchange"
+	if _m2b_transfer_item(src, dst, uid, check_w):
+		loot_msg = "%s %s" % ["拿了" if take else "放过去了（丢弃）", str(it["name"])]
+		# 给活队友武器且他没武器: 自动装备 (旧交换行为保留)
+		if not take and loot_mode == "exchange" \
+				and str(it.get("slot", "")) == "weapon" \
+				and not _m2b_equip_map(loot_other).has("weapon"):
+			_m2b_equip_item(str(loot_other.get("id", "")), uid, false)
+	else:
+		loot_msg = "%s负重已满，拿不动 %s" % [str(dst.get("name", "")), str(it["name"])]
+	_m1_refresh()
+	_m2b_refresh_portraits()
+	_loot_rebuild()
+
+func _loot_column(x: float, c: Dictionary, take: bool, page: int) -> void:
+	var is_player := str(c.get("id", "")) == "player"
+	var head := ("你" if is_player else str(c.get("name", "对方"))) \
+		+ " · 负重%.1f/%.1fkg" % [_m2b_weight(c), _m2b_carry_cap(c)]
+	_label(loot_content, head, 16, Vector2(x, 88),
+		NEON_AMBER if is_player else NEON_CYAN)
+	# 消耗品/金币: 点一件转移一件(金币一次10), 不一键全拿
+	var cons := [["gold", "金", "金币"], ["food", "粮", "干粮"],
+		["bandage", "绷", "绷带"], ["scrap", "铁", "废铁"]]
+	for i in cons.size():
+		var kind: String = cons[i][0]
+		var n := _loot_gold(c) if kind == "gold" else _loot_inv(c, kind)
+		var sub := ("点拿10个" if kind == "gold" else "点拿1个") if take \
+			else ("点放10个" if kind == "gold" else "点放1个（丢弃）")
+		if n <= 0:
+			sub = "没有"
+		var tile := _loot_tile(Vector2(x + (i % 2) * 224, 116 + (i / 2) * 52),
+			Vector2(216, 46), str(cons[i][1]), "%s ×%d" % [str(cons[i][2]), n],
+			sub, NEON_AMBER if kind == "gold" else UI_GREY,
+			("拿" if take else "放") + str(cons[i][2]),
+			func() -> void: _loot_move_consumable(kind, take))
+		if n <= 0:
+			tile.modulate = Color(0.45, 0.45, 0.45)
+	_label(loot_content, "装备（点一件%s一件）" % ("拿" if take else "放过去/丢弃"),
+		14, Vector2(x, 224), NEON_CYAN)
+	var bag := _m2b_bag(c)
+	var eq := _m2b_equip_map(c)
+	var pages := maxi(1, int(ceil(float(bag.size()) / 8.0)))
+	var pg := clampi(page, 0, pages - 1)
+	if take:
+		loot_page_l = pg
+	else:
+		loot_page_r = pg
+	if bag.is_empty():
+		_label(loot_content, "（没有装备）", 12, Vector2(x, 252),
+			Color(0.65, 0.72, 0.75))
+	for i in range(pg * 8, mini(bag.size(), pg * 8 + 8)):
+		var it: Dictionary = bag[i]
+		var uid := str(it["uid"])
+		var equipped := eq.values().has(uid)
+		var slot := str(it.get("slot", ""))
+		var sub2 := "%s · %.1fkg%s" % [str(M2B_SLOT_NAMES.get(slot, slot)),
+			float(it.get("weight", 0.0)), " · 已装备" if equipped else ""]
+		var title := "[%s]%s" % [M2B_QUALITY_NAMES[clampi(int(it.get("quality", 0)), 0, 5)],
+			str(it.get("name", "?"))]
+		if title.length() > 15:
+			title = title.substr(0, 15)
+		_loot_tile(Vector2(x + (i % 2) * 224, 248 + ((i - pg * 8) / 2) * 52),
+			Vector2(216, 46), str(RPG_SLOT_ICON.get(slot, "物")), title, sub2,
+			_rpg_quality_color(int(it.get("quality", 0))),
+			("拿 " if take else "放 ") + str(it["name"]),
+			func() -> void: _loot_move_item(uid, take))
+	if pages > 1:
+		_loot_btn("下一页 %d/%d" % [pg + 1, pages], Vector2(x, 462),
+			Vector2(216, 38), func() -> void:
+				if take:
+					loot_page_l = (pg + 1) % pages
+				else:
+					loot_page_r = (pg + 1) % pages
+				_loot_rebuild(), 13)
+
+func _loot_rebuild() -> void:
+	for ch in loot_content.get_children():
+		ch.queue_free()
+	loot_btns.clear()
+	_label(loot_content, loot_title, 20, Vector2(16, 10), NEON_CYAN)
+	_loot_btn("关闭", Vector2(816, 8), Vector2(96, 40),
+		func() -> void: _loot_close(), 16)
+	var hint := "点左侧拿走想要的，点右侧把不要的放过去（丢弃）。不会自动全拿。"
+	if loot_mode == "exchange":
+		hint = "队友是活人，不能搜刮：点左侧拿他愿意给的，点右侧把你的给他。不会一键全拿。"
+	_label(loot_content, hint, 12, Vector2(16, 42), Color(0.68, 0.75, 0.78))
+	if loot_msg != "":
+		_label(loot_content, loot_msg, 13, Vector2(16, 62), NEON_AMBER)
+	_loot_column(16, loot_other, true, loot_page_l)
+	_loot_column(472, m2b_player, false, loot_page_r)
+
+
 # ---------------------------------------------------------------- 搜刮/招募/治疗 (M2C)
 func _m2b_loot_corpse() -> void:
 	var e := _m2_npc(m2_corpse_id)
-	if e.is_empty() or bool(e.get("looted", false)):
-		_m1_msg("已经搜刮过了")
+	if e.is_empty():
 		return
-	e["looted"] = true
-	var inv: Dictionary = e["inv"]
-	var parts: Array = []
-	var gain_gold := int(e["gold"])
-	e["gold"] = 0
-	m1.gold = int(m1.gold) + gain_gold
-	if gain_gold > 0:
-		parts.append("金币+%d" % gain_gold)
-	for k in ["food", "bandage", "scrap"]:
-		var n := int(inv.get(k, 0))
-		if n > 0:
-			m1[k] = int(m1[k]) + n
-			inv[k] = 0
-			parts.append("%s+%d" % [{"food": "干粮", "bandage": "绷带", "scrap": "废铁"}[k], n])
-	# 装备实例转移 (含其武器/防具, 词条耐久原样; 负重满则留在尸体上)
-	var left := 0
-	for it in _m2b_bag(e).duplicate():
-		if _m2b_transfer_item(e, m2b_player, str(it["uid"])):
-			parts.append(str(it["name"]))
-		else:
-			left += 1
-	if left > 0:
-		e["looted"] = false # 没拿完可再来 (已拿走的不复制)
-		parts.append("(%d件拿不动留在尸体)" % left)
-	_m1_msg("搜刮%s: %s" % [str(e["name"]),
-		" ".join(parts) if not parts.is_empty() else "空空如也"])
+	if _is_downed(e):
+		# 队友倒地没死: 禁止搜刮, 只能救
+		_m1_msg("%s倒地了，人没死：包扎救起他，不能搜刮队友" % str(e["name"]))
+		return
+	if not _is_truly_dead(e):
+		_m1_msg("%s还活着，不能搜刮活人" % str(e["name"]))
+		return
+	# 打开搜刮界面自选拿哪些, 右侧可把不要的丢进去; 不一键全拿
+	_loot_open(e, "搜刮 · %s（尸体）" % str(e["name"]), "loot")
 
 func _m2b_open_cache(id: String) -> void:
 	if not M1_POI.has(id):
 		return
 	var key := id + "@" + str(int(m1.day))
-	if (m1.caches as Dictionary).has(key):
+	var existing: Variant = (m1.caches as Dictionary).get(key, null)
+	if existing is Dictionary:
+		# 今天打开过: 剩余/丢进去的东西还在, 可再自选
+		_loot_open(existing, "搜刮 · %s" % str(M1_POI[id][0]), "cache")
+		return
+	if existing != null:
 		_m1_msg("这里今天搜过了, 明天再来")
 		return
-	(m1.caches as Dictionary)[key] = true
-	# 确定性生成: 同存档盐+地点+天数 => 同结果, 读档刷不出新词条
+	# 确定性生成容器: 同存档盐+地点+天数 => 同结果, 读档刷不出新词条。
+	# 内容先进容器, 打开界面自选拿哪些, 不一键全塞进背包。
 	var srng := RandomNumberGenerator.new()
 	srng.seed = hash(key + ":" + str(m2b_salt))
-	var scrap_gain := 1 + srng.randi_range(0, 1)
-	m1.scrap = int(m1.scrap) + scrap_gain
-	var extra := ""
+	var cont := {"id": "cache_" + key, "name": str(M1_POI[id][0]),
+		"gold": 0, "inv": {"food": 0, "bandage": 0,
+			"scrap": 1 + srng.randi_range(0, 1)},
+		"bag": [], "equip": {}, "attrs": [5, 5, 5, 5]}
 	if srng.randi_range(0, 1) == 0:
-		m1.food = int(m1.food) + 1
-		extra = " 干粮+1"
+		(cont["inv"] as Dictionary)["food"] = 1
 	else:
-		m1.bandage = int(m1.bandage) + 1
-		extra = " 绷带+1"
-	# 废墟装备: 品质随天数/地点浮动, 实例入包
+		(cont["inv"] as Dictionary)["bandage"] = 1
 	var tpl_pool := ["head", "hands", "legs", "cloak", "offdagger", "trinket", "pack"]
 	var tpl: String = tpl_pool[srng.randi_range(0, tpl_pool.size() - 1)]
 	var q := 1 if srng.randf() < 0.55 else (2 if srng.randf() < 0.7 else 0)
-	var it := _m2b_make_item(tpl, q, srng)
-	if _m2b_weight(m2b_player) + float(it["weight"]) <= _m2b_carry_cap(m2b_player) * 1.6:
-		_m2b_bag(m2b_player).append(it)
-		extra += " " + _m2b_item_line(it)
-	else:
-		extra += " (发现%s但负重满)" % str(it["name"])
-	_m1_msg("搜刮%s: 废铁+%d%s" % [str(M1_POI[id][0]), scrap_gain, extra])
+	(cont["bag"] as Array).append(_m2b_make_item(tpl, q, srng))
+	(m1.caches as Dictionary)[key] = cont
+	_loot_open(cont, "搜刮 · %s" % str(M1_POI[id][0]), "cache")
 
 func _m2b_recruit(e: Dictionary) -> void:
 	if bool(e.get("companion", false)):
@@ -21235,6 +21565,13 @@ func _m2b_demo(delta: float) -> void:
 		_m2b_assert(str(_m2_npc("fabio")["order"]) == "wait", "order wait")
 		_m2b_issue_order("follow")
 		_m2b_assert(str(_m2_npc("fabio")["order"]) == "follow", "order follow")
+		_m2b_issue_order("flee") # 全队跟随撤退 (不管选中谁)
+		_m2b_assert(str(_m2_npc("fabio")["order"]) == "flee"
+			and m2b_run_mode and player.state != "combat",
+			"order flee all follow-retreat")
+		_m2b_issue_order("follow")
+		_m2b_assert(str(_m2_npc("fabio")["order"]) == "follow",
+			"follow cancels flee")
 		# 暂停排队: 冻结 + 队列, 恢复执行
 		player.global_position = Vector3(0, 0, 4.0)
 		player.state = "idle"
@@ -21332,6 +21669,7 @@ func _m2b_demo(delta: float) -> void:
 	elif m2b_demo_phase == 5 and t > m2b_demo_wait + 1.2:
 		m2b_demo_phase = 6
 		_shot("m2b-exchange.png")
+		_loot_close() # 关交换界面解冻世界 (玩家点关闭同效)
 		m1_panel.visible = false
 		# 走跑耐力负重
 		player.global_position = Vector3(-6, 0, 6.0)
@@ -21499,14 +21837,25 @@ func _m2b_demo(delta: float) -> void:
 			_on_fighter_dead(milo["f"])
 			m2_corpse_id = "milo"
 			var bag_n0 := _m2b_bag(m2b_player).size()
-			_m2b_loot_corpse()
-			_m2b_assert(_m2b_bag(m2b_player).size() > bag_n0,
-				"corpse loot item instances",
-				"%d->%d" % [bag_n0, _m2b_bag(m2b_player).size()])
-			var bag_n1 := _m2b_bag(m2b_player).size()
-			_m2b_loot_corpse()
-			_m2b_assert(_m2b_bag(m2b_player).size() == bag_n1,
-				"corpse loot no dupe")
+			var milo_bag0 := _m2b_bag(milo).size()
+			_m2b_loot_corpse() # 打开搜刮界面, 不一键全拿
+			_m2b_assert(loot_panel != null and loot_panel.visible
+				and _m2b_bag(m2b_player).size() == bag_n0,
+				"corpse loot opens UI, nothing auto-taken")
+			_shot("m2h-loot.png")
+			_m2b_assert(_loot_press("拿 "), "pick one corpse item")
+			_m2b_assert(_m2b_bag(m2b_player).size() == bag_n0 + 1
+				and _m2b_bag(milo).size() == milo_bag0 - 1,
+				"only picked corpse item transferred")
+			_m2b_assert(_loot_press("放 ", true), "discard own item into corpse")
+			_m2b_assert(_m2b_bag(m2b_player).size() == bag_n0
+				and _m2b_bag(milo).size() == milo_bag0,
+				"bidirectional discard into corpse")
+			_loot_close()
+			_m2b_loot_corpse() # 再打开: 不复制, 仍自选
+			_m2b_assert(_m2b_bag(m2b_player).size() == bag_n0,
+				"corpse loot reopen no dupe")
+			_loot_close()
 			# 救援: FABIO 倒地包扎救起
 			var fabio4 := _m2_npc("fabio")
 			var ff: Fighter = fabio4["f"]
@@ -21514,6 +21863,13 @@ func _m2b_demo(delta: float) -> void:
 			_on_fighter_dead(ff)
 			_m2b_assert(float(fabio4.get("downed_t", -1.0)) > 0.0,
 				"companion downed rescue window")
+			# 倒地队友没死: 搜刮必须拒绝, 东西一件不动
+			var fabio_bag0 := _m2b_bag(fabio4).size()
+			m2_corpse_id = "fabio"
+			_m2b_loot_corpse()
+			_m2b_assert(not (loot_panel != null and loot_panel.visible)
+				and _m2b_bag(fabio4).size() == fabio_bag0,
+				"downed teammate cannot be looted")
 			m1.bandage = int(m1.bandage) + 2
 			_m2_bandage_npc(fabio4)
 			_m2b_assert(ff.state != "dead" and ff.hp > 0.0, "bandage rescue FABIO")
