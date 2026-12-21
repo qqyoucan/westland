@@ -680,6 +680,17 @@ class Merger:
 			for i in v.size():
 				indices.append(base + i)
 
+	func absorb(other: Merger, xf: Transform3D) -> void:
+		var base := verts.size()
+		var nm := xf.basis.inverse().transposed()
+		for i in other.verts.size():
+			verts.append(xf * other.verts[i])
+			normals.append((nm * other.normals[i]).normalized())
+			colors.append(other.colors[i])
+			uvs.append(other.uvs[i])
+		for j in other.indices:
+			indices.append(base + j)
+
 	func build(material: Material, cast_shadow := true) -> MeshInstance3D:
 		if verts.is_empty():
 			return null
@@ -1750,7 +1761,7 @@ func _adaptive_res(delta: float) -> void:
 	adapt_accum = 0.0
 	adapt_frames = 0
 	var vp := get_viewport()
-	var cap: float = [0.70, 0.75, 1.0][quality]
+	var cap: float = [0.62, 0.75, 1.0][quality]
 	if fps < 26.0 and not adapt_low:
 		# 重卡立刻关辉光+阴影+霓虹灯 (旧逻辑elif被降分辨率分支挡住, 要等数秒)
 		adapt_low = true
@@ -1759,8 +1770,8 @@ func _adaptive_res(delta: float) -> void:
 		for nl in neon_lights:
 			(nl as OmniLight3D).visible = false
 		print("[adapt] fps=", fps, " glow/shadow/neon off")
-	if fps < 38.0 and vp.scaling_3d_scale > 0.50:
-		vp.scaling_3d_scale = maxf(0.50, vp.scaling_3d_scale - (0.15 if fps < 26.0 else 0.1))
+	if fps < 38.0 and vp.scaling_3d_scale > 0.45:
+		vp.scaling_3d_scale = maxf(0.45, vp.scaling_3d_scale - (0.15 if fps < 26.0 else 0.1))
 	elif fps > 55.0:
 		if vp.scaling_3d_scale < cap:
 			vp.scaling_3d_scale = minf(cap, vp.scaling_3d_scale + 0.05)
@@ -1779,7 +1790,7 @@ func _apply_quality(q: int, announce: bool) -> void:
 	vp.use_taa = false
 	match quality:
 		0: # 极速(手机默认)：0.70缩放、无阴影(假阴影)、无辉光、无霓虹灯、粒子最少
-			vp.scaling_3d_scale = 0.70
+			vp.scaling_3d_scale = 0.62 # M2Z 手机极速更激进 (动态分辨率可回升至0.62)
 			sun.shadow_enabled = false
 			env.fog_enabled = true # 雾是废土氛围骨架，极速档也开（密度低）
 			if fire_light:
@@ -2109,6 +2120,15 @@ func _build_town() -> void:
 	_bbuild("far", mat_vc, false)
 	_bbuild("roof_corr", _m2y_mat("roof"), true) # M2Y 波纹铁皮屋面批(九龙棚屋顶)
 	var scatter_inst := _bbuild("scatter", mat_vc, true)
+	# M2Z gh道具全球合批落盘 (每材质类1 draw)
+	if not gh_global.is_empty():
+		var gh_mats := _b_mats({}, gh_global.keys())
+		for cat in gh_global:
+			var inst := (gh_global[cat] as Merger).build(gh_mats[cat], true)
+			if inst:
+				inst.name = "gh_global_" + str(cat)
+				add_child(inst)
+		print("[perf] gh_global cats=", gh_global.size())
 	if scatter_inst:
 		scatter_inst.visibility_range_end = 60.0
 		scatter_inst.visibility_range_end_margin = 10.0
@@ -2403,7 +2423,8 @@ var nav_built := false
 func _nav_solid(cx: float, cz: float, hx: float, hz: float, yaw: float,
 		y0: float, y1: float, layers: Array = []) -> void:
 	nav_solids.append({"c": Vector2(cx, cz), "half": Vector2(hx, hz),
-		"yaw": yaw, "y0": y0, "y1": y1, "layers": layers})
+		"yaw": yaw, "y0": y0, "y1": y1, "layers": layers,
+		"r": Vector2(hx, hz).length() + 0.4}) # M2Z 半径预筛
 
 func _nav_surf_height(s: Dictionary, p: Vector2) -> float:
 	var r: Rect2 = s["rect"]
@@ -2440,6 +2461,10 @@ func _nav_solid_blocks(solid: Dictionary, p: Vector2, feet_y: float,
 
 func _nav_point_blocked(layer: int, p: Vector2, feet_y: float, expand := 0.32) -> bool:
 	for solid in nav_solids:
+		var c: Vector2 = solid["c"]
+		var rr: float = float(solid.get("r", 99.0)) + expand
+		if absf(p.x - c.x) > rr or absf(p.y - c.y) > rr:
+			continue # M2Z AABB预筛, 191个solid不再逐个算旋转
 		if _nav_solid_blocks(solid, p, feet_y, expand, layer):
 			return true
 	return false
@@ -2560,33 +2585,172 @@ func _nav_nearest_node(layer: int, p: Vector3) -> int:
 			return best
 	return -1
 
+## M2Z 数组版A* (同层): g/came/closed用定长数组+stamp免Dictionary,
+## 内循环本地变量缓存blocked/nx/cell, 邻居坐标内联计算。
+var _astar_g := PackedFloat32Array()
+var _astar_came := PackedInt32Array()
+var _astar_stamp := PackedInt32Array()
+var _astar_gen := 0
+
+func _nav_astar_fast(layer: int, from_p: Vector3, to_p: Vector3) -> PackedVector3Array:
+	var s: Dictionary = nav_surfaces[layer]
+	var nx: int = int(s["nx"])
+	var nz: int = int(s["nz"])
+	var blocked: PackedByteArray = s["blocked"]
+	var r: Rect2 = s["rect"]
+	var cell := float(s["cell"])
+	var start := _nav_nearest_node(layer, from_p)
+	var goal := _nav_nearest_node(layer, to_p)
+	if start < 0 or goal < 0:
+		return PackedVector3Array()
+	var si := start & 1023
+	var sj := (start >> 10) & 1023
+	var gi := goal & 1023
+	var gj := (goal >> 10) & 1023
+	var total := nx * nz
+	if _astar_g.size() < total:
+		_astar_g.resize(total)
+		_astar_came.resize(total)
+		_astar_stamp.resize(total)
+	_astar_gen += 1
+	var gen := _astar_gen
+	var heap_i: Array = [sj * nx + si]
+	var heap_f: Array = [Vector2(float(gi - si), float(gj - sj)).length() * cell]
+	_astar_g[sj * nx + si] = 0.0
+	_astar_came[sj * nx + si] = -1
+	_astar_stamp[sj * nx + si] = gen
+	var goal_idx := gj * nx + gi
+	var found := false
+	const DIRS := [[1, 0, 1.0], [-1, 0, 1.0], [0, 1, 1.0], [0, -1, 1.0],
+		[1, 1, 1.41421], [1, -1, 1.41421], [-1, 1, 1.41421], [-1, -1, 1.41421]]
+	var _iter := 0
+	while not heap_i.is_empty():
+		_iter += 1
+		if _iter > total * 4:
+			break # M2Z 安全上限防死循环
+		var cur: int = heap_i[0]
+		var last_i: int = heap_i.pop_back()
+		var last_f: float = heap_f.pop_back()
+		if not heap_i.is_empty():
+			heap_i[0] = last_i
+			heap_f[0] = last_f
+			var hi := 0
+			while true:
+				var l := hi * 2 + 1
+				var rr := l + 1
+				var sm := hi
+				if l < heap_i.size() and float(heap_f[l]) < float(heap_f[sm]):
+					sm = l
+				if rr < heap_i.size() and float(heap_f[rr]) < float(heap_f[sm]):
+					sm = rr
+				if sm == hi:
+					break
+				var ti: int = heap_i[hi]; heap_i[hi] = heap_i[sm]; heap_i[sm] = ti
+				var tf: float = heap_f[hi]; heap_f[hi] = heap_f[sm]; heap_f[sm] = tf
+				hi = sm
+		if cur == goal_idx:
+			found = true
+			break
+		var ci := cur % nx
+		var cj := cur / nx
+		var cg := _astar_g[cur]
+		for dir in DIRS:
+			var ni: int = ci + int(dir[0])
+			var nj: int = cj + int(dir[1])
+			if ni < 0 or nj < 0 or ni >= nx or nj >= nz:
+				continue
+			var nidx := nj * nx + ni
+			if blocked[nidx] != 0:
+				continue
+			if int(dir[0]) != 0 and int(dir[1]) != 0 and (blocked[cj * nx + ni] != 0 \
+					or blocked[nj * nx + ci] != 0):
+				continue
+			var ng := cg + float(dir[2]) * cell
+			if _astar_stamp[nidx] == gen and ng >= _astar_g[nidx] - 0.001: # float32存g防epsilon反复更新死循环
+				continue
+			_astar_stamp[nidx] = gen
+			_astar_g[nidx] = ng
+			_astar_came[nidx] = cur
+			heap_i.append(nidx)
+			heap_f.append(ng + Vector2(float(gi - ni), float(gj - nj)).length() * cell)
+			var ui := heap_i.size() - 1
+			while ui > 0:
+				var par := (ui - 1) / 2
+				if float(heap_f[ui]) >= float(heap_f[par]):
+					break
+				var ti2: int = heap_i[ui]; heap_i[ui] = heap_i[par]; heap_i[par] = ti2
+				var tf2: float = heap_f[ui]; heap_f[ui] = heap_f[par]; heap_f[par] = tf2
+				ui = par
+	if not found and _astar_stamp[goal_idx] != gen:
+		return PackedVector3Array()
+	var rev: Array = []
+	var k := goal_idx
+	while k != -1 and rev.size() <= total:
+		rev.append(k)
+		if k == sj * nx + si:
+			break
+		k = _astar_came[k]
+	rev.reverse()
+	var pts := PackedVector3Array()
+	pts.append(from_p)
+	for idx in rev:
+		pts.append(_nav_node_pos(layer, int(idx) % nx, int(idx) / nx))
+	pts.append(to_p)
+	return _nav_smooth(pts)
+
 ## A* 分层寻路; 返回拉直后的路点 (含起点/终点), 不可达返回空
 func _nav_find_path(from_p: Vector3, from_layer: int, to_p: Vector3,
 		to_layer: int) -> PackedVector3Array:
+	var _nav_t0 := Time.get_ticks_usec()
+	nav_calls += 1
+	var _res := _nav_find_path_inner(from_p, from_layer, to_p, to_layer)
+	nav_ms += float(Time.get_ticks_usec() - _nav_t0) / 1000.0
+	return _res
+
+func _nav_find_path_inner(from_p: Vector3, from_layer: int, to_p: Vector3,
+		to_layer: int) -> PackedVector3Array:
 	if not nav_built:
 		return PackedVector3Array()
+	# M2Z 直线快路: 同层且直线无阻直接走 (NPC街面移动占多数, 免32k网格A*)
+	if from_layer == to_layer and absf(from_p.y - to_p.y) < 0.5 \
+			and _nav_segment_clear(from_p, to_p, 0.48): # 快路要更宽净空防贴墙推挤卡死
+		return PackedVector3Array([from_p, to_p])
+	if from_layer == to_layer:
+		return _nav_astar_fast(from_layer, from_p, to_p)
 	var start := _nav_nearest_node(from_layer, from_p)
 	var goal := _nav_nearest_node(to_layer, to_p)
 	if start < 0 or goal < 0:
 		return PackedVector3Array()
-	var open: Array = [start] # 简单数组优先队列 (节点数千级, 点击频率低)
+	# M2Z 二叉堆优先队列 (旧线性扫描千节点级=O(n^2), NPC同帧寻路=手机尖峰卡)
+	var heap_k: Array = [start]
+	var heap_f: Array = [0.0]
 	var g_score := {start: 0.0}
-	var f_score := {start: _nav_key_pos(start).distance_to(_nav_key_pos(goal))}
 	var came := {}
 	var closed := {}
 	var goal_pos := _nav_key_pos(goal)
+	heap_f[0] = _nav_key_pos(start).distance_to(goal_pos)
 	var found := false
-	while not open.is_empty():
-		var bi := 0
-		var bf := 1e18
-		for idx in open.size():
-			var k: int = open[idx]
-			var f := float(f_score.get(k, 1e18))
-			if f < bf:
-				bf = f
-				bi = idx
-		var cur: int = open[bi]
-		open.remove_at(bi)
+	while not heap_k.is_empty():
+		var cur: int = heap_k[0]
+		var last_k: int = heap_k.pop_back()
+		var last_f: float = heap_f.pop_back()
+		if not heap_k.is_empty():
+			heap_k[0] = last_k
+			heap_f[0] = last_f
+			var hi := 0
+			while true:
+				var l := hi * 2 + 1
+				var r := l + 1
+				var sm := hi
+				if l < heap_k.size() and float(heap_f[l]) < float(heap_f[sm]):
+					sm = l
+				if r < heap_k.size() and float(heap_f[r]) < float(heap_f[sm]):
+					sm = r
+				if sm == hi:
+					break
+				var tk: int = heap_k[hi]; heap_k[hi] = heap_k[sm]; heap_k[sm] = tk
+				var tf: float = heap_f[hi]; heap_f[hi] = heap_f[sm]; heap_f[sm] = tf
+				hi = sm
 		if cur == goal:
 			found = true
 			break
@@ -2613,14 +2777,20 @@ func _nav_find_path(from_p: Vector3, from_layer: int, to_p: Vector3,
 		for nk in neigh:
 			if closed.has(nk):
 				continue
-			var step := cur_pos.distance_to(_nav_key_pos(nk))
-			var ng := float(g_score[cur]) + step
+			var ng := float(g_score[cur]) + cur_pos.distance_to(_nav_key_pos(nk))
 			if ng < float(g_score.get(nk, 1e18)):
 				g_score[nk] = ng
-				f_score[nk] = ng + _nav_key_pos(nk).distance_to(goal_pos)
 				came[nk] = cur
-				if not (nk in open):
-					open.append(nk)
+				heap_k.append(nk)
+				heap_f.append(ng + _nav_key_pos(nk).distance_to(goal_pos))
+				var ui := heap_k.size() - 1
+				while ui > 0:
+					var par := (ui - 1) / 2
+					if float(heap_f[ui]) >= float(heap_f[par]):
+						break
+					var tk2: int = heap_k[ui]; heap_k[ui] = heap_k[par]; heap_k[par] = tk2
+					var tf2: float = heap_f[ui]; heap_f[ui] = heap_f[par]; heap_f[par] = tf2
+					ui = par
 	if not found and not came.has(goal) and goal != start:
 		return PackedVector3Array()
 	var keys: Array = [goal]
@@ -2640,18 +2810,25 @@ func _nav_find_path(from_p: Vector3, from_layer: int, to_p: Vector3,
 func _nav_smooth(pts: PackedVector3Array) -> PackedVector3Array:
 	if pts.size() <= 2:
 		return pts
+	# M2Z 先抽稀网格点(每4点/方向变化保留)再贪心拉直: 旧版百点两两试探=O(n^2)段检
+	var thin := PackedVector3Array()
+	thin.append(pts[0])
+	for i in range(1, pts.size() - 1):
+		if i % 4 == 0:
+			thin.append(pts[i])
+	thin.append(pts[pts.size() - 1])
 	var out := PackedVector3Array()
-	out.append(pts[0])
+	out.append(thin[0])
 	var i := 0
-	while i < pts.size() - 1:
-		var j := pts.size() - 1
-		while j > i + 1 and not _nav_segment_clear(pts[i], pts[j]):
+	while i < thin.size() - 1:
+		var j := thin.size() - 1
+		while j > i + 1 and not _nav_segment_clear(thin[i], thin[j]):
 			j -= 1
-		out.append(pts[j])
+		out.append(thin[j])
 		i = j
 	return out
 
-func _nav_segment_clear(a: Vector3, b: Vector3) -> bool:
+func _nav_segment_clear(a: Vector3, b: Vector3, expand := 0.34) -> bool:
 	var dist := a.distance_to(b)
 	if absf(a.y - b.y) > 0.45 and dist > 0.75:
 		return false # 跨高差长抄近路会切楼梯边角/绕过 portal, 保留楼梯中线节点
@@ -2659,7 +2836,7 @@ func _nav_segment_clear(a: Vector3, b: Vector3) -> bool:
 	var lb := _nav_layer_at(b, b.y)
 	if (la == NAV_STAIR1 and lb == NAV_STAIR2) or (la == NAV_STAIR2 and lb == NAV_STAIR1):
 		return false # 两段楼梯之间必须经露台落点, 不斜切悬空
-	var n := maxi(int(ceil(dist / 0.18)), 1)
+	var n := maxi(int(ceil(dist / 0.22)), 1) # M2Z 采样步长(0.32曾漏检薄墙致district卡住, 回0.22)
 	var prev_y := a.y
 	for s_i in range(1, n):
 		var t := float(s_i) / float(n)
@@ -2678,7 +2855,7 @@ func _nav_segment_clear(a: Vector3, b: Vector3) -> bool:
 					support_layer = li
 		if support_layer < 0:
 			return false
-		if _nav_point_blocked(support_layer, Vector2(p.x, p.z), p.y, 0.34):
+		if _nav_point_blocked(support_layer, Vector2(p.x, p.z), p.y, expand):
 			return false
 	return true
 
@@ -3210,6 +3387,7 @@ func _tactical_terrain() -> void:
 ## 参考图/人物图/装备图集上建筑。按材质类别合批: 每栋每类 1 draw call,
 ## 材质逐栋复制供遮挡渐隐。灰模模式 (--buildings-demo) 换统一灰材质同机位
 ## 对照, 证明立体感来自几何。碰撞/遮挡/导航走既有 nav_solids/occluders。
+var gh_global := {} # M2Z gh道具全球合批 cat->Merger
 var building_registry: Array = [] # {name,root,insts,mats,labels,tris,pos,yaw}
 var buildings_grey := false
 var _grey_mat: StandardMaterial3D = null
@@ -3219,9 +3397,11 @@ const B_PBR_CATS := ["concrete_layers", "concrete", "painted_metal", "rusty_meta
 const B_METAL := {"rusty_metal": 0.25, "shutter_rust": 0.25, "bare_steel": 0.35,
 	"painted_metal": 0.30} # M2V 夜里无环境反射, 高金属=死黑, 压低靠漫反射读纹理
 
-func _b_mats(palette: Dictionary) -> Dictionary:
+func _b_mats(palette: Dictionary, only: Array = []) -> Dictionary:
 	var mats := {}
 	for cat in B_PBR_CATS:
+		if not only.is_empty() and cat not in only:
+			continue
 		var tint: Color = palette.get(cat, Color.WHITE)
 		# M2Y 贴图包接管: 混凝土/旧墙/涂漆金属/侧墙/帆布/屋面/金属地板
 		var m2y_key: String = {"concrete_layers": "aged", "concrete": "concrete",
@@ -3267,6 +3447,10 @@ func _b_mats(palette: Dictionary) -> Dictionary:
 	mats["neon_pink"] = mat(Color(0.92, 0.36, 0.52), 0.3, 0.0, 1.5)
 	mats["tube_white"] = mat(Color(0.90, 0.97, 1.0), 0.3, 0.0, 1.9) # 参考图檐下白荧光灯管
 	mats["lamp_warm"] = mat(Color(1.0, 0.72, 0.38), 0.4, 0.0, 1.6)
+	if not only.is_empty(): # M2Z 懒材质: 未用类别不保留 (遮挡alpha循环/唯一材质数大减)
+		for k in mats.keys():
+			if k not in only:
+				mats.erase(k)
 	return mats
 
 func _b_begin(bname: String, pos: Vector3, yaw: float, palette: Dictionary) -> Dictionary:
@@ -3274,7 +3458,7 @@ func _b_begin(bname: String, pos: Vector3, yaw: float, palette: Dictionary) -> D
 	root.rotation.y = yaw
 	root.name = "Bldg_" + bname
 	return {"name": bname, "root": root, "pos": pos, "yaw": yaw,
-		"mats": _b_mats(palette), "mergers": {}, "labels": []}
+		"palette": palette, "mats": {}, "mergers": {}, "labels": []}
 
 func _b_merger(b: Dictionary, cat: String) -> Merger:
 	var ms: Dictionary = b["mergers"]
@@ -3320,6 +3504,22 @@ func _b_finish(b: Dictionary, half: Vector3, center_y: float,
 	var root: Node3D = b["root"]
 	var insts: Array = []
 	var tris := 0
+	if str(b["name"]).begins_with("gh_") and (b.get("palette", {}) as Dictionary).is_empty():
+		# M2Z: gh静态道具(桌/摊/车/巷)全球按材质类合批, 不再逐件4-6 draw;
+		# 小道具不注册遮挡渐隐 (建筑遮挡只主角逻辑不变)
+		var root_xf := Transform3D(Basis(Vector3.UP, float(b["yaw"])), b["pos"])
+		for cat in (b["mergers"] as Dictionary):
+			if not gh_global.has(cat):
+				gh_global[cat] = Merger.new()
+			(gh_global[cat] as Merger).absorb(b["mergers"][cat], root_xf)
+		b["insts"] = []
+		b["tris"] = 0
+		building_registry.append(b)
+		if add_blob:
+			_add_blob(_batch("blob"), Vector3(0, 0.055, 0), half.x * 1.05, half.z * 1.05,
+				0.30, _xf(b["pos"], Vector3(0, float(b["yaw"]), 0)))
+		return
+	b["mats"] = _b_mats(b.get("palette", {}), (b["mergers"] as Dictionary).keys())
 	for cat in (b["mergers"] as Dictionary):
 		var mg: Merger = b["mergers"][cat]
 		tris += mg.indices.size() / 3
@@ -4370,12 +4570,9 @@ func _grey_group(b: Dictionary, gname: String) -> Dictionary:
 	var node := Node3D.new()
 	node.name = str(b["name"]) + "_" + gname
 	(b["root"] as Node3D).add_child(node)
-	var mats := {}
-	for cat in (b["mats"] as Dictionary):
-		mats[cat] = (b["mats"][cat] as Material).duplicate()
 	return {"name": str(b["name"]) + "_" + gname, "root": node,
-		"pos": b["pos"], "yaw": b["yaw"], "mats": mats,
-		"mergers": {}, "labels": []}
+		"pos": b["pos"], "yaw": b["yaw"], "palette": b.get("palette", {}),
+		"mats": {}, "mergers": {}, "labels": []}
 
 ## 参考图立面 (Hao 2026-12-21): 青灰混凝土二层+格栅阳台走道+右侧外楼梯+
 ## 锈红卷帘门+暖串灯+桌凳+屋顶栏杆+檐下灯管。只做立面几何/PBR贴图,
@@ -4801,6 +4998,11 @@ func _grey_inside(pos: Vector3) -> String:
 
 ## 材质组 alpha (遮挡半透明): 与 occluders 同写法, 恢复时关透明防排序问题
 func _grey_set_alpha(g: Dictionary, gname: String, a: float) -> void:
+	var cache: Dictionary = g.get("alpha_cache", {})
+	if absf(float(cache.get(gname, -1.0)) - a) < 0.004:
+		return # M2Z: alpha未变不写材质 (旧版每0.08s写~140份材质)
+	cache[gname] = a
+	g["alpha_cache"] = cache
 	for m in (g["group_mats"] as Dictionary).get(gname, []):
 		var mm := m as StandardMaterial3D
 		if mm == null:
@@ -5184,10 +5386,83 @@ func _giant_ruin_south() -> void:
 
 ## 九龙街/巨物废墟截图验收 (--kowloon-demo): 新游戏->主街->南废墟->全景
 
+var lp_mm := {} # M2Z LowPoly合批: {"matte":MultiMeshInstance3D,"metal":...}
+var lp_mm_sig := -1
+
+## M2Z: 全员LowPoly盒体(~686件)合批为2个MultiMesh draw call。
+## 姿态仍由 pose_actor 写节点变换, 这里只读 global_transform 刷实例。
+func _lp_flush() -> void:
+	if lowpoly_actors.is_empty():
+		return
+	var sig := 0
+	for f in lowpoly_actors:
+		sig += (lowpoly_actors[f].parts as Array).size() * 131 + 1
+	if sig != lp_mm_sig:
+		lp_mm_sig = sig
+		for key in ["matte", "metal"]:
+			if not lp_mm.has(key):
+				var mmi := MultiMeshInstance3D.new()
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.use_colors = true
+				var bm := BoxMesh.new()
+				bm.size = Vector3.ONE
+				mm.mesh = bm
+				mmi.multimesh = mm
+				var mat := StandardMaterial3D.new()
+				mat.vertex_color_use_as_albedo = true
+				mat.metallic = 0.55 if key == "metal" else 0.0
+				mat.roughness = 0.45 if key == "metal" else 0.85
+				mmi.material_override = mat
+				mmi.custom_aabb = AABB(Vector3(-60, -5, -60), Vector3(120, 30, 120))
+				add_child(mmi)
+				lp_mm[key] = mmi
+		var counts := {"matte": 0, "metal": 0}
+		for f in lowpoly_actors:
+			for p in lowpoly_actors[f].parts:
+				counts["metal" if p["metal"] else "matte"] += 1
+		for key in counts:
+			var mm2: MultiMesh = (lp_mm[key] as MultiMeshInstance3D).multimesh
+			mm2.instance_count = int(counts[key])
+		var idx := {"matte": 0, "metal": 0}
+		for f in lowpoly_actors:
+			for p in lowpoly_actors[f].parts:
+				var key: String = "metal" if p["metal"] else "matte"
+				((lp_mm[key] as MultiMeshInstance3D).multimesh).set_instance_color(int(idx[key]), p["color"])
+				idx[key] = int(idx[key]) + 1
+	var idx2 := {"matte": 0, "metal": 0}
+	for f in lowpoly_actors:
+		var lp = lowpoly_actors[f]
+		var actor_vis: bool = is_instance_valid(f) and (f as Node3D).is_visible_in_tree()
+		for p in lp.parts:
+			var key: String = "metal" if p["metal"] else "matte"
+			var mm3: MultiMesh = (lp_mm[key] as MultiMeshInstance3D).multimesh
+			if actor_vis:
+				var gt: Transform3D = (p["node"] as Node3D).global_transform
+				mm3.set_instance_transform(int(idx2[key]),
+					gt * Transform3D(Basis.from_scale(p["size"]), Vector3.ZERO))
+			else:
+				mm3.set_instance_transform(int(idx2[key]),
+					Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -50, 0)))
+			idx2[key] = int(idx2[key]) + 1
+
+func _cpu_add(k: String, t0: int) -> void:
+	cpu_ms[k] = float(cpu_ms.get(k, 0.0)) + float(Time.get_ticks_usec() - t0) / 1000.0
+
+func _cpu_reset() -> void:
+	cpu_ms.clear()
+	cpu_n = 0
+	nav_calls = 0
+	nav_ms = 0.0
+
 func _perf_census(tag: String) -> void:
+	# M2Z census: 可见网格按类别/材质/建筑归类, 找 draw call 真构成
 	var counts := {}
+	var cat := {}
+	var mat_ids := {}
 	var stack: Array = [self]
 	var total := 0
+	var surf_vis := 0
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		total += 1
@@ -5195,12 +5470,43 @@ func _perf_census(tag: String) -> void:
 		counts[cls] = int(counts.get(cls, 0)) + 1
 		if n is MeshInstance3D and (n as MeshInstance3D).is_visible_in_tree():
 			counts["MeshInstance3D_visible"] = int(counts.get("MeshInstance3D_visible", 0)) + 1
+			var mi := n as MeshInstance3D
+			if mi.mesh:
+				surf_vis += mi.mesh.get_surface_count()
+			var c := "other"
+			var p: Node = n
+			while p != null and p != self:
+				var pn := p.name
+				if p.get_script() != null and str(p.get_script().resource_path).ends_with("lowpoly_actor.gd"):
+					c = "lowpoly_actor"
+					break
+				if pn.begins_with("Building") or pn.begins_with("building"):
+					c = "building:" + pn
+					break
+				p = p.get_parent()
+			if c == "other":
+				var pp: Node = n.get_parent()
+				c = "other:" + (str(pp.name) if pp else "?")
+				var nm := n.name
+				if nm.begins_with("Batch") or nm.begins_with("batch"):
+					c = "static_batch:" + nm
+				elif mi.get_parent() != null and mi.get_parent().get_parent() != null \
+						and lowpoly_actors.has(mi.get_parent().get_parent()):
+					c = "fighter_gear"
+			cat[c] = int(cat.get(c, 0)) + 1
+			var m: Material = mi.material_override
+			if m:
+				mat_ids[m.get_instance_id()] = true
 		if n is OmniLight3D and (n as OmniLight3D).is_visible_in_tree():
 			counts["OmniLight_visible"] = int(counts.get("OmniLight_visible", 0)) + 1
 		if n is Label3D and (n as Label3D).is_visible_in_tree():
 			counts["Label3D_visible"] = int(counts.get("Label3D_visible", 0)) + 1
-		for c in n.get_children():
-			stack.append(c)
+		if n is CPUParticles3D and (n as CPUParticles3D).emitting:
+			counts["Particles_emitting"] = int(counts.get("Particles_emitting", 0)) + 1
+		if n is Control and (n as Control).is_visible_in_tree():
+			counts["Control_visible"] = int(counts.get("Control_visible", 0)) + 1
+		for ch in n.get_children():
+			stack.append(ch)
 	var ms := perf_frames_ms.duplicate()
 	ms.sort()
 	var avg := 0.0
@@ -5216,15 +5522,28 @@ func _perf_census(tag: String) -> void:
 		" frame_ms_avg=", snappedf(avg, 0.1), " p95=", snappedf(p95, 0.1),
 		" fighter_ms=", snappedf(perf_fighter_ms / maxf(float(perf_frames), 1.0), 0.01),
 		" nodes=", total, " mesh_vis=", int(counts.get("MeshInstance3D_visible", 0)),
+		" surf_vis=", surf_vis, " unique_mats=", mat_ids.size(),
 		" omni_vis=", int(counts.get("OmniLight_visible", 0)),
 		" label3d_vis=", int(counts.get("Label3D_visible", 0)),
 		" label3d=", int(counts.get("Label3D", 0)),
 		" particles_cpu=", int(counts.get("CPUParticles3D", 0)),
+		" particles_emit=", int(counts.get("Particles_emitting", 0)),
+		" control_vis=", int(counts.get("Control_visible", 0)),
 		" fighters=", fighters.size(), " occluders=", occluders.size(),
 		" neon_lights=", neon_lights.size())
+	var keys := cat.keys()
+	keys.sort_custom(func(a, b): return int(cat[a]) > int(cat[b]))
+	for k in keys:
+		print("[census] ", tag, " ", k, "=", int(cat[k]))
+	print("[cpu] ", tag, " nav_calls=", nav_calls, " nav_ms_total=", snappedf(nav_ms, 1.0))
+	if cpu_n > 0:
+		for k in cpu_ms.keys():
+			print("[cpu] ", tag, " ", k, "_ms_per_frame=", snappedf(float(cpu_ms[k]) / float(cpu_n), 0.01))
 
 func _perf_demo(delta: float) -> void:
 	perf_t += maxf(delta, m2_real_dt)
+	if perf_phase >= 0:
+		time_of_day = 0.76 # M2Z 固定傍晚光照同机位对比
 	var now := Time.get_ticks_usec()
 	if perf_phase >= 1 and perf_last_usec > 0:
 		perf_frames_ms.append(float(now - perf_last_usec) / 1000.0)
@@ -5237,12 +5556,19 @@ func _perf_demo(delta: float) -> void:
 				perf_wait = perf_t
 		0:
 			if perf_t > perf_wait + 2.0:
+				# M2Z 固定机位: 主街中央傍晚, 玩家+队友站街面 (同机位可比, 不钻楼不打架)
+				player.global_position = Vector3(-2, 0, 0)
+				player.move_target = player.global_position
+				player.state = "idle"
+				player.nav_path = PackedVector3Array()
+				cam_target = player.global_position
 				time_of_day = 0.76
 				tod_target = -1.0
 				_refresh_sun()
 				perf_frames_ms.clear()
 				perf_fighter_ms = 0.0
 				perf_frames = 0
+				_cpu_reset()
 				perf_phase = 1
 				perf_wait = perf_t
 		1:
@@ -5253,6 +5579,7 @@ func _perf_demo(delta: float) -> void:
 				perf_frames_ms.clear()
 				perf_fighter_ms = 0.0
 				perf_frames = 0
+				_cpu_reset()
 				perf_phase = 2
 				perf_wait = perf_t
 		2:
@@ -13179,6 +13506,8 @@ func _process(delta: float) -> void:
 	_refresh_fighters()
 	var fighter_t0 := Time.get_ticks_usec()
 	for _si in (0 if balance_demo else sub_n): # 平衡模拟自带固定步长，隔离帧率污染
+		sub_pose = _si == sub_n - 1 or fencing_demo # M2Z 姿态/武器携带只末子步 (判定走计时/距离不读网格)
+		sub_pose_dt = delta
 		for f in fighters:
 			if not is_instance_valid(f):
 				continue
@@ -13207,13 +13536,19 @@ func _process(delta: float) -> void:
 		_m2_after_fighters(delta)
 	if not formal:
 		_update_town_npcs(delta)
+	var _t_m1 := Time.get_ticks_usec()
 	_m1_update(delta) # Issue #11 生存/互动 (正式含 NPC 大脑)
+	if formal: _cpu_add("m1_brain", _t_m1)
 	grey_update_t -= m2_real_dt
 	if formal and grey_update_t <= 0.0:
 		grey_update_t = 0.08
+		var _t_grey := Time.get_ticks_usec()
 		_grey_update()
+		_cpu_add("grey_occl_building", _t_grey)
 	if formal:
+		var _t_m2b := Time.get_ticks_usec()
 		_m2b_tick(delta, m2_real_dt) # 小队队列/耐力/倒地/音乐
+		_cpu_add("m2b_hud", _t_m2b)
 		# M2V 选中光圈脉冲: 主选中更亮更大, 其余选中次之
 		for sid in m2b_sel:
 			var sf := _m2b_fighter_of(_m2b_char(str(sid)))
@@ -13224,6 +13559,7 @@ func _process(delta: float) -> void:
 				sf.sel_ring.scale = Vector3(sc, 0.35, sc)
 				sf.sel_ring_mat.albedo_color.a = \
 					(0.62 + 0.25 * pulse) if main_sel else 0.42
+	_lp_flush() # M2Z LowPoly合批刷实例 (姿态已更新)
 	if enemy_respawn_t > 0.0 and not formal:
 		enemy_respawn_t -= delta
 		if enemy_respawn_t <= 0.0:
@@ -13294,6 +13630,7 @@ func _process(delta: float) -> void:
 		if shake_t <= 0.0:
 			shake_amp = 0.0
 	camera.look_at(cam_target + Vector3(0, 0.9 if formal or cam_focus_override == Vector3.INF else 0.0, 0), Vector3.UP)
+	var _t_bars := Time.get_ticks_usec()
 	# 血条朝向相机 + 假阴影贴地 (远处非战斗者1/3帧更新)
 	var bar_frame := Engine.get_process_frames()
 	for fi in fighters.size():
@@ -13321,7 +13658,7 @@ func _process(delta: float) -> void:
 			# 远处名牌隐藏省Label3D绘制 (36个常显); 战斗/队友/近处保留
 			f.name_label.visible = f.state != "dead" and (not formal or f == player \
 				or f.state == "combat" or _m2_is_companion_fighter(f) \
-				or f.global_position.distance_squared_to(player.global_position) < 484.0)
+				or f.global_position.distance_squared_to(player.global_position) < (196.0 if quality == 0 else 484.0)) # M2Z 极速名牌14m
 			f.name_label.position.y = 0.94 if f.crawling else 2.22
 			if f.blob and f.blob.visible:
 				f.blob.global_position = Vector3(f.global_position.x, f.nav_y + 0.06, f.global_position.z)
@@ -13377,6 +13714,9 @@ func _process(delta: float) -> void:
 							mm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 				for lb in o.get("labels", []):
 					(lb as Label3D).modulate.a = cur_a
+	if formal:
+		_cpu_add("bars_nameplate_occl", _t_bars)
+		cpu_n += 1
 	# 篝火闪烁（真光仅均衡档；假光晕呼吸）
 	if fire_light and fire_light.visible:
 		fire_light.light_energy = 1.55 + 0.35 * sin(elapsed * 11.0) * sin(elapsed * 5.3 + 1.7)
@@ -14212,12 +14552,14 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 				_revive_player() # 仅非正式demo: 死后点任意处重生; 正式昏迷留原地, 点击不回城
 	_collide_buildings(f)
 	_nav_apply_support(f, delta) # Issue #1 支撑高度/层判定/边缘下落
-	_pose(f, delta)
-	if visual_adapters.has(f):
-		visual_adapters[f].update_from_fighter(f)
-	if lowpoly_actors.has(f):
-		lowpoly_actors[f].pose_actor(f)
-	_update_weapon_carry(f, delta) # 拔/收推进在姿态之后：手位已定，武器插值到手
+	if sub_pose:
+		var pdt := sub_pose_dt if sub_pose_dt > 0.0 else delta
+		_pose(f, pdt)
+		if visual_adapters.has(f):
+			visual_adapters[f].update_from_fighter(f)
+		if lowpoly_actors.has(f):
+			lowpoly_actors[f].pose_actor(f)
+		_update_weapon_carry(f, pdt) # 拔/收推进在姿态之后：手位已定，武器插值到手
 	if fencing_demo and f == player:
 		_fence_audit_sample(delta) # 子步采样: 步频/重心/左手量化不漏帧
 
@@ -24443,6 +24785,12 @@ var perf_tier_counts := [0, 0, 0]
 var perf_brain_skips := 0
 var perf_samples := 0
 var perf_frames := 0
+var cpu_ms := {} # M2Z 分段CPU计时(ms累计): fighter/m1/grey/m2b/bars_occl/hud_tail
+var cpu_n := 0
+var nav_calls := 0
+var nav_ms := 0.0
+var sub_pose := true # M2Z 子步姿态开关: 只末子步摆姿态
+var sub_pose_dt := 0.0
 
 func _personality(e: Dictionary) -> String:
 	if e.has("personality"):

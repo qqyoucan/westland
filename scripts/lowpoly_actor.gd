@@ -32,6 +32,7 @@ var boots: Array[MeshInstance3D] = []
 var joints: Array[MeshInstance3D] = [] # 每侧6: 肩肘腕/髋膝踝, 同 duel 序
 var toes: Array[MeshInstance3D] = []
 var fingers: Array[MeshInstance3D] = []
+var parts: Array = [] # M2Z: 全部盒体件 {node,size,color,metal} 供 main MultiMesh 合批
 
 func _mat(c: Color, metallic := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -41,12 +42,15 @@ func _mat(c: Color, metallic := 0.0) -> StandardMaterial3D:
 	return m
 
 func _box(size: Vector3, m: Material) -> MeshInstance3D:
-	var bm := BoxMesh.new()
-	bm.size = size
+	# M2Z: 盒体不再逐件绘制 (686件=手机draw call主因), 只留变换节点,
+	# main 每帧把全部件刷进2个MultiMesh(哑光/金属)一次画完。姿态逻辑不变。
 	var n := MeshInstance3D.new()
-	n.mesh = bm
-	n.material_override = m
+	n.visible = false
 	add_child(n)
+	var sm := m as StandardMaterial3D
+	parts.append({"node": n, "size": size,
+		"color": sm.albedo_color if sm else Color.WHITE,
+		"metal": sm != null and sm.metallic > 0.05})
 	return n
 
 ## duel.gd make_actor() 几何原样 (棱角头/胸甲/骨盆/四肢/装备盒体, 无贴图),
