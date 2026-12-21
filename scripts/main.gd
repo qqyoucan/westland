@@ -80,6 +80,8 @@ var opp_label: Label
 var clock_label: Label
 var banner_label: Label
 var banner_t := 0.0
+var banner_queue: Array = [] # 对话菜单队列: 全进底部对话框, 不大横幅
+var banner_panel: Panel
 var fps_label: Label
 var perf_label: Label
 var quality_btn: Button
@@ -9733,8 +9735,15 @@ func _refresh_speed_hud() -> void:
 func _banner(text: String) -> void:
 	if banner_label == null:
 		return
+	if formal and banner_panel:
+		if banner_t > 0.4 and banner_label.text != text:
+			banner_queue.append(text)
+			if banner_queue.size() > 4:
+				banner_queue.pop_front()
+			return
+		banner_panel.visible = true
 	banner_label.text = text
-	banner_t = 2.6
+	banner_t = clampf(1.6 + float(text.length()) * 0.06, 2.2, 4.5)
 	banner_label.modulate.a = 1.0
 
 # ---------------------------------------------------------------- 输入
@@ -12090,7 +12099,15 @@ func _process(delta: float) -> void:
 			floaters.remove_at(i)
 	if banner_t > 0.0:
 		banner_t -= m2_real_dt if formal else delta
-		banner_label.modulate.a = clampf(banner_t / 0.6, 0.0, 1.0)
+		if formal and banner_panel:
+			banner_panel.modulate.a = clampf(banner_t / 0.4, 0.0, 1.0)
+			if banner_t <= 0.0:
+				if not banner_queue.is_empty():
+					_banner(str(banner_queue.pop_front()))
+				else:
+					banner_panel.visible = false
+		else:
+			banner_label.modulate.a = clampf(banner_t / 0.6, 0.0, 1.0)
 	var hp_text := "生命 %d / %d    击杀 %d" % [int(player.hp), int(player.hp_max), kills]
 	if hp_text != hp_text_cache:
 		hp_text_cache = hp_text
@@ -17187,9 +17204,14 @@ func _m2_build_hud(layer: CanvasLayer) -> void:
 		_anchor(gb, Control.PRESET_TOP_RIGHT, -8 - (3 - i) * 56, 32, -8 - (2 - i) * 56 + 2, 58)
 		speed_btns.append(gb)
 	_refresh_speed_hud()
-	banner_label = _label(layer, "", 26, Vector2.ZERO, NEON_CYAN)
-	_anchor(banner_label, Control.PRESET_CENTER_TOP, -340, 120, 340, 168)
-	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# 对话菜单: 底部小对话框, 所有提示/对话进这里, 禁大屏幕横幅
+	banner_panel = _panel(layer)
+	_anchor(banner_panel, Control.PRESET_CENTER_BOTTOM, -290, -176, 290, -104)
+	banner_panel.visible = false
+	banner_label = _label(banner_panel, "", 15, Vector2(14, 8), Color(0.92, 0.95, 0.96))
+	banner_label.size = Vector2(552, 56)
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_m2b_build_squad_hud(layer) # M2A 头像/指令条
 
 # ---------------------------------------------------------------- 入口/设置
