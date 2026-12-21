@@ -18,8 +18,8 @@ Omni16。pck 59964720->59132960(排除未用像素/子集字体),
 sha256 9f259252, 19分片重组校验通过, 托管包export/hosting-m2z
 (加载提示M2Z版)交父代理原slug托管不重新share。截图
 screenshots/perf-m2z-compare.png。回归: --perf/--occlusion/
---kowloon fail=0, --district长路线软件渲染超时未跑完(进店等
-关键PASS已见, 如实记录), --m2y未重跑完。手机/iPad真机未测
+--kowloon fail=0, --district长路线跑完fail=2(gate timeout+combat frames 25,
+软件渲染慢帧嫌疑, 进店/巷道/遮挡等关键PASS, 如实记录), --m2y未重跑完。手机/iPad真机未测
 不宣称流畅, 等Hao验收, 未确认不进M3A。
 
 ## M2Y 贴图包+环境光照 (2026-12-21)
