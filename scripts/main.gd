@@ -9718,6 +9718,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if ke.keycode == KEY_M:
 				_rpg_open("map")
 				return
+			if ke.keycode == KEY_T:
+				_rpg_open("team")
+				return
 			if ke.keycode == KEY_SPACE:
 				_set_game_speed(2 if game_speed_idx == 0 else 0, true)
 				return
@@ -16158,8 +16161,10 @@ func _m1_build_ui() -> void:
 		_anchor(quest_btn, Control.PRESET_BOTTOM_RIGHT, -168, -110, -88, -78)
 		var map_btn := _button(hud_layer, "地图", func() -> void: _rpg_open("map"))
 		_anchor(map_btn, Control.PRESET_BOTTOM_RIGHT, -84, -110, -8, -78)
+		var team_btn := _button(hud_layer, "队伍", func() -> void: _rpg_open("team"))
+		_anchor(team_btn, Control.PRESET_BOTTOM_RIGHT, -168, -72, -88, -40)
 		var menu_btn2 := _button(hud_layer, "菜单", func() -> void: _m2_open_menu())
-		_anchor(menu_btn2, Control.PRESET_BOTTOM_RIGHT, -168, -72, -8, -40)
+		_anchor(menu_btn2, Control.PRESET_BOTTOM_RIGHT, -84, -72, -8, -40)
 		m1_panel = _panel(hud_layer)
 		_anchor(m1_panel, Control.PRESET_CENTER, -270, -230, 270, 230)
 		m1_panel.visible = false
@@ -17829,7 +17834,7 @@ func _m2_open_backpack() -> void:
 	_rpg_open("equip") # M2E 装备网格/背包对比
 
 func _m2_open_team() -> void:
-	_rpg_open("char") # M2E 角色详情
+	_rpg_open("team") # 队伍管理
 
 func _m2_open_menu() -> void:
 	var frag_lines := "碎片日志: 尚未找到" if (m1.fragments as Array).is_empty() else \
@@ -18194,7 +18199,7 @@ func _gb_tap_world(pos: Vector3) -> void:
 
 func _gb_press(text: String) -> bool:
 	for b in m2_title_btns + m1_panel_btns + m2b_order_btns + rpg_btns:
-		if is_instance_valid(b) and (b as Button).visible and (b as Button).text.contains(text):
+		if is_instance_valid(b) and (b as Button).visible and ((b as Button).text.contains(text) or (b as Button).tooltip_text == text):
 			(b as Button).pressed.emit()
 			return true
 	return false
@@ -18428,13 +18433,40 @@ func _greybox_demo(delta: float) -> void:
 				_gb_assert(rpg_panel != null and rpg_panel.visible, "rpg equip opens")
 				_shot("greybox-backpack.png")
 				_shot("m2e-equip.png")
+				_gb_assert(_gb_press("绷带"), "select bandage consumable")
+				gb_phase = 21
+				gb_wait = t
+				gb_wait = t
+		21:
+			if t > gb_wait + 0.5:
+				_shot("m2f-items.png")
+				var food0 := int(m1.food)
+				_gb_assert(_gb_press("干粮"), "select food consumable")
+				gb_phase = 22
+				gb_wait = t
+				gb_tap_t = float(food0)
+		22:
+			if t > gb_wait + 0.5:
+				_gb_assert(_gb_press("使用干粮"), "use food button")
+				gb_phase = 23
+				gb_wait = t
+		23:
+			if t > gb_wait + 0.5:
+				_gb_assert(int(m1.food) == int(gb_tap_t) - 1, "food consumed via UI", str(m1.food))
+				_shot("m2f-equip.png")
+				_gb_assert(_gb_press("队伍"), "team tab button")
+				gb_phase = 24
+				gb_wait = t
+		24:
+			if t > gb_wait + 0.5:
+				_shot("m2f-team.png")
 				_gb_press("角色")
 				gb_phase = 18
-				gb_wait = t
 				gb_wait = t
 		18:
 			if t > gb_wait + 0.5:
 				_shot("m2e-char.png")
+				_shot("m2f-char.png")
 				_gb_press("任务")
 				gb_phase = 19
 				gb_wait = t
@@ -19986,6 +20018,79 @@ const RPG_ATTR_INFO := [
 	["力量", "负重上限与近战压迫", 0], ["敏捷", "移动与出手节奏", 1],
 	["体质", "生命与耐力上限", 2], ["智力", "交易、学习与识破", 3]]
 
+func _wound_text(c: Dictionary) -> String:
+	# 伤势效果说明 (与实际数值一致: 腿伤移速x0.78, 臂伤伤害x0.85,
+	# 生命<30%移速x0.88, 生命回70%以上伤势解除)
+	var f := _m2b_fighter_of(c)
+	var parts: Array = []
+	if f != null and float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead":
+		parts.append("倒地待救：90秒内用绷带救起，否则永久死亡")
+	if bool(c.get("wound_leg", false)):
+		parts.append("腿伤：移动速度-22%（生命<45%时出现，恢复到70%以上解除）")
+	if bool(c.get("wound_arm", false)):
+		parts.append("臂伤：攻击伤害-15%（生命<30%时出现，恢复到70%以上解除）")
+	if f != null and f.state != "dead" and f.hp < f.hp_max * 0.3:
+		parts.append("重伤：移动速度再-12%，先撤退包扎")
+	if bool(c.get("exhausted", false)):
+		parts.append("耐力耗尽：只能走不能跑，停下恢复耐力")
+	return "无伤势" if parts.is_empty() else "；".join(parts)
+
+func _rpg_use_consumable(kind: String) -> void:
+	var c := _m2b_char(rpg_char)
+	if c.is_empty():
+		return
+	var f := _m2b_fighter_of(c)
+	if kind == "scrap":
+		_banner("废铁是材料：卖给商人或交收集委托，不能直接使用")
+		return
+	if rpg_char == "player":
+		if kind == "food":
+			if float(m1.hunger) >= 99.0:
+				_banner("已经吃饱了，省着干粮")
+			else:
+				_m1_eat() # 干粮-1 饱腹+45
+		elif kind == "bandage":
+			_m1_bandage() # 战斗中拒绝/满血拒绝, 否则绷带-1 生命+32
+	else:
+		var inv: Dictionary = c.get("inv", {})
+		if int(inv.get(kind, 0)) <= 0:
+			_banner("%s没有%s了" % [str(c.get("name", "")), "干粮" if kind == "food" else "绷带"])
+			return
+		if kind == "food":
+			if float(c.get("hunger", 0.0)) >= 99.0:
+				_banner("%s已经吃饱了" % str(c.get("name", "")))
+				return
+			inv["food"] = int(inv["food"]) - 1
+			c["hunger"] = minf(100.0, float(c.get("hunger", 0.0)) + 45.0)
+			_banner("%s吃下干粮，饱腹%d" % [str(c.get("name", "")), int(float(c["hunger"]))])
+		elif kind == "bandage":
+			if f.state == "dead":
+				if bool(c.get("permadead", false)):
+					_banner("%s已经死了，救不回来了" % str(c.get("name", "")))
+					return
+				inv["bandage"] = int(inv["bandage"]) - 1
+				c["downed_t"] = -1.0
+				f.hp = f.hp_max * 0.35
+				f.state = "idle"
+				f.opponent = null
+				f.dead_t = 0.0
+				f.pose_cur.clear()
+				_banner("%s被救醒了，生命%d" % [str(c.get("name", "")), int(f.hp)])
+			elif f.state == "combat":
+				_banner("战斗中包扎不了：先撤退脱战")
+				return
+			elif f.hp >= f.hp_max - 1.0:
+				_banner("%s没受伤，省着绷带" % str(c.get("name", "")))
+				return
+			else:
+				inv["bandage"] = int(inv["bandage"]) - 1
+				f.hp = minf(f.hp_max, f.hp + 32.0)
+				_banner("包扎%s，生命%d" % [str(c.get("name", "")), int(f.hp)])
+		c["inv"] = inv
+	_m1_refresh()
+	_m2b_refresh_portraits()
+	_rpg_rebuild()
+
 func _rpg_open(tab: String) -> void:
 	rpg_tab = tab
 	if rpg_panel == null:
@@ -20021,6 +20126,7 @@ func _rpg_tile(parent: Node, pos: Vector2, size: Vector2, icon: String,
 		title: String, sub: String, accent: Color, cb: Callable,
 		selected := false) -> Button:
 	var b := _rpg_btn(parent, "", pos, size, cb)
+	b.tooltip_text = title
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.16, 0.20, 0.23, 0.97) if selected else Color(0.11, 0.13, 0.15, 0.95)
 	sb.border_color = NEON_CYAN if selected else accent
@@ -20039,7 +20145,7 @@ func _rpg_tile(parent: Node, pos: Vector2, size: Vector2, icon: String,
 
 func _rpg_rebuild() -> void:
 	_rpg_clear()
-	var tabs := [["char", "角色"], ["equip", "装备"], ["quest", "任务"], ["map", "地图"]]
+	var tabs := [["char", "角色"], ["team", "队伍"], ["equip", "装备"], ["quest", "任务"], ["map", "地图"]]
 	for i in tabs.size():
 		var tid: String = tabs[i][0]
 		var tb := _rpg_btn(rpg_content, str(tabs[i][1]),
@@ -20054,6 +20160,8 @@ func _rpg_rebuild() -> void:
 	match rpg_tab:
 		"char":
 			_rpg_char_tab()
+		"team":
+			_rpg_team_tab()
 		"equip":
 			_rpg_equip_tab()
 		"quest":
@@ -20107,10 +20215,11 @@ func _rpg_char_tab() -> void:
 			13, Vector2(136, 98 + i * 32))
 		var bar := _bar(rpg_content, Vector2(136, 118 + i * 32), Vector2(260, 10), bars[i][3])
 		bar.value = clampf(float(bars[i][1]) / maxf(float(bars[i][2]), 1.0), 0.0, 1.0)
-	_label(rpg_content, "金币 %d · %s%s" % [_m2b_gold_of(c),
-		"腿伤 " if bool(c.get("wound_leg", false)) else "",
-		"臂伤" if bool(c.get("wound_arm", false)) else ""],
+	_label(rpg_content, "金币 %d" % _m2b_gold_of(c),
 		13, Vector2(136, 198), NEON_AMBER)
+	var wound_lb: Label = _label(rpg_content, "伤势：" + _wound_text(c),
+		12, Vector2(16, 500), Color(0.92, 0.62, 0.45))
+	wound_lb.size = Vector2(896, 20)
 	# 属性 + 说明
 	_label(rpg_content, "属性", 16, Vector2(448, 94), NEON_CYAN)
 	var attrs: Array = c.get("attrs", [5, 5, 5, 5])
@@ -20188,16 +20297,22 @@ func _rpg_equip_tab() -> void:
 				func() -> void:
 					rpg_sel_item = uid
 					_rpg_rebuild(), rpg_sel_item == uid)
-	_label(rpg_content, "背包（点选查看对比）", 16, Vector2(424, 94), NEON_CYAN)
-	var bag := _m2b_bag(c)
+	_label(rpg_content, "背包（未装备，点选查看对比）", 16, Vector2(424, 94), NEON_CYAN)
+	# 已装备的只在左侧装备栏显示, 背包里不再重复出现
+	var bag: Array = []
+	for bit in _m2b_bag(c):
+		if not eq.values().has(str(bit["uid"])):
+			bag.append(bit)
+	if bag.is_empty():
+		_label(rpg_content, "（没有未装备的装备）", 12, Vector2(424, 124),
+			Color(0.68, 0.75, 0.78))
 	for i in bag.size():
 		var it2: Dictionary = bag[i]
 		var uid2 := str(it2["uid"])
-		var equipped := eq.values().has(uid2)
 		_rpg_tile(rpg_content, Vector2(424 + (i % 3) * 164, 120 + (i / 3) * 56),
 			Vector2(156, 54), RPG_SLOT_ICON.get(str(it2["slot"]), "物"),
-			str(it2["name"]), "%s%s · %.1fkg" % [M2B_QUALITY_NAMES[int(it2["quality"])],
-				" · 已装备" if equipped else "", float(it2["weight"])],
+			str(it2["name"]), "%s · %.1fkg" % [M2B_QUALITY_NAMES[int(it2["quality"])],
+				float(it2["weight"])],
 			_rpg_quality_color(int(it2["quality"])),
 			func() -> void:
 				rpg_sel_item = uid2
@@ -20205,26 +20320,49 @@ func _rpg_equip_tab() -> void:
 	# 消耗品格
 	var cons := []
 	if rpg_char == "player":
-		cons = [["粮", "干粮", int(m1.food)], ["绷", "绷带", int(m1.bandage)],
-			["铁", "废铁", int(m1.scrap)]]
+		cons = [["粮", "干粮", int(m1.food), "food"], ["绷", "绷带", int(m1.bandage), "bandage"],
+			["铁", "废铁", int(m1.scrap), "scrap"]]
 	else:
 		var inv: Dictionary = c.get("inv", {})
-		cons = [["粮", "干粮", int(inv.get("food", 0))],
-			["绷", "绷带", int(inv.get("bandage", 0))],
-			["铁", "废铁", int(inv.get("scrap", 0))]]
+		cons = [["粮", "干粮", int(inv.get("food", 0)), "food"],
+			["绷", "绷带", int(inv.get("bandage", 0)), "bandage"],
+			["铁", "废铁", int(inv.get("scrap", 0)), "scrap"]]
 	var cy := 120 + int(ceil(float(maxi(bag.size(), 1)) / 3.0)) * 56 + 6
+	_label(rpg_content, "道具（点选后在下方使用）", 14, Vector2(424, cy - 24), NEON_CYAN)
 	for i in cons.size():
+		var kind: String = str(cons[i][3])
 		_rpg_tile(rpg_content, Vector2(424 + i * 164, cy), Vector2(156, 54),
-			str(cons[i][0]), str(cons[i][1]), "×%d" % int(cons[i][2]),
-			NEON_AMBER, func() -> void: pass)
+			str(cons[i][0]), str(cons[i][1]), "×%d · 点选使用" % int(cons[i][2]),
+			NEON_AMBER, func() -> void:
+				rpg_sel_item = "cons:" + kind
+				_rpg_rebuild(), rpg_sel_item == "cons:" + kind)
 	# 详情/对比区
 	var sel := _m2b_find_item(c, rpg_sel_item)
 	var dy := 404
 	var detail := _panel(rpg_content)
 	detail.position = Vector2(16, dy)
 	detail.size = Vector2(896, 108)
+	if rpg_sel_item.begins_with("cons:"):
+		var kind2 := rpg_sel_item.substr(5)
+		var cname: String = {"food": "干粮", "bandage": "绷带", "scrap": "废铁"}.get(kind2, kind2)
+		var cdesc: String = {"food": "吃下：饱腹+45（吃饱时不能用）",
+			"bandage": "包扎：生命+32；倒地同伴可救醒（35%生命）。战斗中不能包扎",
+			"scrap": "材料：卖给商人或交收集委托，不能直接使用"}.get(kind2, "")
+		var ccount := 0
+		if rpg_char == "player":
+			ccount = int(m1.get(kind2, 0)) if kind2 in ["food", "bandage", "scrap"] else 0
+		else:
+			ccount = int((c.get("inv", {}) as Dictionary).get(kind2, 0))
+		_label(detail, "%s ×%d" % [cname, ccount], 18, Vector2(16, 8), NEON_AMBER)
+		_label(detail, cdesc, 13, Vector2(16, 40), Color(0.82, 0.88, 0.90))
+		_label(detail, "伤势：" + _wound_text(c), 12, Vector2(16, 66),
+			Color(0.92, 0.62, 0.45))
+		if kind2 != "scrap":
+			_rpg_btn(detail, "使用" + str(cname), Vector2(760, 30), Vector2(128, 56),
+				func() -> void: _rpg_use_consumable(kind2), 16)
+		return
 	if sel.is_empty():
-		_label(detail, "点选装备查看属性与对比", 14, Vector2(16, 12), Color(0.68, 0.75, 0.78))
+		_label(detail, "点选装备查看属性与对比，或点选道具使用", 14, Vector2(16, 12), Color(0.68, 0.75, 0.78))
 		return
 	var slot2 := str(sel["slot"])
 	var cur := _m2b_find_item(c, str(eq.get(slot2, "")))
@@ -20266,6 +20404,74 @@ func _rpg_equip_tab() -> void:
 				_rpg_rebuild(), 16)
 	else:
 		_label(detail, "已装备", 14, Vector2(780, 82), NEON_CYAN)
+
+func _rpg_team_order(ids: Array, order: String) -> void:
+	var saved := m2b_sel.duplicate()
+	m2b_sel = ids.duplicate()
+	_m2b_issue_order(order) # 面板打开时排队, 关闭后依次执行
+	m2b_sel = saved
+	_banner("队伍指令已下达：%s（关闭面板后执行）" % str(M2B_ORDER_NAMES.get(order, order)))
+	_rpg_rebuild()
+
+func _rpg_team_tab() -> void:
+	_label(rpg_content, "队伍管理（%d人）" % _m2b_squad_ids().size(), 18,
+		Vector2(16, 56), NEON_CYAN)
+	var all_ids := _m2b_squad_ids()
+	for i in 3:
+		var ord: String = ["follow", "wait", "retreat"][i]
+		_rpg_btn(rpg_content, "全队" + str(M2B_ORDER_NAMES[ord]),
+			Vector2(560 + i * 118, 50), Vector2(110, 40),
+			func() -> void: _rpg_team_order(all_ids, ord), 14)
+	var y := 104.0
+	for id in all_ids:
+		var cid: String = id
+		var c := _m2b_char(cid)
+		var f := _m2b_fighter_of(c)
+		var row := _panel(rpg_content)
+		row.position = Vector2(16, y)
+		row.size = Vector2(896, 104)
+		_label(row, "%s · %s" % [str(c.get("name", cid)), str(c.get("job", "流浪者"))],
+			16, Vector2(14, 8), NEON_AMBER if cid == "player" else NEON_GREEN)
+		_label(row, "生命 %d/%d  耐力 %d/%d  金%d  负重%.0f/%.0f  %s" % [
+			int(maxf(f.hp, 0.0)), int(f.hp_max), int(float(c.get("stam", 0.0))),
+			int(_m2b_stam_max(c)), _m2b_gold_of(c), _m2b_weight(c),
+			_m2b_carry_cap(c),
+			"倒地待救!" if float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead"
+				else (str(M2B_ORDER_NAMES.get(str(c.get("order", "follow")), "")) if cid != "player" else "你来操控")],
+			13, Vector2(14, 36))
+		var hp_bar := _bar(row, Vector2(14, 60), Vector2(300, 10), Color(0.51, 0.68, 0.50))
+		hp_bar.value = clampf(f.hp / maxf(f.hp_max, 1.0), 0.0, 1.0)
+		var st_bar := _bar(row, Vector2(14, 76), Vector2(300, 8), NEON_CYAN)
+		st_bar.value = clampf(float(c.get("stam", 0.0)) / maxf(_m2b_stam_max(c), 1.0), 0.0, 1.0)
+		var wl: Label = _label(row, "伤势：" + _wound_text(c), 12, Vector2(330, 60),
+			Color(0.92, 0.62, 0.45))
+		wl.size = Vector2(330, 40)
+		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_rpg_btn(row, "选中", Vector2(676, 8), Vector2(64, 36),
+			func() -> void:
+				m2b_sel = [cid]
+				_banner("选中 %s" % str(c.get("name", cid)))
+				_m2b_refresh_portraits(true)
+				_rpg_rebuild(), 13)
+		_rpg_btn(row, "装备/道具", Vector2(746, 8), Vector2(96, 36),
+			func() -> void:
+				rpg_char = cid
+				rpg_sel_item = ""
+				rpg_tab = "equip"
+				_rpg_rebuild(), 13)
+		if cid != "player":
+			for i in 3:
+				var ord2: String = ["follow", "wait", "retreat"][i]
+				_rpg_btn(row, str(M2B_ORDER_NAMES[ord2]),
+					Vector2(676 + i * 56, 52), Vector2(52, 36),
+					func() -> void: _rpg_team_order([cid], ord2), 12)
+			_rpg_btn(row, "离队", Vector2(676, 52) + Vector2(168, 0), Vector2(52, 36),
+				func() -> void:
+					_m2b_leave_team(c)
+					_rpg_rebuild(), 12)
+		y += 112.0
+	_label(rpg_content, "点头像或「选中」单选指挥；底部跟随/待命/撤退与进攻/防反/死守对选中成员生效。",
+		12, Vector2(16, y + 2), Color(0.68, 0.75, 0.78))
 
 func _rpg_quest_target() -> Vector3:
 	var qid := str(m2_quest.get("id", "none"))
