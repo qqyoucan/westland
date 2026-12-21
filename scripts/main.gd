@@ -1294,6 +1294,7 @@ func _ready() -> void:
 	m2b_demo = "--m2b-demo" in args
 	greybox_demo = "--greybox-demo" in args
 	m2j_demo = "--m2j-demo" in args
+	m2l_demo = "--m2l-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
@@ -1308,8 +1309,8 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo
-	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo # 正式世界验收 demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo
+	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo # 正式世界验收 demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -9993,10 +9994,11 @@ func _click(screen_pos: Vector2) -> void:
 ## 20 米外=撤离（脱离战斗、转身普通跑动）。无仇恨=普通跑动。
 func _click_ground(p: Vector3, layer := NAV_GROUND) -> void:
 	if formal and not med_channel.is_empty() \
-			and str(med_channel.get("actor", "")) == "player" \
-			and str(med_channel.get("phase", "")) == "channel":
-		_med_cancel("你移动了")
+			and str(med_channel.get("actor", "")) == "player":
+		_med_cancel("你移动了") # 接近阶段同样取消, 不残留救援任务
 	if formal:
+		if str(m2_pending_interact.get("kind", "")) == "carry":
+			m2b_player["carry_pending"] = ""
 		m2_pending_interact = {}
 		m2_pending_talk = ""
 	if formal and _m2b_click_ground(p, layer):
@@ -11952,7 +11954,9 @@ func _process(delta: float) -> void:
 		_audit_frame()
 		if greybox_demo:
 			_greybox_demo(delta)
-		if m2j_demo:
+		if m2l_demo:
+			_m2l_demo(delta)
+		elif m2j_demo:
 			_m2j_demo(delta)
 		elif m2b_demo:
 			_m2b_demo(delta)
@@ -17294,10 +17298,16 @@ func _coma_wake(c: Dictionary, f: Fighter) -> void:
 		"你" if f.is_player else str(c.get("name", "")), int(f.hp), int(f.hp_max)])
 	_m2b_refresh_portraits(true)
 
+func _downed_eff_sec(c: Dictionary) -> float:
+	# 出血未稳定救援窗口1.5倍流逝: 显示真实剩余秒数(90->60)
+	var mult := 1.5 if bool(c.get("bleeding", false)) \
+		and not bool(c.get("stabilized", false)) else 1.0
+	return maxf(float(c.get("downed_t", 0.0)), 0.0) / mult
+
 func _downed_text(c: Dictionary) -> String:
 	if float(c.get("coma_t", -1.0)) > 0.0:
 		return "昏迷%ds后醒" % int(ceil(float(c["coma_t"])))
-	return "重伤待救%ds!" % int(maxf(float(c.get("downed_t", 0.0)), 0.0))
+	return "重伤待救%ds!" % int(ceil(_downed_eff_sec(c)))
 
 func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 	if defender.team == 1:
@@ -17326,7 +17336,8 @@ func _m2_on_dead(defender: Fighter, bleed: bool) -> void:
 		elif bool(e["companion"]):
 			_coma_setup(e, defender)
 			if bool(e.get("coma_severe", false)):
-				_banner("%s重伤倒地! 不会自己醒, 90秒内用绷带救起, 否则会死" % defender.display_name)
+				_banner("%s重伤倒地! 不会自己醒, %d秒内包扎稳定, 否则会死" % [
+			defender.display_name, int(ceil(_downed_eff_sec(_m2b_char(_m2b_char_id_of(defender)))))])
 			else:
 				_banner("%s昏迷倒地! 约%d秒后自醒(低血), 接近包扎3-5秒可稳定伤势" % [defender.display_name, int(ceil(float(e["coma_t"])))])
 		else:
@@ -17545,6 +17556,10 @@ func _m2_brain(delta: float) -> void:
 		var sim_dt := 0.25 * (1.0 if tier == 0 else (2.0 if tier == 1 else 4.0))
 		if f.state == "dead":
 			continue
+		if not med_channel.is_empty() \
+				and str(med_channel.get("actor", "")) == str(e["id"]):
+			e["last_hp"] = f.hp
+			continue # 医疗任务驱动接近/读条, 普通AI不覆盖
 		if _defeat_tick(e, sim_dt):
 			e["last_hp"] = f.hp
 			continue
@@ -19062,6 +19077,313 @@ func _m2j_demo(delta: float) -> void:
 				get_tree().quit(1 if m2j_fail > 0 else 0)
 
 
+# ---------------------------------------------------------------- M2L P0固定场景验收
+## 固定场景入口(仅--m2l-demo, 正式游戏无调试按钮): 每项独立布置
+## 起始状态, 之后只用触屏按钮/点地/键盘正常指令推进, 不用随机
+## 战斗结果代替搬运/救援/抢夺任一项。
+var m2l_phase := -1
+var m2l_t := 0.0
+var m2l_wait := 0.0
+var m2l_fail := 0
+var m2l_mark := {}
+
+func _m2l_assert(cond: bool, name: String, detail := "") -> void:
+	print("[m2l] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		m2l_fail += 1
+
+func _m2l_place(c: Dictionary, pos: Vector3, downed: bool) -> void:
+	var f := _m2b_fighter_of(c)
+	f.global_position = pos
+	f.move_target = pos
+	f.nav_path = PackedVector3Array()
+	f.opponent = null
+	f.pose_cur.clear()
+	c["carrying"] = ""
+	c["carried_by"] = ""
+	c["carry_pending"] = ""
+	c["stabilized"] = false
+	c["robbed_this_down"] = false
+	c["permadead"] = false
+	c["bleeding"] = false
+	c["regen_t"] = 0.0
+	c["queue"] = []
+	c["cur_cmd"] = {}
+	if downed:
+		f.hp = 0.0
+		f.state = "dead"
+		c["downed_t"] = 90.0
+		c["coma_t"] = 40.0
+		c["coma_severe"] = false
+	else:
+		f.hp = f.hp_max
+		f.state = "idle"
+		_coma_clear(c)
+
+func _m2l_reset(ppos: Vector3, fpos: Vector3, p_down: bool, f_down: bool) -> void:
+	med_channel = {}
+	m2_pending_interact = {}
+	m2_pending_talk = ""
+	defeat_encounter = {}
+	if m1_panel:
+		m1_panel.visible = false
+	if rpg_panel:
+		rpg_panel.visible = false
+	if loot_panel:
+		loot_panel.visible = false
+	m1.gold = 18
+	m1.food = 2
+	m1.bandage = 3
+	m1.scrap = 2
+	m2_wanted = false
+	_m2l_place(m2b_player, ppos, p_down)
+	var fabio := _m2_npc("fabio")
+	_m2l_place(fabio, fpos, f_down)
+	fabio["companion"] = true
+	fabio["order"] = "follow"
+	(fabio["inv"] as Dictionary)["bandage"] = 1
+	for id in ["zak", "milo", "ren"]:
+		var e := _m2_npc(id)
+		_m2l_place(e, e["day_pos"], false)
+		e["aggro"] = false
+		e["post_state"] = ""
+		e["post_t"] = 0.0
+		e["post_done_encounter"] = -1
+	for id in ["mara", "luka"]:
+		var e2 := _m2_npc(id)
+		_m2l_place(e2, e2["day_pos"], false)
+		e2["aggro"] = false
+		e2["post_state"] = ""
+		e2["post_done_encounter"] = -1
+	m2b_sel = ["player", "fabio"]
+	_m2b_refresh_portraits(true)
+
+func _m2l_demo(delta: float) -> void:
+	m2l_t += maxf(delta, m2_real_dt)
+	var t := m2l_t
+	var fabio := _m2_npc("fabio")
+	var fabio_f: Fighter = fabio["f"]
+	match m2l_phase:
+		-1:
+			if t > 0.8:
+				_m2l_assert(_gb_press("新游戏"), "press new game")
+				m2l_phase = 0
+				m2l_wait = t
+		0: # A 远处搬运: 队伍页点搬运, 玩家走过去真正背起(不误包扎)
+			if t > m2l_wait + 1.0:
+				_m2l_reset(Vector3(0, 0, -16), Vector3(10, 0, -16), false, true)
+				_gb_key(KEY_T)
+				m2l_phase = 1
+				m2l_wait = t
+		1:
+			if t > m2l_wait + 0.6:
+				_m2l_assert(_gb_press("搬运"), "A press carry far teammate")
+				_gb_press("关闭")
+				m2l_phase = 2
+				m2l_wait = t
+		2:
+			if str(m2b_player.get("carrying", "")) == "fabio":
+				_m2l_assert(med_channel.is_empty(),
+					"A far carry completes as carry not bandage")
+				_m2l_assert(int(m1.bandage) == 3, "A carry consumed no bandage")
+				_shot("m2l-carry.png")
+				m2l_phase = 3
+				m2l_wait = t
+			elif t - m2l_wait > 30.0:
+				_m2l_assert(false, "A far carry timeout",
+					"pending=%s pos=%s" % [str(m2b_player.get("carry_pending", "")),
+						str(player.global_position)])
+				m2l_phase = 3
+				m2l_wait = t
+		3: # B 包扎一次稳定等苏醒, 不重复消耗
+			_m2l_reset(Vector3(0, 0, -16), Vector3(1.5, 0, -16), false, true)
+			_gb_key(KEY_T)
+			m2l_phase = 4
+			m2l_wait = t
+		4:
+			if t > m2l_wait + 0.6:
+				_m2l_assert(_gb_press("包扎FABIO"), "B press bandage teammate")
+				_gb_press("关闭")
+				m2l_phase = 5
+				m2l_wait = t
+		5:
+			if bool(fabio.get("stabilized", false)):
+				_m2l_assert(int(m1.bandage)
+						+ int((fabio["inv"] as Dictionary).get("bandage", 0)) == 3,
+					"B one bandage consumed (target pool first)",
+					"player=%d fabio=%d" % [int(m1.bandage),
+						int((fabio["inv"] as Dictionary).get("bandage", 0))])
+				_shot("m2l-bandaged.png")
+				_gb_key(KEY_T)
+				m2l_phase = 6
+				m2l_wait = t
+			elif t - m2l_wait > 25.0:
+				_m2l_assert(false, "B bandage complete timeout", str(med_channel))
+				m2l_phase = 7
+				m2l_wait = t
+		6: # 已稳定再点包扎: 不重复消耗
+			if t > m2l_wait + 0.6:
+				_gb_press("包扎FABIO")
+				_gb_press("关闭")
+				m2l_phase = 7
+				m2l_wait = t
+		7:
+			if fabio_f.state != "dead":
+				_m2l_assert(int(m1.bandage)
+						+ int((fabio["inv"] as Dictionary).get("bandage", 0)) == 3,
+					"B no repeat bandage while stabilized",
+					"player=%d fabio=%d" % [int(m1.bandage),
+						int((fabio["inv"] as Dictionary).get("bandage", 0))])
+				_m2l_assert(fabio_f.hp <= fabio_f.hp_max * 0.25,
+					"B wakes low hp", str(int(fabio_f.hp)))
+				m2l_phase = 8
+				m2l_wait = t
+			elif t - m2l_wait > 30.0:
+				_m2l_assert(false, "B wake timeout", str(fabio.get("coma_t", -1)))
+				m2l_phase = 8
+				m2l_wait = t
+		8: # C 背主角到安全区: 无绷带, FABIO自动搬运, 真抵达才放下
+			_m2l_reset(Vector3(0, 0, -34), Vector3(1.5, 0, -34), true, false)
+			m1.bandage = 0
+			(fabio["inv"] as Dictionary)["bandage"] = 0
+			m2l_mark = {"carried_z": 0.0}
+			m2l_phase = 9
+			m2l_wait = t
+		9:
+			if str(fabio.get("carrying", "")) == "player" \
+					and float(m2l_mark.get("carried_z", 0.0)) == 0.0:
+				m2l_mark["carried_z"] = fabio_f.global_position.z
+				_m2l_assert(fabio_f.global_position.z < -30.0,
+					"C not dropped immediately at pickup",
+					str(fabio_f.global_position))
+				_shot("m2l-carry-player.png")
+			if float(m2l_mark.get("carried_z", 0.0)) != 0.0 \
+					and str(fabio.get("carrying", "")) == "":
+				_m2l_assert(player.global_position.z > -24.0,
+					"C player carried inside gate before drop",
+					str(player.global_position))
+				m2l_phase = 10
+				m2l_wait = t
+			elif t - m2l_wait > 45.0:
+				_m2l_assert(false, "C carry player to safe timeout",
+					"carrying=%s fabio=%s player=%s" % [
+						str(fabio.get("carrying", "")),
+						str(fabio_f.global_position), str(player.global_position)])
+				m2l_phase = 10
+				m2l_wait = t
+		10: # D 主动撤退优先: 点跟随撤退, FABIO不自动救援回头
+			_m2l_reset(Vector3(0, 0, -34), Vector3(1.5, 0, -34), true, false)
+			_m2l_assert(_gb_press("跟随撤退"), "D press follow-retreat")
+			m2l_phase = 11
+			m2l_wait = t
+		11:
+			if t > m2l_wait + 6.0:
+				_m2l_assert(str(fabio.get("order", "")) == "flee",
+					"D retreat order kept", str(fabio.get("order", "")))
+				_m2l_assert(med_channel.is_empty()
+					and str(fabio.get("carrying", "")) == ""
+					and not bool(m2b_player.get("stabilized", false)),
+					"D no auto rescue overriding retreat")
+				_m2l_assert(fabio_f.global_position.z > -33.0,
+					"D teammate retreats toward safe zone",
+					str(fabio_f.global_position))
+				_shot("m2l-retreat.png")
+				m2l_phase = 12
+				m2l_wait = t
+		12: # E 抢夺一次+无关NPC不介入+存读档不重复扣
+			_m2l_reset(Vector3(24, 0, -38), Vector3(25, 0, -38), true, true)
+			var zak := _m2_npc("zak")
+			_m2l_place(zak, Vector3(26.5, 0, -38), false)
+			zak["aggro"] = true
+			(zak["f"] as Fighter).state = "combat"
+			(zak["f"] as Fighter).opponent = player
+			m2l_mark = {"gold": int(m1.gold),
+				"mara": (_m2_npc("mara")["f"] as Fighter).global_position,
+				"luka": (_m2_npc("luka")["f"] as Fighter).global_position}
+			m2l_phase = 13
+			m2l_wait = t
+		13:
+			if bool(m2b_player.get("robbed_this_down", false)):
+				_m2l_assert(int(m1.gold) < int(m2l_mark["gold"]),
+					"E participant bandit robs once",
+					"gold %d->%d" % [int(m2l_mark["gold"]), int(m1.gold)])
+				var elig: Array = defeat_encounter.get("eligible", [])
+				_m2l_assert(not elig.has("mara") and not elig.has("luka"),
+					"E far unrelated npc not eligible", str(elig))
+				_m2l_assert((_m2_npc("mara")["f"] as Fighter).global_position
+						.distance_to(m2l_mark["mara"]) < 3.0
+					and (_m2_npc("luka")["f"] as Fighter).global_position
+						.distance_to(m2l_mark["luka"]) < 3.0,
+					"E unrelated npc did not cross town")
+				_shot("m2l-robbed.png")
+				m2l_mark["gold_after"] = int(m1.gold)
+				_gb_key(KEY_ESCAPE)
+				m2l_phase = 14
+				m2l_wait = t
+			elif t - m2l_wait > 30.0:
+				_m2l_assert(false, "E rob timeout",
+					"enc=%s zak=%s" % [str(defeat_encounter),
+						str((_m2_npc("zak")["f"] as Fighter).global_position)])
+				m2l_phase = 16
+				m2l_wait = t
+		14: # 菜单保存槽1 -> 读取槽1
+			if t > m2l_wait + 0.6:
+				_m2l_assert(_gb_press("保存到槽1"), "E save slot1 via menu")
+				m2l_phase = 15
+				m2l_wait = t
+		15:
+			if t > m2l_wait + 0.6:
+				_gb_key(KEY_ESCAPE)
+				m2l_phase = 16
+				m2l_wait = t
+		16:
+			if t > m2l_wait + 0.6:
+				_m2l_assert(_gb_press("读取"), "E open load via menu")
+				m2l_phase = 17
+				m2l_wait = t
+		17:
+			if t > m2l_wait + 0.6:
+				_m2l_assert(_gb_press("槽1"), "E load slot1")
+				m2l_phase = 18
+				m2l_wait = t
+		18:
+			if t > m2l_wait + 6.0:
+				_m2l_assert(bool(m2b_player.get("robbed_this_down", false)),
+					"E robbed flag survives save/load")
+				_m2l_assert(int(m1.gold) == int(m2l_mark.get("gold_after", -1)),
+					"E no repeat robbery after load",
+					"gold=%d expect=%d" % [int(m1.gold),
+						int(m2l_mark.get("gold_after", -1))])
+				m2l_phase = 19
+				m2l_wait = t
+		19: # F 隔墙无关NPC不介入: 酒馆内全队倒地, 卢卡在墙外
+			_m2l_reset(Vector3(13, 0, -8), Vector3(14, 0, -9.5), true, true)
+			var zak2 := _m2_npc("zak")
+			_m2l_place(zak2, Vector3(15.5, 0, -8), false)
+			zak2["aggro"] = true
+			(zak2["f"] as Fighter).state = "combat"
+			(zak2["f"] as Fighter).opponent = player
+			var luka := _m2_npc("luka")
+			_m2l_place(luka, Vector3(7, 0, -8), false)
+			m2l_mark = {"luka": (luka["f"] as Fighter).global_position}
+			m2l_phase = 20
+			m2l_wait = t
+		20:
+			if bool(m2b_player.get("robbed_this_down", false)) \
+					or t - m2l_wait > 25.0:
+				var elig2: Array = defeat_encounter.get("eligible", [])
+				_m2l_assert(not elig2.has("luka"),
+					"F npc behind wall not eligible", str(elig2))
+				_m2l_assert(str(_m2_npc("luka").get("post_state", "")) == ""
+					and int(_m2_npc("luka").get("post_done_encounter", -1)) == -1,
+					"F guard never took defeat action behind wall",
+					"post=%s pos=%s" % [str(_m2_npc("luka").get("post_state", "")),
+						str((_m2_npc("luka")["f"] as Fighter).global_position)])
+				_shot("m2l-wall.png")
+				print("[m2l] DONE fail=", m2l_fail)
+				get_tree().quit(1 if m2l_fail > 0 else 0)
+
+
 func _m2_assert(cond: bool, name: String, detail := "") -> void:
 	print("[m2-audit] ", "PASS " if cond else "FAIL ", name, " ", detail)
 	if not cond:
@@ -19249,6 +19571,7 @@ func _m2_demo(delta: float) -> void:
 ## 人物冻结(不修精细), 剧情保密, 48招点击自动战斗不变。
 var m2b_demo := false
 var greybox_demo := false
+var m2l_demo := false
 var m2b_demo_t := 0.0
 var m2b_demo_phase := -1
 var m2b_fail := 0
@@ -20053,6 +20376,10 @@ func _m2b_flee_all() -> void:
 		var f: Fighter = e["f"]
 		if f.state == "dead":
 			continue # 倒地队友救不了带不走, 不假装跟随
+		e["carry_pending"] = ""
+		if not med_channel.is_empty() \
+				and str(med_channel.get("actor", "")) == str(e["id"]):
+			_med_cancel("全队撤退")
 		e["order"] = "flee"
 		e["queue"] = []
 		e["cur_cmd"] = {}
@@ -20069,6 +20396,15 @@ func _m2b_issue_order(order: String) -> void:
 	_unlock_audio()
 	var queued := _m2b_paused() or m2b_queue_mode
 	var any := false
+	if not queued and order != "rescue":
+		# 手动指令优先: 取消选中者的医疗任务与待搬运
+		for id0 in m2b_sel:
+			var c0 := _m2b_char(id0)
+			if not c0.is_empty():
+				c0["carry_pending"] = ""
+			if not med_channel.is_empty() \
+					and str(med_channel.get("actor", "")) == str(id0):
+				_med_cancel("改下指令")
 	for id in m2b_sel:
 		var c := _m2b_char(id)
 		if c.is_empty():
@@ -20199,34 +20535,53 @@ func _m2b_brain_companion(e: Dictionary) -> void:
 	var f: Fighter = e["f"]
 	if bool(e.get("permadead", false)):
 		return
-	# 搬运中: 不能攻击, 跟随玩家/撤到城门内安全处放下
+	# 医疗任务中: 接近/读条由医疗系统驱动, 普通AI不覆盖
+	if not med_channel.is_empty() \
+			and str(med_channel.get("actor", "")) == str(e["id"]):
+		return
+	# 搬运中: 不能攻击。背主角/主角倒地/撤退指令 -> 撤到城门内
+	# 安全处, 搬运者真实抵达且附近无敌才放下(P0修立即放下);
+	# 背队友且主角活着 -> 跟随主角, 手动放下在队伍页
 	if str(e.get("carrying", "")) != "":
 		if f.state == "combat":
 			_m2_leave_combat(e)
-		var safe := player.global_position if player.state != "dead" else Vector3(0, 0, -20)
-		if safe.distance_to(Vector3(0, 0, -20)) < 4.0 and player.state == "dead":
+		var carried_id := str(e["carrying"])
+		var to_safe := carried_id == "player" or player.state == "dead" \
+			or str(e.get("order", "")) in ["flee", "retreat"]
+		var safe := Vector3(0, 0, -20)
+		var dest := safe if to_safe else player.global_position + Vector3(1.2, 0, 1.2)
+		if to_safe and f.global_position.distance_to(safe) < 2.5 \
+				and _m2b_nearest_enemy(f.global_position, 7.0) == null:
 			_drop_carry(str(e["id"]))
-			e["order"] = "rescue"
-			e["rescue_target"] = "player"
-		elif f.global_position.distance_to(safe) > 2.0:
-			_m2_go(e, safe + Vector3(1.2, 0, 1.2), 2.2)
+			if carried_id == "player":
+				e["order"] = "rescue"
+				e["rescue_target"] = "player"
+			else:
+				e["order"] = "follow"
+		elif f.global_position.distance_to(dest) > 1.6:
+			_m2_go(e, dest, 2.6)
 		elif f.state == "move":
 			f.state = "idle"
 		return
-	if player.state == "dead":
-		# 玩家倒地: 敌人近先打/撤, 安全了接近包扎(读条)或搬运, 不傻站
+	if player.state == "dead" \
+			and str(e.get("order", "follow")) in ["follow", "rescue"]:
+		# 玩家倒地自动救援只在跟随/救援指令下; 手动指令
+		# (撤退/待命/防守/进攻/移动)优先, 不被自动救援覆盖
 		var near_e := _m2b_nearest_enemy(f.global_position, 7.0)
 		if near_e and f.state == "combat":
 			return # 继续战斗掩护, 敌人不统一脱战
 		if near_e and f.hp < f.hp_max * 0.35:
 			e["order"] = "flee"
 		elif not near_e:
+			if bool(m2b_player.get("stabilized", false)):
+				return # 已稳定等苏醒, 不重复包扎
 			if med_channel.is_empty():
 				if _bandage_pool(e) + int(m1.bandage) > 0:
 					_start_bandage(str(e["id"]), "player")
 				else:
 					_start_carry(str(e["id"]), "player")
-			if f.global_position.distance_to(player.global_position) > 2.2:
+			elif str(med_channel.get("actor", "")) != str(e["id"]) \
+					and f.global_position.distance_to(player.global_position) > 2.2:
 				_m2_go(e, _nav_nearest_free_point(NAV_GROUND,
 					player.global_position + Vector3(1.0, 0, 0.8)), 3.4)
 			return
@@ -20244,7 +20599,9 @@ func _m2b_brain_companion(e: Dictionary) -> void:
 					continue
 				var c2 := _m2b_char(cid)
 				var f2 := _m2b_fighter_of(c2)
-				if f2 and f2.state == "dead" and not bool(c2.get("permadead", false)):
+				if f2 and f2.state == "dead" and not bool(c2.get("permadead", false)) \
+						and not bool(c2.get("stabilized", false)) \
+						and str(c2.get("carried_by", "")) == "":
 					var d2 := f.global_position.distance_to(f2.global_position)
 					if d2 < bd:
 						bd = d2
@@ -20257,8 +20614,14 @@ func _m2b_brain_companion(e: Dictionary) -> void:
 		var tf2 := _m2b_fighter_of(target)
 		if f.state == "combat":
 			_m2_leave_combat(e)
+		if bool(target.get("stabilized", false)) \
+				and str(e.get("carry_pending", "")) == "":
+			e["order"] = "follow" # 已稳定等苏醒, 不重复包扎
+			return
 		if _interact_reachable(f, tf2.global_position, 2.8):
-			if med_channel.is_empty():
+			if str(e.get("carry_pending", "")) == target_id:
+				_start_carry(str(e["id"]), target_id) # 到位真正背起
+			elif med_channel.is_empty():
 				if _bandage_pool(e) + _bandage_pool(target) > 0:
 					_start_bandage(str(e["id"]), target_id)
 				else:
@@ -20278,7 +20641,9 @@ func _m2b_brain_companion(e: Dictionary) -> void:
 					Time.get_ticks_msec() + 3000)
 			var fidx := _m2_companions().find(e)
 			var foff := Vector3(1.3, 0, 1.0) if fidx % 2 == 0 else Vector3(-1.3, 0, 1.0)
-			var fdest := player.global_position + foff
+			# 领队倒地: 撤退目的地是城门内安全区, 不跟随倒地者坐标
+			var fdest := (Vector3(0, 0, -20) if player.state == "dead"
+				else player.global_position) + foff
 			var fd := f.global_position.distance_to(fdest)
 			if fd > 1.7:
 				var fspd := 4.8
@@ -20706,9 +21071,13 @@ func _m2b_open_trade(e: Dictionary) -> void:
 # ---------------------------------------------------------------- M2J 核心玩法
 ## 医疗读条/伤势分级/战败分流/搬运救援/统一交互/分层模拟。
 ## 不改48招时钟与判定; 只改倒地后与非战斗逻辑。
-var med_channel := {} # {actor,target,phase,t,dur,actor_hp,last_sec}
+var med_channel := {} # {actor,target,phase,t,dur,actor_hp,last_sec,age,move_t}
 var m2_pending_interact := {} # {kind,id,pos,tries}
 var m2_wanted := false # 玩家在聚落攻击中立/守卫后通缉(拘捕接口)
+# P0战败encounter: 全队倒地时一次性快照参战者/近距离目击者,
+# 只有名单内NPC可抢/拘捕/救援, 每类行为一次, 处理完真正离开
+var defeat_encounter := {} # {id,eligible:[ids],handled:{intent:true}}
+var defeat_encounter_seq := 0
 var perf_brain_ms := 0.0
 var perf_fighter_ms := 0.0
 var perf_ui_refreshes := 0
@@ -20856,6 +21225,8 @@ func _interact_tick() -> void:
 				_m2b_loot_corpse()
 			"rescue":
 				_start_bandage("player", id)
+			"carry": # P0: 远距离搬运到达后真正背起, 不再误走包扎
+				_start_carry("player", id)
 			"door":
 				_banner("已到达门口")
 		return
@@ -20865,6 +21236,7 @@ func _interact_tick() -> void:
 		if tries > 3:
 			m2_pending_interact = {}
 			m2_pending_talk = ""
+			m2b_player["carry_pending"] = ""
 			_banner("到不了那里 · 路被挡住了")
 			return
 		var anchor := _approach_anchor(e["f"]) if not e.is_empty() \
@@ -20874,10 +21246,15 @@ func _interact_tick() -> void:
 		if not _nav_set_path(player, anchor, NAV_GROUND):
 			m2_pending_interact = {}
 			m2_pending_talk = ""
+			m2b_player["carry_pending"] = ""
 			player.state = "idle"
 			_banner("到不了那里 · 路被挡住了")
 
 func _med_cancel(reason: String) -> void:
+	# 统一取消入口: 读条+接近阶段+待执行救援交互一并取消
+	if str(m2_pending_interact.get("kind", "")) == "rescue":
+		m2_pending_interact = {}
+		m2_pending_talk = ""
 	if med_channel.is_empty():
 		return
 	var actor := _m2b_char(str(med_channel.get("actor", "")))
@@ -20902,6 +21279,19 @@ func _start_bandage(actor_id: String, target_id: String) -> bool:
 	if str(actor.get("carrying", "")) != "":
 		_banner("%s正搬运伤员，先放下再包扎" % str(actor.get("name", actor_id)))
 		return false
+	if not med_channel.is_empty():
+		# P0: 已有医疗任务不被覆盖; 同任务重复点击视为已在进行
+		if str(med_channel.get("actor", "")) == actor_id \
+				and str(med_channel.get("target", "")) == target_id:
+			return true
+		_banner("%s正在包扎%s，等这次完成或先取消" % [
+			str(_m2b_char(str(med_channel.get("actor", ""))).get("name", "")),
+			str(_m2b_char(str(med_channel.get("target", ""))).get("name", ""))])
+		return false
+	if bool(target.get("stabilized", false)) and not bool(target.get("bleeding", false)):
+		# 已稳定等待苏醒/恢复: 不重复包扎消耗绷带
+		_banner("%s伤势已稳定，等他醒来/恢复，不用再包扎" % str(target.get("name", target_id)))
+		return false
 	var tier := _injury_tier(target)
 	if tier == "none":
 		_banner("%s没受伤，省着绷带" % str(target.get("name", target_id)))
@@ -20915,7 +21305,8 @@ func _start_bandage(actor_id: String, target_id: String) -> bool:
 	var base := 5.0 if tier in ["coma", "severe_coma"] else (4.0 if tier == "bleeding" else 3.0)
 	var dur := clampf(base - float(_med_tier(actor)) * 0.4, 3.0, 5.0)
 	med_channel = {"actor": actor_id, "target": target_id, "phase": "approach",
-		"t": 0.0, "dur": dur, "actor_hp": af.hp, "last_sec": -1}
+		"t": 0.0, "dur": dur, "actor_hp": af.hp, "last_sec": -1,
+		"age": 0.0, "move_t": 0.0}
 	if actor_id == "player" and target_id != "player":
 		# 玩家施救走统一交互接近, 到位后读条
 		if not _interact_reachable(player, tf.global_position):
@@ -21016,7 +21407,16 @@ func _med_tick(dt: float) -> void:
 			or bool(target.get("permadead", false)):
 		_med_cancel("施救者倒下或伤员已死")
 		return
+	if _injury_tier(target) == "none" \
+			or (bool(target.get("stabilized", false))
+				and not bool(target.get("bleeding", false))):
+		_med_cancel("伤员已稳定/醒来")
+		return
+	med_channel["age"] = float(med_channel.get("age", 0.0)) + dt
 	if str(med_channel.get("phase", "")) == "approach":
+		if float(med_channel["age"]) > 25.0:
+			_med_cancel("到不了伤员身边（超时）")
+			return
 		if str(med_channel.get("actor", "")) == str(med_channel.get("target", "")) \
 				or _interact_reachable(af, tf.global_position):
 			med_channel["phase"] = "channel"
@@ -21027,6 +21427,16 @@ func _med_tick(dt: float) -> void:
 			af.face_towards(tf.global_position, 1.0, 10.0)
 			_banner("包扎中… %.0f秒（不要移动）" % float(med_channel["dur"]))
 		else:
+			# NPC/队友施救者由医疗任务驱动接近, 不被普通AI覆盖;
+			# 玩家施救走统一交互寻路, 无路径/停滞则超时取消
+			med_channel["move_t"] = float(med_channel.get("move_t", 0.0)) - dt
+			if str(med_channel.get("actor", "")) != "player" \
+					and float(med_channel["move_t"]) <= 0.0:
+				med_channel["move_t"] = 0.8
+				if af.state == "combat":
+					_med_cancel("施救者进入战斗")
+					return
+				_m2_go(actor, _approach_anchor(tf), 3.6)
 			return
 	# channel: 移动/战斗/受击/远离打断
 	if af.state in ["move", "combat"]:
@@ -21064,14 +21474,29 @@ func _start_carry(carrier_id: String, carried_id: String) -> bool:
 	if str(carrier.get("carrying", "")) != "":
 		_banner("%s已经在搬运了" % str(carrier.get("name", carrier_id)))
 		return false
-	if not _interact_reachable(cf, tf.global_position, 2.8):
-		if carrier_id == "player":
-			_interact_request("rescue", carried_id, tf.global_position)
-			_banner("走过去搬运%s" % str(carried.get("name", carried_id)))
-			carrier["carry_pending"] = carried_id
-			return true
-		_banner("离%s太远，搬不了" % str(carried.get("name", carried_id)))
+	if str(carried.get("carried_by", "")) != "":
+		_banner("%s已经被搬运了" % str(carried.get("name", carried_id)))
 		return false
+	if not _interact_reachable(cf, tf.global_position, 2.8):
+		# P0: 独立carry行为, 到达后真正搬运(旧版误走rescue包扎)
+		carrier["carry_pending"] = carried_id
+		if carrier_id == "player":
+			_interact_request("carry", carried_id, tf.global_position)
+			if m2_pending_interact.is_empty():
+				carrier["carry_pending"] = ""
+				return false
+			_banner("走过去搬运%s" % str(carried.get("name", carried_id)))
+			return true
+		# 队友: 救援指令大脑按carry_pending接近, 到位背起
+		carrier["order"] = "rescue"
+		carrier["rescue_target"] = carried_id
+		_banner("%s去搬运%s" % [str(carrier.get("name", carrier_id)),
+			str(carried.get("name", carried_id))])
+		return true
+	carrier["carry_pending"] = ""
+	if not med_channel.is_empty() \
+			and str(med_channel.get("target", "")) == carried_id:
+		_med_cancel("伤员被搬运撤离")
 	carrier["carrying"] = carried_id
 	carried["carried_by"] = carrier_id
 	if cf.state == "combat":
@@ -21086,6 +21511,7 @@ func _drop_carry(carrier_id: String, announce := true) -> void:
 	var carrier := _m2b_char(carrier_id)
 	if carrier.is_empty():
 		return
+	carrier["carry_pending"] = ""
 	var carried_id := str(carrier.get("carrying", ""))
 	if carried_id == "":
 		return
@@ -21102,14 +21528,23 @@ func _carry_tick() -> void:
 	for e in m2_npcs:
 		chars.append(e)
 	for c in chars:
+		var pend := str(c.get("carry_pending", ""))
+		if pend != "":
+			var pc := _m2b_char(pend)
+			var pf := _m2b_fighter_of(pc) if not pc.is_empty() else null
+			if pf == null or pf.state != "dead" \
+					or bool(pc.get("permadead", false)) \
+					or str(pc.get("carried_by", "")) != "":
+				c["carry_pending"] = "" # 目标醒来/死亡/已被搬: 取消待搬运
 		var carried_id := str(c.get("carrying", ""))
 		if carried_id == "":
 			continue
 		var cf := _m2b_fighter_of(c)
 		var carried := _m2b_char(carried_id)
 		var tf := _m2b_fighter_of(carried) if not carried.is_empty() else null
-		if cf == null or tf == null or cf.state == "dead" or tf.state != "dead":
-			_drop_carry(str(c.get("id", "")), false)
+		if cf == null or tf == null or cf.state == "dead" or tf.state != "dead" \
+				or bool(carried.get("permadead", false)):
+			_drop_carry(str(c.get("id", "")), false) # 不携带尸体/醒来者
 			continue
 		var back := -cf.global_transform.basis.z
 		back.y = 0.0
@@ -21182,22 +21617,68 @@ func _arrest_player(e: Dictionary) -> void:
 	_m1_refresh()
 	_m2b_refresh_portraits(true)
 
+func _defeat_encounter_ensure() -> void:
+	# 全队倒地首次确认时快照资格: 实际参战者(战斗中/仇恨/对手是
+	# 小队, 20m内) + 近距离可见目击者(12m内有视线)。名单外
+	# NPC(跨城/隔墙/无关)永不介入本次战败。
+	if not defeat_encounter.is_empty():
+		return
+	defeat_encounter_seq += 1
+	var eligible: Array = []
+	for o in m2_npcs:
+		if bool(o.get("companion", false)):
+			continue
+		var of: Fighter = o["f"]
+		if of.state == "dead" or bool(o.get("permadead", false)):
+			continue
+		var d := of.global_position.distance_to(player.global_position)
+		var participant := d <= 20.0 and (of.state == "combat"
+			or bool(o.get("aggro", false))
+			or (of.opponent != null and of.opponent.team == 0))
+		var witness := d <= 12.0 and _grey_inside(of.global_position) \
+				== _grey_inside(player.global_position) \
+			and _los_clear(of.global_position, player.global_position)
+		if participant or witness:
+			eligible.append(str(o["id"]))
+	defeat_encounter = {"id": defeat_encounter_seq,
+		"eligible": eligible, "handled": {}}
+
 func _defeat_tick(e: Dictionary, dt: float) -> bool:
 	# 返回 true 表示本帧由战败行为接管大脑
 	var f: Fighter = e["f"]
-	if player.state != "dead" or f.state == "dead" or bool(e.get("companion", false)):
-		e["post_state"] = ""
+	if player.state != "dead" or not _squad_all_downed():
+		# 战败结束(有人醒来/站着): encounter关闭, 状态清零
+		if not defeat_encounter.is_empty() and player.state != "dead":
+			defeat_encounter = {}
+		if str(e.get("post_state", "")) != "":
+			e["post_state"] = ""
+			e["post_t"] = 0.0
 		return false
-	if not _squad_all_downed():
-		return false # 还有队友站着: 继续正常战斗, 不抢/不拘捕
+	if f.state == "dead" or bool(e.get("companion", false)):
+		return false
+	_defeat_encounter_ensure()
+	var enc_id := int(defeat_encounter.get("id", 0))
+	if int(e.get("post_done_encounter", -1)) == enc_id:
+		return false # 本次战败已处理完, 真正离开不再接近
+	if not (defeat_encounter.get("eligible", []) as Array).has(str(e["id"])):
+		return false # 非参战/非目击: 不跨城赶来
 	var intent := _post_combat_intent(e)
 	if intent == "leave":
 		if f.state == "combat":
 			_m2_leave_combat(e)
+		e["post_done_encounter"] = enc_id
 		return false
-	# 只有最近的一个执行者动手, 其余警戒/离开
-	for o in m2_npcs:
-		if o == e or bool(o.get("companion", false)):
+	if bool((defeat_encounter.get("handled", {}) as Dictionary).get(intent, false)):
+		e["post_done_encounter"] = enc_id
+		if f.state == "combat":
+			_m2_leave_combat(e)
+		return false # 该类行为本次已有人处理
+	# 只有名单内最近的一个执行者动手, 其余警戒/离开
+	for oid in defeat_encounter.get("eligible", []):
+		if str(oid) == str(e["id"]):
+			continue
+		var o := _m2_npc(str(oid))
+		if o.is_empty() or int(o.get("post_done_encounter", -1)) == enc_id:
 			continue
 		var of: Fighter = o["f"]
 		if of.state != "dead" and _post_combat_intent(o) == intent \
@@ -21209,30 +21690,55 @@ func _defeat_tick(e: Dictionary, dt: float) -> bool:
 	if f.state == "combat":
 		_m2_leave_combat(e)
 	e["post_state"] = intent
+	# 到达须合法接近: 一内一外隔墙不介入
+	if _grey_inside(f.global_position) != _grey_inside(player.global_position):
+		e["post_done_encounter"] = enc_id
+		e["post_state"] = ""
+		return false
 	var d := f.global_position.distance_to(player.global_position)
 	if d > 2.2:
+		if not _los_clear(f.global_position, player.global_position) and d > 6.0:
+			e["post_done_encounter"] = enc_id # 无视线不隔墙硬闯
+			e["post_state"] = ""
+			return false
 		_m2_go(e, _nav_nearest_free_point(NAV_GROUND, player.global_position), 2.6)
 		e["post_t"] = 0.0
 		return true
 	f.state = "idle"
 	f.face_towards(player.global_position, 1.0, 10.0)
 	e["post_t"] = float(e.get("post_t", 0.0)) + dt
+	var handled: Dictionary = defeat_encounter.get("handled", {})
 	match intent:
 		"rob":
 			if float(e["post_t"]) >= 2.5:
 				_rob_squad(e)
+				handled["rob"] = true
+				defeat_encounter["handled"] = handled
 				e["post_state"] = "leave"
+				e["post_done_encounter"] = enc_id
 				e["aggro"] = false
-				_m2_go(e, e["day_pos"], 3.0)
+				_m2_go(e, e["day_pos"], 3.0) # 抢完真正离开
 		"arrest":
 			if float(e["post_t"]) >= 3.0:
+				handled["arrest"] = true
+				defeat_encounter["handled"] = handled
+				e["post_done_encounter"] = enc_id
 				_arrest_player(e)
 				e["post_state"] = ""
 		"rescue":
-			if med_channel.is_empty() and _bandage_pool(e) + int(m1.bandage) > 0:
-				_start_bandage(str(e["id"]), "player")
-				_banner("%s赶来救援你" % str(e.get("name", "")))
+			if bool(m2b_player.get("stabilized", false)):
+				handled["rescue"] = true
+				defeat_encounter["handled"] = handled
+				e["post_done_encounter"] = enc_id
+				e["post_state"] = ""
+			elif med_channel.is_empty() and _bandage_pool(e) + int(m1.bandage) > 0:
+				if _start_bandage(str(e["id"]), "player"):
+					handled["rescue"] = true
+					defeat_encounter["handled"] = handled
+					e["post_done_encounter"] = enc_id
+					_banner("%s赶来救援你" % str(e.get("name", "")))
 			elif float(e["post_t"]) >= 6.0 and med_channel.is_empty():
+				e["post_done_encounter"] = enc_id
 				e["post_state"] = "leave"
 	return true
 
@@ -21283,7 +21789,7 @@ func _wound_text(c: Dictionary) -> String:
 	if str(c.get("carrying", "")) != "":
 		parts.append("正搬运队友: 负重+38 速度大降 不能攻击")
 	if f != null and float(c.get("downed_t", -1.0)) > 0.0 and f.state == "dead":
-		parts.append("昏迷倒地：%s（接近包扎3-5秒稳定伤势后低血醒；自醒只剩12%%且腿臂伤）" % _downed_text(c) if float(c.get("coma_t", -1.0)) > 0.0 else "重伤昏迷：不会自醒，包扎稳定后约12秒低血醒；90秒无救援死亡")
+		parts.append("昏迷倒地：%s（接近包扎3-5秒稳定伤势后低血醒；自醒只剩12%%且腿臂伤）" % _downed_text(c) if float(c.get("coma_t", -1.0)) > 0.0 else "重伤昏迷：不会自醒，包扎稳定后约12秒低血醒；%s无救援死亡" % _downed_text(c))
 	if bool(c.get("wound_leg", false)):
 		parts.append("腿伤：移动速度-22%（生命<45%时出现，恢复到70%以上解除）")
 	if bool(c.get("wound_arm", false)):
@@ -22530,6 +23036,9 @@ func _m2b_char_save(c: Dictionary) -> Dictionary:
 		"stabilized": bool(c.get("stabilized", false)),
 		"carrying": str(c.get("carrying", "")),
 		"carried_by": str(c.get("carried_by", "")),
+		"robbed_this_down": bool(c.get("robbed_this_down", false)),
+		"regen_t": float(c.get("regen_t", 0.0)),
+		"post_done_encounter": int(c.get("post_done_encounter", -1)),
 		"personality": _personality(c) if str(c.get("id", "")) != "player" else "",
 		"queue": (c.get("queue", []) as Array).duplicate(true)}
 
@@ -22556,6 +23065,10 @@ func _m2b_char_load(c: Dictionary, d: Dictionary) -> void:
 	c["stabilized"] = bool(d.get("stabilized", false))
 	c["carrying"] = str(d.get("carrying", ""))
 	c["carried_by"] = str(d.get("carried_by", ""))
+	c["carry_pending"] = ""
+	c["robbed_this_down"] = bool(d.get("robbed_this_down", false))
+	c["regen_t"] = float(d.get("regen_t", 0.0))
+	c["post_done_encounter"] = int(d.get("post_done_encounter", -1))
 	if str(d.get("personality", "")) != "":
 		c["personality"] = str(d["personality"])
 	c["post_state"] = ""
@@ -22570,7 +23083,7 @@ func _m2b_save_data() -> Dictionary:
 	return {"salt": m2b_salt, "uid_counter": m2b_uid_counter,
 		"player": _m2b_char_save(m2b_player), "npcs": npcs,
 		"sel": m2b_sel.duplicate(), "run_mode": m2b_run_mode,
-		"wanted": m2_wanted}
+		"wanted": m2_wanted, "defeat_seq": defeat_encounter_seq}
 
 ## 读档防复制: 全局 uid 去重 (背包/装备/商店只保留第一份),
 ## 装备引用校验, 词条数值钳制 (在 _m2b_item_stats 内), uid 计数器取最大。
@@ -22590,8 +23103,34 @@ func _m2b_load_data(d: Dictionary) -> void:
 		func(v: Variant) -> String: return str(v))
 	m2b_run_mode = bool(d.get("run_mode", true))
 	m2_wanted = bool(d.get("wanted", false))
+	defeat_encounter_seq = int(d.get("defeat_seq", defeat_encounter_seq))
+	defeat_encounter = {}
 	med_channel = {}
 	m2_pending_interact = {}
+	# 携带引用双向校验: 不一致/目标已醒/已死一律清除
+	var all_chars: Array = [m2b_player]
+	for e3 in m2_npcs:
+		all_chars.append(e3)
+	for c3 in all_chars:
+		var cid := str(c3.get("carrying", ""))
+		if cid == "":
+			continue
+		var carried := _m2b_char(cid)
+		var cf3 := _m2b_fighter_of(c3)
+		var tf3 := _m2b_fighter_of(carried) if not carried.is_empty() else null
+		if carried.is_empty() or str(carried.get("carried_by", "")) != str(c3.get("id", "")) \
+				or cf3 == null or tf3 == null or cf3.state == "dead" \
+				or tf3.state != "dead" or bool(carried.get("permadead", false)):
+			c3["carrying"] = ""
+			if not carried.is_empty() \
+					and str(carried.get("carried_by", "")) == str(c3.get("id", "")):
+				carried["carried_by"] = ""
+	for c4 in all_chars:
+		var by := str(c4.get("carried_by", ""))
+		if by != "":
+			var carrier := _m2b_char(by)
+			if carrier.is_empty() or str(carrier.get("carrying", "")) != str(c4.get("id", "")):
+				c4["carried_by"] = ""
 	# uid 去重 + 计数器校准
 	var seen := {}
 	var chars: Array = [m2b_player]
