@@ -18713,7 +18713,7 @@ func _greybox_demo(delta: float) -> void:
 	gb_t += maxf(delta, m2_real_dt)
 	var t := gb_t
 	gb_gif_t += maxf(delta, m2_real_dt)
-	if gb_phase >= 0 and gb_gif_t > 0.45 and gb_gif_i < 240:
+	if gb_phase >= 0 and "--greybox-gif" in OS.get_cmdline_user_args() and gb_gif_t > 0.45 and gb_gif_i < 240: # 默认不录帧, 防软件渲染超时误判
 		gb_gif_t = 0.0
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(capture_dir + "/greybox-gif-%03d.png" % gb_gif_i)
