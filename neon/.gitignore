@@ -1,0 +1,4 @@
+.godot/
+export/
+backup/
+*.muse-github-snapshot-sync.json

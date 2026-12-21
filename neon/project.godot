@@ -1,0 +1,28 @@
+; 《霓虹余烬》夜市样板 — Godot 4.8
+; 姐妹作独立工程，不覆盖《旷野余烬》主线
+
+config_version=5
+
+[application]
+
+config/name="霓虹余烬 · 夜市样板"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation="landscape"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+lights_and_shadows/directional_shadow/size=2048
+textures/default_filters/anisotropic_filtering_level=4
+environment/defaults/default_clear_color=Color(0.03, 0.04, 0.07, 1)
+environment/glow/enabled=true
