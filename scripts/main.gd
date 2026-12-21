@@ -33,17 +33,28 @@ var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var cam_target := Vector3.ZERO
-var cam_dist := 12.8 # 正式版固定45°正交(辐射1/2式), 此值只控制正交视高缩放
-var cam_dist_cur := 12.8
+var cam_dist := 9.6 # 正式版固定45°正交(辐射1/2式), 此值只控制正交视高缩放
+var cam_dist_cur := 9.6
 var cam_yaw := 0.0
 var touches := {} # index -> Vector2（双指捏合缩放）
 var pinch_prev := 0.0
 var pinching := false
 var touch_down_pos := Vector2.ZERO
 var touch_down_t := 0.0
+# M2V 镜头平移: WASD/鼠标拖动/单指拖动限幅平移 (角色周围 CAM_PAN_MAX 内,
+# 且不越地图边界); 短点=点击移动, 拖距超阈值=平移不触发移动;
+# 松手停留 2.5s 或角色移动/战斗时平移量平滑回正, 不迷失。固定45°正交不变。
+var cam_pan := Vector3.ZERO
+var cam_pan_last := -99.0
+var mouse_down_pos := Vector2.ZERO
+var mouse_down_t := 0.0
+var mouse_dragging := false
+var touch_panning := false
+const CAM_PAN_MAX := 9.0
+const CAM_PAN_DRAG_PX := 14.0
 const CAM_DIST_MIN := 7.0 # 正交最近视高约5.4m
 const CAM_DIST_MAX := 24.0 # 最远仍看得清人物与交战区
-var time_of_day := 0.80 # 19:12 赛博霓虹雨夜开局（昼夜循环保留, 夜里雨势最强）
+var time_of_day := 0.80 # 19:12 赛博科技夜晚开局（M2V 关雨, 昼夜循环保留）
 var tod_target := -1.0
 var elapsed := 0.0
 var demo := false
@@ -302,8 +313,8 @@ var carry_audit_tip_min := {} # weapon -> 收纳时刃尖/杆尾最低高度（�
 var carry_audit_draws := 0
 var carry_audit_sheathes := 0
 var cam_pitch_override := -1.0 # 非正式演示机位俯角覆盖（正式版恒45°正交）
-var rain_particles: CPUParticles3D # 赛博霓虹雨夜: 跟随镜头焦点的斜雨丝
-var rain_splash: CPUParticles3D # 地面溅水微粒
+var rain_particles: CPUParticles3D # M2V 关雨: 恒 null (保留变量供 demo 断言无雨)
+var rain_splash: CPUParticles3D # M2V 关雨: 恒 null
 var cam_focus_override := Vector3.INF # 演示相机焦点覆盖（手部特写贴拳）
 # 腿可见性/跑步审计（Hao 判腿消失/跑步坐姿后新增连续审计）
 var leg_audit_samples := 0
@@ -490,6 +501,8 @@ class Fighter:
 	var display_name := ""
 	var visual_root: Node3D # P0: 死亡倒地只转此视觉节点, Fighter 根永不俯仰/横滚
 	var ring_inst: MeshInstance3D # 脚环挂根节点, 死亡/重生保持贴地
+	var sel_ring: MeshInstance3D # M2V 选中光圈 (外圈, 仅选中队员显示)
+	var sel_ring_mat: StandardMaterial3D
 	var hips: Node3D
 	var torso: Node3D
 	var head: Node3D
@@ -755,7 +768,7 @@ func _pbr_mat(pbr_name: String, repeat := Vector2.ONE, tint := Color.WHITE,
 	m.albedo_color = tint
 	m.normal_enabled = true
 	m.normal_texture = load(base + "_normal.jpg")
-	m.normal_scale = 0.9
+	m.normal_scale = 1.2 # M2V 法线加强, 墙面/金属颗粒在夜灯下可读
 	m.roughness = 1.0
 	# ORM 无损 PNG: R=AO G=rough B=metal, 金属掩膜不再走 JPG (任务B)
 	var orm: Texture2D = load(base + "_orm.png")
@@ -869,7 +882,7 @@ func _ground_tex_quad(tex_name: String, size: Vector2, pos: Vector3,
 
 func _ground_pbr_quad(pbr_name: String, size: Vector2, pos: Vector3,
 		rot: Vector3, tint: Color) -> MeshInstance3D:
-	var repeat := Vector2(maxf(size.x / 3.2, 0.5), maxf(size.y / 3.2, 0.5))
+	var repeat := Vector2(maxf(size.x / 2.6, 0.5), maxf(size.y / 2.6, 0.5)) # M2V 细纹理
 	var inst := mi(_ground_fade_mesh(size, tint),
 		_ground_fade_mat(_pbr_mat(pbr_name, repeat, Color.WHITE)),
 		self, pos, rot, Vector3(size.x, size.y, 1))
@@ -1311,7 +1324,7 @@ func _ready() -> void:
 	m2m_demo = "--m2m-demo" in args
 	gate_demo = "--gate-demo" in args
 	hud_demo = "--hud-demo" in args
-	rain_demo = "--rain-demo" in args
+	rain_demo = "--rain-demo" in args or "--m2v-demo" in args # M2V 无雨夜+平移验收 (旧名兼容)
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
@@ -1344,8 +1357,6 @@ func _ready() -> void:
 	_build_audio()
 	_build_environment()
 	_build_town()
-	if formal:
-		_build_rain() # 雨夜粒子(正式版; 非正式小样保持原光照对照)
 	_nav_build() # Issue #1 分层 navmesh + 物理 raycast 碰撞体 (城镇建成后)
 	player = _make_fighter(true, "YH", Color(0.15, 0.23, 0.30), Color(0.16, 0.14, 0.12), COL.skin)
 	player.team = 0
@@ -1705,10 +1716,6 @@ func _apply_quality(q: int, announce: bool) -> void:
 				ember_particles.emitting = true
 			if fire_particles:
 				fire_particles.amount = 16
-	if rain_particles:
-		rain_particles.set_meta("base_amount", [380, 700, 950][quality])
-	if rain_splash:
-		rain_splash.set_meta("base_amount", [90, 170, 240][quality])
 	for nl in neon_lights:
 		(nl as OmniLight3D).visible = quality >= 1
 	env.glow_enabled = quality >= 1 # 霓虹辉光保留; 卡顿靠动态分辨率降缩放兜底
@@ -1808,35 +1815,35 @@ func _refresh_sun() -> void:
 	var day := clampf(elev * 2.2 + 0.25, 0.0, 1.0)
 	var dusk: float = clampf(1.0 - absf(elev) * 3.2, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.0)
 	var night := clampf(-elev * 3.0, 0.0, 1.0)
-	sun.light_energy = lerpf(0.95, 2.9, day) # 白天强方向光压惨白, 阴影面靠低环境拉开层次 # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
-	sun.light_color = Color(0.55, 0.68, 1.0).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
+	sun.light_energy = lerpf(1.05, 2.9, day) # 白天强方向光压惨白, 阴影面靠低环境拉开层次 # 强方向光+低环境=沉重体积感 # 夜里蓝调月光抬亮, 不死黑
+	sun.light_color = Color(0.62, 0.72, 0.96).lerp(Color(1.0, 0.74, 0.52), dusk).lerp(Color(1.0, 0.94, 0.84), day * (1.0 - dusk))
 	# Hao 追加: 夜晚偏蓝调不死黑 (天空/地平线/环境/雾全蓝移抬亮)
-	sky_mat.sky_top_color = Color(0.012, 0.028, 0.085).lerp(Color(0.10, 0.22, 0.30), day) # 雨夜深靛蓝天, 霓虹压过天光
+	sky_mat.sky_top_color = Color(0.016, 0.034, 0.085).lerp(Color(0.10, 0.22, 0.30), day) # 深蓝夜空, 霓虹点缀不压过建筑
 	sky_mat.sky_horizon_color = Color(0.075, 0.10, 0.20).lerp(Color(0.30, 0.38, 0.34), day).lerp(Color(0.55, 0.28, 0.30), dusk) # 地平线紫红霓虹雾
 	sky_mat.ground_bottom_color = Color(0.05, 0.07, 0.12).lerp(Color(0.30, 0.24, 0.18), day)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.18)
-	env.ambient_light_color = Color(0.45, 0.51, 0.71).lerp(Color(0.36, 0.44, 0.40), day).lerp(Color(0.58, 0.38, 0.42), dusk * 0.75)
-	env.ambient_light_energy = lerpf(1.95, 0.40, day) # 雨夜压环境光, 让招牌/水洼倒影成为光源感
+	env.ambient_light_color = Color(0.40, 0.48, 0.58) # 中性偏冷, 不再整屏蓝洗.lerp(Color(0.36, 0.44, 0.40), day).lerp(Color(0.58, 0.38, 0.42), dusk * 0.75)
+	env.ambient_light_energy = lerpf(1.62, 0.40, day) # 夜: 环境托底可读, 暖窗/灯管/串灯做光源感
 	if env.fog_enabled:
 		# 夜雾蓝调 HAZY: 密度略升+雾光增亮, 霓虹在雾里泛射而不是硬点
-		env.fog_light_color = Color(0.05, 0.09, 0.19).lerp(Color(0.26, 0.34, 0.32), day).lerp(Color(0.50, 0.27, 0.30), dusk)
-		env.fog_density = lerpf(0.0052, 0.0028, day) # 雨雾(正交机位远, 密度须低否则全屏压黑)
+		env.fog_light_color = Color(0.05, 0.09, 0.17).lerp(Color(0.26, 0.34, 0.32), day).lerp(Color(0.50, 0.27, 0.30), dusk)
+		env.fog_density = lerpf(0.0038, 0.0028, day) # 夜雾克制(正交机位远, 密度须低否则全屏压黑)
 		env.fog_light_energy = lerpf(1.05, 0.7, day)
 	# 夜晚辉光增强 (HAZY 泛射), 白天收回防糊
-	env.adjustment_brightness = lerpf(1.14, 0.94, day) # 雨夜不过曝, 黑位留给霓虹
-	env.adjustment_contrast = lerpf(1.08, 1.24, day)
-	env.adjustment_saturation = lerpf(0.97, 0.82, day) # 雨夜霓虹饱和拉满, 白天仍低饱和废土
-	env.glow_intensity = lerpf(0.85, 0.32, day)
-	env.glow_strength = lerpf(1.08, 0.60, day)
-	env.glow_bloom = lerpf(0.15, 0.08, day)
+	env.adjustment_brightness = lerpf(1.05, 0.94, day)
+	env.adjustment_contrast = lerpf(1.15, 1.24, day)
+	env.adjustment_saturation = lerpf(0.88, 0.82, day) # 夜里低饱和, 青/琥珀霓虹只点缀
+	env.glow_intensity = lerpf(0.50, 0.32, day)
+	env.glow_strength = lerpf(0.82, 0.60, day)
+	env.glow_bloom = lerpf(0.09, 0.08, day)
 	sun.shadow_opacity = lerpf(0.55, 0.92, day) # 白天影子压深, 光影到位
 	lamp_factor = clampf(night + dusk * 0.85, 0.0, 1.0)
 	for nl in neon_lights: # 霓虹动态灯随夜幕增亮, 白天近熄
 		var ol := nl as OmniLight3D
-		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.15 + 1.55 * lamp_factor) # 雨夜霓虹灯真照亮湿街
-	win_mat.emission_energy_multiplier = 0.15 + 3.1 * lamp_factor
+		ol.light_energy = float(ol.get_meta("base_energy", 0.5)) * (0.15 + 1.35 * lamp_factor) # 夜里真灯照亮立面/街道
+	win_mat.emission_energy_multiplier = 0.15 + 2.4 * lamp_factor
 	if mat_neon: # 霓虹描边/招牌夜里提亮过辉光阈值, HAZY 泛射
-		var nb := 0.85 + 1.55 * lamp_factor
+		var nb := 0.85 + 1.25 * lamp_factor
 		mat_neon.albedo_color = Color(nb, nb, nb)
 	for g in glow_sprites:
 		var sp := g["node"] as Sprite3D
@@ -1852,60 +1859,8 @@ func _refresh_sun() -> void:
 			clock_label.text = "%02d:%02d" % [mins / 60, mins % 60]
 
 
-## 赛博霓虹雨夜: 斜雨丝(CPU粒子, 世界坐标模拟跟随焦点)+地面溅水。
-## 数量随画质档, 密度随夜幕(lamp_factor); 白天细雨不抢废土低饱和。
-func _build_rain() -> void:
-	rain_particles = CPUParticles3D.new()
-	rain_particles.amount = 700
-	rain_particles.lifetime = 0.72
-	rain_particles.local_coords = false
-	rain_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	rain_particles.emission_box_extents = Vector3(19.0, 0.5, 17.0)
-	rain_particles.direction = Vector3(0.14, -1.0, 0.05) # 斜雨, 固定风向
-	rain_particles.spread = 1.5
-	rain_particles.gravity = Vector3.ZERO
-	rain_particles.initial_velocity_min = 17.0
-	rain_particles.initial_velocity_max = 21.0
-	rain_particles.scale_amount_min = 0.8
-	rain_particles.scale_amount_max = 1.25
-	var rm := BoxMesh.new()
-	rm.size = Vector3(0.012, 0.62, 0.012) # 雨丝: 细长条, 正交45°下可读不糊屏
-	var rmat := StandardMaterial3D.new()
-	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rmat.albedo_color = Color(0.62, 0.82, 1.0, 0.38) # 冷青雨丝吃霓虹雾色
-	rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	rm.material = rmat
-	rain_particles.mesh = rm
-	rain_particles.position = Vector3(0, 13.0, 24.0)
-	add_child(rain_particles)
-	rain_splash = CPUParticles3D.new()
-	rain_splash.amount = 170
-	rain_splash.lifetime = 0.38
-	rain_splash.local_coords = false
-	rain_splash.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	rain_splash.emission_box_extents = Vector3(17.0, 0.05, 15.0)
-	rain_splash.direction = Vector3(0, 1, 0)
-	rain_splash.spread = 38.0
-	rain_splash.gravity = Vector3(0, -5.5, 0)
-	rain_splash.initial_velocity_min = 0.7
-	rain_splash.initial_velocity_max = 1.5
-	rain_splash.scale_amount_min = 0.6
-	rain_splash.scale_amount_max = 1.1
-	var sm := SphereMesh.new()
-	sm.radius = 0.035
-	sm.height = 0.07
-	sm.radial_segments = 6
-	sm.rings = 3
-	var smat := StandardMaterial3D.new()
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.albedo_color = Color(0.75, 0.90, 1.0, 0.55)
-	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	sm.material = smat
-	rain_splash.mesh = sm
-	rain_splash.position = Vector3(0, 0.06, 24.0)
-	add_child(rain_splash)
+## M2V: 雨已完全关闭 (Hao 指令先不要下雨) — 无雨粒子/溅水/雨声,
+## 夜晚氛围靠深蓝夜空+暖窗+青/琥珀霓虹点缀+克制雾/辉光。
 
 # ---------------------------------------------------------------- 城镇（静态合批）
 func _ground_texture() -> ImageTexture:
@@ -1925,7 +1880,7 @@ func _ground_texture() -> ImageTexture:
 
 func _build_town() -> void:
 	# 地面
-	var gm := _pbr_mat("worn_asphalt", Vector2(17, 17), Color(1.02, 1.0, 1.04)) # 雨夜湿沥青提亮, 地面可读不死黑 # 蓝灰提亮, 夜里不死黑 # Issue #8 地面 PBR
+	var gm := _pbr_mat("worn_asphalt", Vector2(30, 30), Color(1.38, 1.22, 1.02)) # M2V 参考图: 暖棕灰沥青, 4m/tile 细纹理, 夜里可读不死黑
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(120, 120)
 	var ground_inst := mi(ground, gm, self, Vector3(0, 0, 0))
@@ -1942,9 +1897,9 @@ func _build_town() -> void:
 	# Hao 追加: 分区地面边缘渐隐柔化 (顶点 alpha), 尺寸略放大加宽交融带
 	if formal: # M2D灰盒: 主街6m南北+横街6m+城外路, 不再旧广场贴图
 		_ground_pbr_quad("worn_asphalt", Vector2(6.0, 72.0), Vector3(0, 0.025, -6.0),
-			Vector3(-PI / 2, 0, 0), Color(0.88, 0.87, 0.90))
+			Vector3(-PI / 2, 0, 0), Color(1.22, 1.10, 0.94))
 		_ground_pbr_quad("worn_asphalt", Vector2(46.0, 6.0), Vector3(0, 0.022, 5.0),
-			Vector3(-PI / 2, 0, PI / 2), Color(0.84, 0.83, 0.86))
+			Vector3(-PI / 2, 0, PI / 2), Color(1.18, 1.06, 0.90))
 	else:
 		_ground_pbr_quad("worn_asphalt", Vector2(11.0, 36.0), Vector3(0.4, 0.025, 0),
 			Vector3(-PI / 2, 0, 0), Color(0.88, 0.87, 0.90)) # 中央街道 PBR 平铺
@@ -1959,17 +1914,14 @@ func _build_town() -> void:
 			Vector3(-PI / 2, 0, 0.9), Color(0.95, 0.95, 0.98), Vector2(3, 2.3))
 	_ground_tex_quad("ground_sand.jpg", Vector2(80.0, 22.0) if formal else Vector2(38.0, 8.0), Vector3(0, 0.015, -37.0) if formal else Vector3(0, 0.015, -16.2),
 		Vector3(-PI / 2, 0, 0), Color(0.88, 0.82, 0.72), Vector2(16, 4) if formal else Vector2(8, 2)) # 城外荒野带
+	# M2V: 地面无霓虹铺满, 只保留招牌下三处微弱光池(酒馆青/市场琥珀/北门红)
 	var puddles := [[-2.2, 6.8, COL.neon_cyan], [3.4, -3.6, COL.neon_red], [-4.6, -2.4, COL.neon_amber], [5.8, 5.4, COL.neon_cyan]]
-	if formal: # 雨夜湿街: 主街/横街/市场/北门沿线拉长霓虹倒影(辐射式暗街+赛博招牌反光)
-		puddles += [[-1.8, 20.0, COL.neon_pink], [2.0, 15.5, COL.neon_cyan], [-2.4, 11.0, COL.neon_red],
-			[1.6, 2.0, COL.neon_amber], [-1.5, -6.5, COL.neon_cyan], [2.2, -12.0, COL.neon_pink],
-			[-2.0, -18.5, COL.neon_amber], [1.4, -23.5, COL.neon_red], [-7.5, 14.5, COL.neon_cyan],
-			[-8.0, 5.0, COL.neon_amber], [7.0, 5.2, COL.neon_pink], [9.5, -8.0, COL.neon_amber],
-			[-9.5, -8.0, COL.neon_cyan], [0.5, -30.0, COL.neon_red]]
+	if formal:
+		puddles = [[-2.0, 11.0, COL.neon_cyan], [-7.5, 5.0, COL.neon_amber], [0.5, -23.5, COL.neon_red]]
 	for pp in puddles:
 		_batch("pool").add(_unit_plane(), _xf(Vector3(pp[0], 0.06, pp[1]), Vector3.ZERO,
-			Vector3(1.05, 1, 2.0) if formal else Vector3(1.5, 1, 0.9)),
-			Color(pp[2].r, pp[2].g, pp[2].b, 0.15 if formal else 0.20)) # 水洼霓虹倒影
+			Vector3(0.8, 1, 1.4) if formal else Vector3(1.5, 1, 0.9)),
+			Color(pp[2].r, pp[2].g, pp[2].b, 0.05 if formal else 0.20)) # 微弱光池, 不铺满地面
 	# 远山与废墟（远景批，不投阴影）
 	var mount_c := Color(0.14, 0.16, 0.20)
 	for i in 7:
@@ -3148,8 +3100,8 @@ var buildings_grey := false
 var _grey_mat: StandardMaterial3D = null
 const B_PBR_CATS := ["concrete_layers", "concrete", "painted_metal", "rusty_metal",
 	"shutter_rust", "bare_steel", "wood", "fabric"]
-const B_METAL := {"rusty_metal": 0.9, "shutter_rust": 0.9, "bare_steel": 0.85,
-	"painted_metal": 0.9}
+const B_METAL := {"rusty_metal": 0.25, "shutter_rust": 0.25, "bare_steel": 0.35,
+	"painted_metal": 0.30} # M2V 夜里无环境反射, 高金属=死黑, 压低靠漫反射读纹理
 
 func _b_mats(palette: Dictionary) -> Dictionary:
 	var mats := {}
@@ -3162,11 +3114,19 @@ func _b_mats(palette: Dictionary) -> Dictionary:
 	var vc := mat_vc_tex.duplicate() as StandardMaterial3D
 	mats["vc"] = vc
 	mats["glass_dark"] = mat(Color(0.055, 0.085, 0.10), 0.16, 0.35)
-	mats["glass_warm"] = mat(Color(0.85, 0.48, 0.18), 0.35, 0.0, 0.85)
+	# M2V 参考图磨砂玻璃: 青灰微亮不死黑, 逐格顶点色做明暗差
+	var gf := mat(Color(0.32, 0.40, 0.41), 0.42, 0.15, 0.22)
+	gf.vertex_color_use_as_albedo = true
+	mats["glass_frost"] = gf
+	var gw := mat(Color(0.68, 0.42, 0.22), 0.35, 0.0, 0.30) # 暖窗克制, 不过曝
+	gw.vertex_color_use_as_albedo = true # 暖窗逐格明暗
+	mats["glass_warm"] = gw
 	mats["glass_cyan"] = mat(Color(0.10, 0.42, 0.48), 0.22, 0.1, 0.70)
-	mats["neon_cyan"] = mat(COL.neon_cyan, 0.3, 0.0, 2.0)
-	mats["neon_orange"] = mat(Color(1.0, 0.45, 0.12), 0.3, 0.0, 2.0)
-	mats["neon_red"] = mat(COL.neon_red, 0.3, 0.0, 1.8)
+	mats["neon_cyan"] = mat(Color(0.35, 0.85, 0.92), 0.3, 0.0, 1.7) # 青霓虹克制, 不荧光
+	mats["neon_orange"] = mat(Color(1.0, 0.50, 0.16), 0.3, 0.0, 1.7)
+	mats["neon_red"] = mat(Color(0.92, 0.22, 0.24), 0.3, 0.0, 1.6)
+	mats["neon_pink"] = mat(Color(0.92, 0.36, 0.52), 0.3, 0.0, 1.5)
+	mats["tube_white"] = mat(Color(0.90, 0.97, 1.0), 0.3, 0.0, 1.9) # 参考图檐下白荧光灯管
 	mats["lamp_warm"] = mat(Color(1.0, 0.72, 0.38), 0.4, 0.0, 1.6)
 	return mats
 
@@ -3183,8 +3143,11 @@ func _b_merger(b: Dictionary, cat: String) -> Merger:
 		ms[cat] = Merger.new()
 	return ms[cat]
 
+const B_UV_TILE := {"concrete_layers": 2.6, "concrete": 2.2,
+	"painted_metal": 1.9, "rusty_metal": 2.0, "shutter_rust": 1.5,
+	"bare_steel": 1.6, "wood": 2.4, "fabric": 1.8} # M2V 世界尺度细纹理 (m/tile)
 func _b_uv(cat: String) -> float:
-	return 3.2 if cat in B_PBR_CATS else 0.0
+	return float(B_UV_TILE.get(cat, 0.0))
 
 func _bx(b: Dictionary, cat: String, size: Vector3, pos: Vector3,
 		color := Color.WHITE, rot := Vector3.ZERO) -> void:
@@ -4162,6 +4125,171 @@ func _grey_group(b: Dictionary, gname: String) -> Dictionary:
 		"pos": b["pos"], "yaw": b["yaw"], "mats": mats,
 		"mergers": {}, "labels": []}
 
+## 参考图立面 (Hao 2026-12-21): 青灰混凝土二层+格栅阳台走道+右侧外楼梯+
+## 锈红卷帘门+暖串灯+桌凳+屋顶栏杆+檐下灯管。只做立面几何/PBR贴图,
+## 不改室内/碰撞门洞/48招; 全部随 front 墙组, 进屋隐藏朝镜头墙时一并隐藏。
+func _ref_facade(b: Dictionary, front: Dictionary, keep: Dictionary,
+		hx: float, hz: float, h: float, wall_c: Color) -> void:
+	# M2V 精细化 (对参考图): 青灰混凝土分格缝/墙基潮带/转角磨边/窗下锈渍,
+	# 磨砂玻璃逐格明暗+深框窗台, 白荧光灯管+灯罩, 格栅阳台受光钢条,
+	# 卷帘横条+侧轨, 外楼梯踏步包边+斜梁+支柱, 屋顶女儿墙/通风箱/栏杆双横杆,
+	# 墙面线管/接线盒/空调外机。全并入既有材质批, 零新增 draw call;
+	# 全部随 front 墙组, 进屋隐藏朝镜头墙时一并隐藏 (碰撞/门洞不变)。
+	var upper_c := wall_c.lightened(0.10)
+	var steel := Color(0.34, 0.38, 0.39)
+	var steel_hi := Color(0.74, 0.80, 0.80) # 受光钢条 (参考图阳台格栅亮面)
+	var seam_c := Color(0.16, 0.19, 0.18)
+	# 二层墙体 (立面壳, 屋顶在 h 处切除时不露室内)
+	_bx(front, "concrete_layers", Vector3(hx * 2, 2.9, 0.3), Vector3(0, h + 1.45, hz), upper_c)
+	for sx in [-1.0, 1.0]:
+		_bx(front, "concrete_layers", Vector3(0.3, 2.9, hz * 2), Vector3(sx * hx, h + 1.45, 0), upper_c.darkened(0.08))
+	_bx(front, "concrete", Vector3(hx * 2 + 0.5, 0.22, hz * 2 + 0.5), Vector3(0, h + 3.0, 0), Color(0.40, 0.44, 0.42)) # 屋顶板
+	# 屋顶面分格缝 + 女儿墙压顶 + 通风箱/排气管 (参考图屋顶)
+	for gx in range(-2, 3):
+		_bx(front, "vc", Vector3(0.05, 0.03, hz * 2 + 0.3), Vector3(gx * 2.4, h + 3.12, 0), seam_c)
+	_bx(front, "concrete", Vector3(hx * 2 + 0.56, 0.10, 0.34), Vector3(0, h + 3.16, hz + 0.14), Color(0.55, 0.58, 0.55))
+	_bx(front, "painted_metal", Vector3(1.5, 0.85, 1.1), Vector3(3.9, h + 3.52, -2.4), Color(0.62, 0.68, 0.64))
+	_bcyl(front, "rusty_metal", 0.16, 0.85, Vector3(-4.2, h + 3.5, -1.8), Color(0.80, 0.76, 0.72), Vector3.ZERO, 10)
+	_bcyl(front, "bare_steel", 0.05, 1.5, Vector3(-5.2, h + 3.85, 2.6), steel, Vector3.ZERO, 6) # 天线杆
+	# 立面分格缝: 竖缝每 2m + 楼层横缝 + 墙基潮湿带 + 转角磨边亮线
+	for i in 7:
+		var vx := -hx + i * (hx * 2.0 / 6.0)
+		_bx(front, "vc", Vector3(0.045, 2.9, 0.03), Vector3(vx, h + 1.45, hz + 0.16), seam_c)
+		_bx(front, "vc", Vector3(0.045, h, 0.03), Vector3(vx, h * 0.5, hz + 0.16), seam_c.darkened(0.1))
+	_bx(front, "vc", Vector3(hx * 2, 0.05, 0.03), Vector3(0, h + 0.06, hz + 0.16), seam_c)
+	_bx(front, "vc", Vector3(hx * 2, 0.62, 0.04), Vector3(0, 0.31, hz + 0.16), Color(0.17, 0.20, 0.17)) # 墙基潮带
+	for sx in [-1.0, 1.0]:
+		_bx(front, "concrete", Vector3(0.14, h + 2.9, 0.14), Vector3(sx * (hx + 0.02), (h + 2.9) * 0.5, hz + 0.02),
+			Color(0.62, 0.66, 0.62)) # 转角磨边
+	# 二层窗: 深框+磨砂玻璃四格明暗差+十字框+窗台/楣+窗下锈渍+白荧光灯管
+	for wx in [-3.9, 0.0, 3.9]:
+		_bx(front, "bare_steel", Vector3(1.86, 1.66, 0.12), Vector3(wx, h + 1.55, hz + 0.17), steel.darkened(0.15))
+		for qx in [-0.41, 0.41]:
+			for qy in [-0.36, 0.36]:
+				var shade := 0.82 + 0.30 * absf(sin(wx * 1.7 + qx * 3.1 + qy * 5.3))
+				_bx(front, "glass_frost", Vector3(0.78, 0.68, 0.05),
+					Vector3(wx + qx, h + 1.55 + qy, hz + 0.24),
+					Color(shade, shade * 1.04, shade * 1.02))
+		_bx(front, "bare_steel", Vector3(0.07, 1.44, 0.06), Vector3(wx, h + 1.55, hz + 0.28), steel)
+		_bx(front, "bare_steel", Vector3(1.64, 0.07, 0.06), Vector3(wx, h + 1.55, hz + 0.28), steel)
+		_bx(front, "concrete", Vector3(2.0, 0.09, 0.34), Vector3(wx, h + 0.68, hz + 0.24), Color(0.60, 0.63, 0.60)) # 窗台
+		_bx(front, "vc", Vector3(0.34, 0.55, 0.025), Vector3(wx - 0.45, h + 0.36, hz + 0.16),
+			Color(0.24, 0.19, 0.15)) # 窗下锈渍
+		_bx(front, "vc", Vector3(0.16, 0.38, 0.025), Vector3(wx + 0.52, h + 0.44, hz + 0.16),
+			Color(0.20, 0.20, 0.17))
+		# 檐下白荧光灯管: 灯罩槽+灯管+端座 (参考图, 非青霓虹)
+		_bx(front, "bare_steel", Vector3(1.9, 0.07, 0.16), Vector3(wx, h + 2.66, hz + 0.30), steel.darkened(0.1))
+		_bx(front, "tube_white", Vector3(1.72, 0.055, 0.055), Vector3(wx, h + 2.60, hz + 0.34), Color.WHITE)
+		for ex in [-0.88, 0.88]:
+			_bx(front, "vc", Vector3(0.09, 0.10, 0.10), Vector3(wx + ex, h + 2.62, hz + 0.32), Color(0.12, 0.12, 0.13))
+	for sx in [-1.0, 1.0]: # 侧墙二层窗 (参考图右侧面): 磨砂四格+十字框+灯管
+		for wz in [-2.2, 1.8]:
+			_bx(front, "bare_steel", Vector3(0.12, 1.56, 1.66), Vector3(sx * (hx + 0.17), h + 1.55, wz), steel.darkened(0.15))
+			for qz in [-0.41, 0.41]:
+				for qy in [-0.34, 0.34]:
+					var shade2 := 0.78 + 0.28 * absf(cos(wz * 2.3 + qz * 4.0 + qy * 3.0))
+					_bx(front, "glass_frost", Vector3(0.05, 0.64, 0.78),
+						Vector3(sx * (hx + 0.24), h + 1.55 + qy, wz + qz),
+						Color(shade2, shade2 * 1.04, shade2 * 1.02))
+			_bx(front, "bare_steel", Vector3(0.06, 1.36, 0.07), Vector3(sx * (hx + 0.28), h + 1.55, wz), steel)
+			_bx(front, "bare_steel", Vector3(0.06, 0.07, 1.44), Vector3(sx * (hx + 0.28), h + 1.55, wz), steel)
+			_bx(front, "tube_white", Vector3(0.055, 0.055, 1.6), Vector3(sx * (hx + 0.34), h + 2.60, wz), Color.WHITE)
+	# 格栅阳台走道: 密排受光钢条+纵梁+边梁锈边+栏杆+斜撑
+	var by := h - 0.05
+	for i in 45:
+		_bx(front, "bare_steel", Vector3(0.085, 0.05, 1.45), Vector3(-5.85 + i * 0.266, by, hz + 0.85),
+			steel_hi if i % 2 == 0 else steel_hi.darkened(0.16))
+	for lz in [hz + 0.30, hz + 0.85, hz + 1.40]:
+		_bx(front, "bare_steel", Vector3(hx * 2, 0.07, 0.09), Vector3(0, by - 0.06, lz), steel)
+	_bx(front, "bare_steel", Vector3(hx * 2, 0.17, 0.10), Vector3(0, by - 0.07, hz + 1.58), steel)
+	_bx(front, "rusty_metal", Vector3(hx * 2, 0.05, 0.05), Vector3(0, by - 0.17, hz + 1.58), Color(0.72, 0.50, 0.40))
+	for i in 15:
+		_bx(front, "bare_steel", Vector3(0.045, 0.95, 0.045), Vector3(-5.85 + i * 0.836, by + 0.48, hz + 1.56), steel_hi.darkened(0.1))
+	_bpipe(front, Vector3(-5.9, by + 0.95, hz + 1.56), Vector3(5.9, by + 0.95, hz + 1.56), 0.034, "bare_steel", steel_hi)
+	_bpipe(front, Vector3(-5.9, by + 0.52, hz + 1.56), Vector3(5.9, by + 0.52, hz + 1.56), 0.022, "bare_steel", steel)
+	for i in 7:
+		_bpipe(front, Vector3(-5.4 + i * 1.8, by - 0.88, hz + 0.1), Vector3(-5.4 + i * 1.8, by - 0.06, hz + 1.5), 0.038, "bare_steel", steel)
+	# 右侧外楼梯: 踏步+包边亮线+斜梁+支柱+双侧扶手 (参考图右下楼梯)
+	for i in 13:
+		var t := float(i) / 12.0
+		var sy := 0.18 + t * (by - 0.18)
+		var sz := hz + 4.6 - t * 3.0
+		_bx(front, "concrete", Vector3(1.15, 0.09, 0.34), Vector3(4.9, sy, sz), Color(0.66, 0.63, 0.57))
+		_bx(front, "bare_steel", Vector3(1.15, 0.035, 0.05), Vector3(4.9, sy + 0.03, sz + 0.16), steel_hi.darkened(0.2))
+	var stair_ang := atan2(by - 0.18, 3.0)
+	for sx in [4.36, 5.44]: # 斜梁
+		_bx(front, "rusty_metal", Vector3(0.08, 0.26, 4.35), Vector3(sx, by * 0.5 - 0.05, hz + 3.1),
+			Color(0.66, 0.50, 0.42), Vector3(stair_ang, 0, 0))
+	for pz in [hz + 4.45, hz + 3.1]: # 支柱落地
+		var ph: float = by * (hz + 4.6 - pz) / 3.0
+		for sx in [4.42, 5.38]:
+			_bx(front, "bare_steel", Vector3(0.09, ph, 0.09), Vector3(sx, ph * 0.5, pz), steel)
+	for sx in [4.32, 5.48]:
+		_bpipe(front, Vector3(sx, 0.98, hz + 4.78), Vector3(sx, by + 0.92, hz + 1.6), 0.033, "bare_steel", steel_hi.darkened(0.12))
+		_bpipe(front, Vector3(sx, 0.55, hz + 4.72), Vector3(sx, by + 0.48, hz + 1.66), 0.02, "bare_steel", steel)
+		for i in 5:
+			var t2 := float(i) / 4.0
+			_bpipe(front, Vector3(sx, 0.2 + t2 * (by - 0.2), hz + 4.6 - t2 * 3.0),
+				Vector3(sx, 0.98 + t2 * (by - 0.06), hz + 4.74 - t2 * 3.08), 0.023, "bare_steel", steel)
+	_b_solid(b, Vector3(4.9, 0, hz + 3.1), Vector2(0.62, 1.65), 0, 1.2)
+	# 一层锈红卷帘门: 横条几何+侧轨+卷筒+底梁把手 (参考图)
+	for dx in [-3.9, 3.9]:
+		_bx(front, "shutter_rust", Vector3(1.45, 2.35, 0.09), Vector3(dx, 1.18, hz + 0.19), Color(0.78, 0.52, 0.42))
+		for i in 12:
+			_bx(front, "rusty_metal", Vector3(1.45, 0.045, 0.04),
+				Vector3(dx, 0.16 + i * 0.19, hz + 0.25),
+				Color(0.52, 0.32, 0.26) if i % 2 == 0 else Color(0.62, 0.40, 0.32))
+		for sx in [-1.0, 1.0]:
+			_bx(front, "bare_steel", Vector3(0.10, 2.45, 0.14), Vector3(dx + sx * 0.78, 1.22, hz + 0.20), steel.darkened(0.1))
+		_bcyl(front, "rusty_metal", 0.15, 1.62, Vector3(dx, 2.52, hz + 0.22), Color(0.70, 0.50, 0.42), Vector3(0, 0, PI / 2), 12)
+		_bx(front, "bare_steel", Vector3(1.5, 0.12, 0.08), Vector3(dx, 0.10, hz + 0.26), steel)
+		_bx(front, "bare_steel", Vector3(0.34, 0.05, 0.05), Vector3(dx, 0.42, hz + 0.30), steel_hi)
+	# 墙面线管/接线盒/空调外机 (赛博科技生活细节)
+	_bpipe(front, Vector3(-5.55, 0.1, hz + 0.24), Vector3(-5.55, h + 2.7, hz + 0.24), 0.035, "bare_steel", steel.darkened(0.2))
+	_bpipe(front, Vector3(1.95, 0.1, hz + 0.22), Vector3(1.95, h - 0.1, hz + 0.22), 0.028, "rusty_metal", Color(0.60, 0.46, 0.38))
+	_bx(front, "painted_metal", Vector3(0.34, 0.46, 0.14), Vector3(-5.55, 1.65, hz + 0.24), Color(0.66, 0.72, 0.68))
+	_bx(front, "neon_cyan", Vector3(0.07, 0.07, 0.04), Vector3(-5.55, 1.78, hz + 0.33), Color.WHITE) # 接线盒指示灯
+	_b_ac(front, Vector3(-1.95, h + 0.55, hz + 0.32))
+	_b_ac(front, Vector3(5.35, 2.15, hz + 0.32))
+	# 屋顶栏杆双横杆
+	for i in 15:
+		_bx(front, "bare_steel", Vector3(0.045, 0.8, 0.045), Vector3(-5.85 + i * 0.836, h + 3.5, hz + 0.1), steel)
+	_bpipe(front, Vector3(-5.9, h + 3.9, hz + 0.1), Vector3(5.9, h + 3.9, hz + 0.1), 0.03, "bare_steel", steel_hi.darkened(0.15))
+	_bpipe(front, Vector3(-5.9, h + 3.52, hz + 0.1), Vector3(5.9, h + 3.52, hz + 0.1), 0.02, "bare_steel", steel)
+	# 暖串灯: 左侧灯杆斜拉至立面, 下垂灯泡+灯座 (参考图)
+	_bcyl(keep, "bare_steel", 0.05, 3.1, Vector3(-5.7, 1.55, hz + 3.6), steel, Vector3.ZERO, 8)
+	_bcyl(keep, "concrete", 0.16, 0.22, Vector3(-5.7, 0.11, hz + 3.6), Color(0.5, 0.52, 0.5), Vector3.ZERO, 10)
+	var a := Vector3(-5.7, 3.05, hz + 3.6)
+	var c := Vector3(2.6, 2.75, hz + 0.25)
+	var prev := a
+	for i in range(1, 12):
+		var t3 := float(i) / 11.0
+		var p := a.lerp(c, t3) - Vector3(0, sin(t3 * PI) * 0.38, 0)
+		_bpipe(keep, prev, p, 0.012, "vc", Color(0.08, 0.08, 0.09))
+		if i < 11:
+			_bcyl(keep, "vc", 0.028, 0.07, p - Vector3(0, 0.035, 0), Color(0.10, 0.10, 0.11), Vector3.ZERO, 6)
+			_bsph(keep, "lamp_warm", 0.068, p - Vector3(0, 0.13, 0), Color(1.0, 0.80, 0.55), Vector3.ONE, 8)
+		prev = p
+	# 门前桌凳 (参考图左下): 木面分板缝+钢腿
+	for i in 4:
+		_bx(keep, "wood", Vector3(1.9, 0.07, 0.23), Vector3(-3.6, 0.78, hz + 2.52 + i * 0.255),
+			Color(0.84, 0.74, 0.60) if i % 2 == 0 else Color(0.76, 0.66, 0.53))
+	for lx in [-4.4, -2.8]:
+		for lz in [hz + 2.55, hz + 3.25]:
+			_bx(keep, "bare_steel", Vector3(0.07, 0.78, 0.07), Vector3(lx, 0.39, lz), steel)
+	for bz in [hz + 2.05, hz + 3.75]:
+		_bx(keep, "wood", Vector3(1.7, 0.07, 0.34), Vector3(-3.6, 0.46, bz), Color(0.78, 0.68, 0.55))
+		for lx in [-4.3, -2.9]:
+			_bx(keep, "bare_steel", Vector3(0.06, 0.46, 0.30), Vector3(lx, 0.23, bz), steel)
+	_b_solid(b, Vector3(-3.6, 0, hz + 2.9), Vector2(1.0, 0.95), 0, 0.85)
+	# 立面真灯 (M2V): 檐下冷白洗墙 + 串灯暖光池, 夜里照亮格栅/墙面/桌凳
+	var basis := Basis(Vector3.UP, float(b["yaw"]))
+	_neon_light((b["pos"] as Vector3) + basis * Vector3(0, h + 1.6, hz + 2.6),
+		Color(0.72, 0.88, 0.92), 0.42)
+	_neon_light((b["pos"] as Vector3) + basis * Vector3(-2.6, 2.5, hz + 3.4),
+		Color(1.0, 0.72, 0.42), 0.28)
+
+
 func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 		neon: Color, wall_c: Color, kind: String) -> void:
 	var hx := 6.0
@@ -4186,33 +4314,46 @@ func _grey_building(id: String, center: Vector3, yaw: float, sign_text: String,
 		for gx in range(-2, 3):
 			_bx(keep, "vc", Vector3(0.05, 0.02, hz * 2 - 0.5), Vector3(gx * 2.2, 0.17, 0), Color(0.38, 0.52, 0.52))
 	# 后墙/侧墙 (真墙+碰撞同源) + 内衬板(随墙隐藏, 不悬空)
-	_bx(walls["back"], "concrete", Vector3(hx * 2, h, 0.3), Vector3(0, h / 2, -hz), wall_c)
+	_bx(walls["back"], "concrete_layers", Vector3(hx * 2, h, 0.3), Vector3(0, h / 2, -hz), wall_c)
 	_bx(walls["back"], "wood" if kind == "tavern" else "vc", Vector3(hx * 2 - 0.4, h - 0.5, 0.06), Vector3(0, h / 2, -hz + 0.19), lining_c)
 	_b_solid(b, Vector3(0, 0, -hz), Vector2(hx, 0.18), 0, h)
 	for sx in [-1.0, 1.0]:
 		var wn := "left" if sx < 0.0 else "right"
-		_bx(walls[wn], "concrete", Vector3(0.3, h, hz * 2), Vector3(sx * hx, h / 2, 0), wall_c.darkened(0.06))
+		_bx(walls[wn], "concrete_layers", Vector3(0.3, h, hz * 2), Vector3(sx * hx, h / 2, 0), wall_c.darkened(0.06))
 		_bx(walls[wn], "wood" if kind == "tavern" else "vc", Vector3(0.06, h - 0.5, hz * 2 - 0.4), Vector3(sx * (hx - 0.19), h / 2, 0), lining_c.darkened(0.05))
 		_b_solid(b, Vector3(sx * hx, 0, 0), Vector2(0.18, hz), 0, h)
 	# 前墙: 门洞净宽1.8m居中, 两侧墙段+门楣+窗+招牌同组
 	for seg in [[-hx, -0.9], [0.9, hx]]:
 		var w := float(seg[1]) - float(seg[0])
 		var cx := (float(seg[0]) + float(seg[1])) * 0.5
-		_bx(walls["front"], "concrete", Vector3(w, h, 0.3), Vector3(cx, h / 2, hz), wall_c)
+		_bx(walls["front"], "concrete_layers", Vector3(w, h, 0.3), Vector3(cx, h / 2, hz), wall_c)
 		_bx(walls["front"], "wood" if kind == "tavern" else "vc", Vector3(w - 0.2, h - 0.5, 0.06), Vector3(cx, h / 2, hz - 0.19), lining_c)
 		_b_solid(b, Vector3(cx, 0, hz), Vector2(w * 0.5, 0.18), 0, h)
 		for wx in [cx - w * 0.22, cx + w * 0.22]:
-			_bx(walls["front"], "vc", Vector3(1.15, 1.25, 0.08), Vector3(wx, 1.85, hz + 0.17), Color(0.10, 0.12, 0.14))
-			_bx(walls["front"], "neon_cyan", Vector3(0.95, 1.05, 0.04), Vector3(wx, 1.85, hz + 0.22), Color(0.55, 0.75, 0.80))
-	_bx(walls["front"], "concrete", Vector3(1.8, h - 2.4, 0.3), Vector3(0, 2.4 + (h - 2.4) / 2, hz), wall_c)
+			# M2V 一层窗: 深框+暖/冷磨砂四格+十字框+窗台 (酒馆/居民楼暖窗, 诊所冷青)
+			var gcat := "glass_frost" if kind == "clinic" else "glass_warm"
+			_bx(walls["front"], "bare_steel", Vector3(1.18, 1.30, 0.10), Vector3(wx, 1.85, hz + 0.17), Color(0.26, 0.29, 0.29))
+			for qx in [-0.26, 0.26]:
+				for qy in [-0.29, 0.29]:
+					var sh := 0.80 + 0.32 * absf(sin(wx * 2.1 + qx * 4.0 + qy * 6.0))
+					_bx(walls["front"], gcat, Vector3(0.48, 0.54, 0.04),
+						Vector3(wx + qx, 1.85 + qy, hz + 0.23),
+						Color(sh, sh * 0.92, sh * 0.80) if gcat == "glass_warm" else Color(sh * 0.85, sh, sh))
+			_bx(walls["front"], "bare_steel", Vector3(0.06, 1.14, 0.05), Vector3(wx, 1.85, hz + 0.26), Color(0.34, 0.37, 0.37))
+			_bx(walls["front"], "bare_steel", Vector3(1.02, 0.06, 0.05), Vector3(wx, 1.85, hz + 0.26), Color(0.34, 0.37, 0.37))
+			_bx(walls["front"], "concrete", Vector3(1.34, 0.08, 0.30), Vector3(wx, 1.16, hz + 0.22), Color(0.58, 0.60, 0.57))
+	_bx(walls["front"], "concrete_layers", Vector3(1.8, h - 2.4, 0.3), Vector3(0, 2.4 + (h - 2.4) / 2, hz), wall_c)
 	_b_solid(b, Vector3(0, 0, hz), Vector2(0.9, 0.18), 2.4, h)
 	for sx in [-1.0, 1.0]:
 		_bx(walls["front"], "wood", Vector3(0.14, 2.4, 0.36), Vector3(sx * 0.97, 1.2, hz), Color(0.9, 0.85, 0.8))
+	_bx(walls["front"], "wood", Vector3(2.1, 0.14, 0.40), Vector3(0, 2.47, hz), Color(0.85, 0.80, 0.74)) # 门楣
+	_bx(walls["front"], "concrete", Vector3(2.3, 0.13, 0.85), Vector3(0, 0.065, hz + 0.42), Color(0.56, 0.58, 0.55)) # 门槛台阶
 	_bx(walls["front"], "wood", Vector3(0.85, 2.25, 0.07), Vector3(1.35, 1.13, hz - 0.25), Color(0.8, 0.75, 0.7), Vector3(0, 0.5, 0))
-	_b_sign(walls["front"], sign_text, Vector3(0, 3.05, hz + 0.28), 3.4, 0.62, neon, "neon_cyan")
-	for sx2 in [-1.0, 1.0]: # 雨夜竖霓虹管: 招牌朝街侧面不可见时, 街口仍有霓虹轮廓
-		_bx(walls["front"], "neon_cyan", Vector3(0.09, h - 0.35, 0.09),
-			Vector3(sx2 * (hx - 0.18), h / 2, hz + 0.24), neon)
+	_bsph(walls["front"], "lamp_warm", 0.075, Vector3(1.25, 2.62, hz + 0.30), Color(1.0, 0.80, 0.55), Vector3.ONE, 8) # 门灯
+	_bx(walls["front"], "bare_steel", Vector3(0.05, 0.05, 0.30), Vector3(1.25, 2.72, hz + 0.16), Color(0.32, 0.35, 0.35))
+	var sign_cat := "neon_orange" if kind == "tavern" else ("neon_cyan" if kind == "clinic" else "neon_pink")
+	_b_sign(walls["front"], sign_text, Vector3(0, 3.05, hz + 0.28), 3.4, 0.62, neon, sign_cat)
+	_ref_facade(b, walls["front"], keep, hx, hz, h, wall_c) # 参考图立面: 二层/格栅阳台/外楼梯/锈门/串灯
 	# 室内家具(keep, 永不透明): 服务柜台靠后墙, 中部宽走道
 	if kind in ["tavern", "clinic"]:
 		_bx(keep, "wood", Vector3(7.2, 1.08, 0.8), Vector3(0, 0.54, -hz + 1.35), Color(0.9, 0.85, 0.8))
@@ -4323,9 +4464,37 @@ func _grey_update() -> void:
 func _build_formal_settlement() -> void:
 	grey_buildings.clear()
 	# 三栋正式建筑 12x9m, 门朝主街(6m宽), 支巷>=3m
-	_grey_building("tavern", Vector3(13, 0, -8), -PI / 2, "酒馆", COL.neon_amber, Color(0.55, 0.48, 0.40), "tavern")
-	_grey_building("clinic", Vector3(-13, 0, -8), PI / 2, "义体诊所", COL.neon_cyan, Color(0.48, 0.52, 0.52), "clinic")
-	_grey_building("home", Vector3(13, 0, 14), -PI / 2, "居民楼", COL.neon_pink, Color(0.52, 0.46, 0.42), "home")
+	_grey_building("tavern", Vector3(13, 0, -8), -PI / 2, "酒馆", COL.neon_amber, Color(0.60, 0.70, 0.64), "tavern")
+	_grey_building("clinic", Vector3(-13, 0, -8), PI / 2, "义体诊所", COL.neon_cyan, Color(0.56, 0.66, 0.62), "clinic")
+	_grey_building("home", Vector3(13, 0, 14), -PI / 2, "居民楼", COL.neon_pink, Color(0.58, 0.66, 0.60), "home")
+	# M2V 参考图街道细节: 磨损车道虚线+路缘石+碎石散布 (确定性伪随机, 不耗 rng,
+	# 全并入 vc/scatter 批零新增 draw call; 贴边不堵路不改碰撞)
+	for i in 16:
+		var dz := -24.0 + i * 3.8
+		_add_box(_batch("vc"), Vector3(0.15, 0.02, 1.7), Vector3(0, 0.045, dz),
+			Color(0.44, 0.40, 0.30) if i % 3 != 2 else Color(0.32, 0.30, 0.24))
+	for i in 12:
+		var dx := -20.0 + i * 3.8
+		_add_box(_batch("vc"), Vector3(1.7, 0.02, 0.15), Vector3(dx, 0.042, 5.0),
+			Color(0.42, 0.38, 0.29) if i % 3 != 1 else Color(0.31, 0.29, 0.23))
+	for sx2 in [-3.15, 3.15]: # 主街路缘石 (分段, 门前留口)
+		for i in 18:
+			var kz := -25.0 + i * 3.4
+			if absf(kz + 8.0) < 1.8 or absf(kz - 14.0) < 1.8:
+				continue
+			_add_box(_batch("vc"), Vector3(0.26, 0.09, 3.2), Vector3(sx2, 0.045, kz),
+				Color(0.21, 0.22, 0.20))
+	for i in 64: # 碎石/瓦砾: 街边与建筑前沿
+		var h1 := absf(sin(float(i) * 12.9898) * 43758.5453)
+		var h2 := absf(sin(float(i) * 78.233) * 12543.123)
+		var rx := -7.5 + fmod(h1, 15.0)
+		var rz := -22.0 + fmod(h2, 52.0)
+		if absf(rx) < 2.6 and i % 2 == 0:
+			rx += signf(rx + 0.01) * 2.8
+		var rs := 0.05 + fmod(h1 * 0.37, 0.11)
+		_add_sphere(_batch("scatter"), rs, Vector3(rx, rs * 0.35, rz),
+			Color(0.34, 0.32, 0.29).darkened(fmod(h2, 0.25)), 7,
+			Vector3(0, h1, 0), Vector3(1.25, 0.55, 1.0))
 	# 市场西南: 两摊朝主街, 摊间3m巷
 	_stall(Vector3(-9.5, 0, 11), PI / 2, COL.neon_red, "黑市")
 	_stall(Vector3(-9.5, 0, 18), PI / 2, COL.neon_cyan, "补给")
@@ -5712,6 +5881,21 @@ func _make_fighter(is_p: bool, nm: String, coat: Color, hair_c: Color, skin: Col
 	ring.ring_segments = 6
 	f.ring_inst = mi(ring, mat_glow[accent], f, Vector3(0, 0.045, 0)) # 脚环挂 Fighter 根 (非 visual_root): 倒地不竖环
 	f.ring_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# M2V 选中外光圈: 青白扁环贴地, 不遮动作; 敌红环/中立琥珀环不变不混淆
+	var sring := TorusMesh.new()
+	sring.inner_radius = 0.50
+	sring.outer_radius = 0.555
+	sring.rings = 36
+	sring.ring_segments = 4
+	f.sel_ring_mat = StandardMaterial3D.new()
+	f.sel_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	f.sel_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	f.sel_ring_mat.albedo_color = Color(0.55, 0.95, 1.0, 0.9)
+	f.sel_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	f.sel_ring = mi(sring, f.sel_ring_mat, f, Vector3(0, 0.055, 0))
+	f.sel_ring.scale = Vector3(1, 0.35, 1)
+	f.sel_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f.sel_ring.visible = false
 	# 血条+名字（共享材质）
 	var bar_root := node3d(f, Vector3(0, 2.02, 0))
 	f.bar_bg = mi(_unit_box(), bar_bg_mat, bar_root, Vector3.ZERO, Vector3.ZERO, Vector3(0.78, 0.085, 0.02))
@@ -9669,16 +9853,22 @@ var hud_prof_bar: ProgressBar # 左上武器熟练细条
 var hud_region_label: Label
 var hud_nav_btns: Array = []
 func _sb(bg: Color, border: Color, bw := 1, rad := 6) -> StyleBoxFlat:
+	# M2V 扁平科技感: 半透明石墨底+细边框+对角切角 (左上/右下大圆角,
+	# 右上/左下小圆角), 无厚重阴影/默认样式
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(bw)
-	sb.set_corner_radius_all(rad)
+	sb.corner_radius_top_left = rad + 3
+	sb.corner_radius_bottom_right = rad + 3
+	sb.corner_radius_top_right = 2
+	sb.corner_radius_bottom_left = 2
+	sb.corner_detail = 3
 	sb.anti_aliasing = true
 	sb.content_margin_left = 6
 	sb.content_margin_right = 6
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 3
 	return sb
 func _get_theme() -> Theme:
 	if ui_theme:
@@ -9687,22 +9877,22 @@ func _get_theme() -> Theme:
 	if font:
 		th.default_font = font
 	th.default_font_size = 13
-	th.set_stylebox("normal", "Button", _sb(Color(0.13,0.14,0.15,0.92), UI_GREY))
-	th.set_stylebox("hover", "Button", _sb(Color(0.16,0.24,0.27,0.95), NEON_CYAN))
-	th.set_stylebox("pressed", "Button", _sb(Color(0.20,0.26,0.28,0.97), NEON_AMBER))
+	th.set_stylebox("normal", "Button", _sb(Color(0.07,0.09,0.11,0.82), Color(0.32,0.38,0.42,0.85)))
+	th.set_stylebox("hover", "Button", _sb(Color(0.10,0.17,0.20,0.90), Color(0.40,0.80,0.88,0.95)))
+	th.set_stylebox("pressed", "Button", _sb(Color(0.13,0.28,0.33,0.95), Color(0.55,0.95,1.0)))
 	th.set_stylebox("disabled", "Button", _sb(Color(0.08,0.08,0.09,0.55), Color(0.30,0.32,0.34,0.7)))
-	th.set_stylebox("focus", "Button", _sb(Color(0,0,0,0), NEON_CYAN, 2))
+	th.set_stylebox("focus", "Button", _sb(Color(0,0,0,0), Color(0.55,0.95,1.0,0.9), 1))
 	th.set_color("font_color", "Button", NEON_GREEN)
 	th.set_color("font_hover_color", "Button", Color(0.75,0.95,0.98))
-	th.set_color("font_pressed_color", "Button", NEON_AMBER)
+	th.set_color("font_pressed_color", "Button", Color(0.80,0.98,1.0))
 	th.set_color("font_disabled_color", "Button", Color(0.45,0.48,0.50))
 	th.set_color("font_shadow_color", "Button", Color(0,0,0,0.5))
 	th.set_constant("shadow_offset_x", "Button", 0)
 	th.set_constant("shadow_offset_y", "Button", 1)
 	th.set_font_size("font_size", "Button", 13)
-	var psb := _sb(UI_GRAPHITE, UI_GREY)
-	psb.shadow_color = Color(0,0,0,0.45)
-	psb.shadow_size = 4
+	var psb := _sb(Color(0.06,0.08,0.10,0.88), Color(0.30,0.38,0.43,0.85))
+	psb.shadow_color = Color(0,0,0,0.25)
+	psb.shadow_size = 2
 	th.set_stylebox("panel", "Panel", psb)
 	th.set_color("font_color", "Label", NEON_GREEN)
 	th.set_color("font_shadow_color", "Label", Color(0,0,0,0.55))
@@ -9914,6 +10104,35 @@ func _toggle_event_history() -> void:
 		event_scroll.set_deferred("scroll_vertical", 100000)
 
 # ---------------------------------------------------------------- 输入
+func _pan_blocked() -> bool:
+	return not formal or m2_title_open or (m1_panel != null and m1_panel.visible) \
+		or (loot_panel != null and loot_panel.visible)
+
+func _cam_pan_axes() -> Array: # [屏幕上方地面方向, 屏幕右方地面方向]
+	var o := Basis(Vector3.UP, deg_to_rad(-32.0)) * Vector3(0, 0, 1)
+	var f := Vector3(-o.x, 0, -o.z).normalized()
+	return [f, f.cross(Vector3.UP).normalized()]
+
+func _cam_pan_clamp() -> void:
+	cam_pan.y = 0.0
+	if cam_pan.length() > CAM_PAN_MAX:
+		cam_pan = cam_pan.normalized() * CAM_PAN_MAX
+	if player:
+		cam_pan.x = clampf(cam_pan.x, -38.0 - player.global_position.x,
+			38.0 - player.global_position.x)
+		cam_pan.z = clampf(cam_pan.z, -44.0 - player.global_position.z,
+			34.0 - player.global_position.z)
+
+func _cam_pan_drag(delta_px: Vector2) -> void: # 抓取式拖动: 内容跟手
+	if _pan_blocked() or camera == null:
+		return
+	var axes := _cam_pan_axes()
+	var wpp := camera.size / maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	cam_pan += -(axes[1] as Vector3) * delta_px.x * wpp \
+		+ (axes[0] as Vector3) * delta_px.y * wpp / 0.7071 # 45°俯视纵向压缩补偿
+	_cam_pan_clamp()
+	cam_pan_last = elapsed
+
 func _unhandled_input(event: InputEvent) -> void:
 	if formal and m2_title_open:
 		if (event is InputEventMouseButton and (event as InputEventMouseButton).pressed) \
@@ -9986,11 +10205,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN: # 滚轮缩小
 			cam_dist = clampf(cam_dist * 1.11, CAM_DIST_MIN, CAM_DIST_MAX)
 			_stat("wheel_zoom")
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and touches.is_empty():
-			_click(mb.position)
+		elif mb.button_index == MOUSE_BUTTON_LEFT and touches.is_empty():
+			if not formal:
+				if mb.pressed:
+					_click(mb.position)
+			elif mb.pressed: # 正式: 先记按下点, 松手短点才算点击移动
+				mouse_down_pos = mb.position
+				mouse_down_t = elapsed
+				mouse_dragging = false
+			else:
+				if not mouse_dragging and elapsed - mouse_down_t < 0.6 \
+						and mb.position.distance_to(mouse_down_pos) < CAM_PAN_DRAG_PX:
+					_click(mb.position)
+				mouse_dragging = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if mm.button_mask & MOUSE_BUTTON_MASK_RIGHT and not formal:
+		if formal and mm.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			if mouse_dragging or mm.position.distance_to(mouse_down_pos) > CAM_PAN_DRAG_PX:
+				mouse_dragging = true # 拖距超阈值=平移镜头, 不触发移动
+				_cam_pan_drag(mm.relative)
+		elif mm.button_mask & MOUSE_BUTTON_MASK_RIGHT and not formal:
 			cam_yaw -= mm.relative.x * 0.006 # 正式版固定方位, 不旋转
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
@@ -10000,12 +10234,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				touch_down_pos = st.position
 				touch_down_t = elapsed
 				pinching = false
+				touch_panning = false
 			elif touches.size() == 2:
-				pinching = true # 双指落下即进入捏合，取消单指点击
+				pinching = true # 双指落下即进入捏合，取消单指点击/平移
+				touch_panning = true
 				var pts := touches.values()
 				pinch_prev = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
 		else:
-			var was_single := touches.size() == 1 and not pinching
+			var was_single := touches.size() == 1 and not pinching and not touch_panning
 			touches.erase(st.index)
 			if touches.size() < 2:
 				pinch_prev = 0.0
@@ -10014,10 +10250,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_click(st.position) # 单指轻点松手触发，移动/战斗与原来一致
 			if touches.is_empty():
 				pinching = false
+				touch_panning = false
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		if touches.has(sd.index):
 			touches[sd.index] = sd.position
+		if formal and touches.size() == 1 and not pinching:
+			if touch_panning or sd.position.distance_to(touch_down_pos) > 16.0:
+				touch_panning = true # 长拖=平移镜头, 松手不触发移动
+				_cam_pan_drag(sd.relative)
 		if touches.size() == 2 and pinch_prev > 0.0:
 			var pts2 := touches.values()
 			var d := (pts2[0] as Vector2).distance_to(pts2[1] as Vector2)
@@ -11791,11 +12032,10 @@ func _build_audio() -> void:
 		up.bus = "UI"
 		add_child(up)
 		sfx_ui_players.append(up)
-	# 氛围: 远处工业电流/雨/稀疏人声, 低音量循环, 解锁后启动。
+	# 氛围: 远处工业电流/稀疏人声, 低音量循环, 解锁后启动。
 	# Hao 2026-12-20: 取消背景风声特效, Ambience 风声层 (amb_wind)
 	# 不再加载/播放; 其余氛围与全部战斗/拟音音效保留不变。
-	for spec in [["amb_industrial", -16.0],
-			["amb_rain", -20.0], ["amb_crowd", -22.0]]:
+	for spec in [["amb_industrial", -16.0], ["amb_crowd", -22.0]]: # M2V 关雨: amb_rain 不再加载
 		var path := "res://assets/audio/%s.ogg" % spec[0]
 		if ResourceLoader.exists(path):
 			var ap := AudioStreamPlayer.new()
@@ -12115,6 +12355,16 @@ func _process(delta: float) -> void:
 		_grey_update()
 	if formal:
 		_m2b_tick(delta, m2_real_dt) # 小队队列/耐力/倒地/音乐
+		# M2V 选中光圈脉冲: 主选中更亮更大, 其余选中次之
+		for sid in m2b_sel:
+			var sf := _m2b_fighter_of(_m2b_char(str(sid)))
+			if sf != null and sf.sel_ring and sf.sel_ring.visible:
+				var main_sel: bool = str(m2b_sel[0]) == str(sid)
+				var pulse := 0.5 + 0.5 * sin(elapsed * 4.2)
+				var sc := (1.12 + 0.07 * pulse) if main_sel else 1.0
+				sf.sel_ring.scale = Vector3(sc, 0.35, sc)
+				sf.sel_ring_mat.albedo_color.a = \
+					(0.62 + 0.25 * pulse) if main_sel else 0.42
 	if enemy_respawn_t > 0.0 and not formal:
 		enemy_respawn_t -= delta
 		if enemy_respawn_t <= 0.0:
@@ -12134,21 +12384,46 @@ func _process(delta: float) -> void:
 	if cam_focus_override != Vector3.INF:
 		focus = cam_focus_override
 	var rdelta := m2_real_dt if formal else delta / maxf(Engine.time_scale, 0.05) # 真实帧时，顿帧/暂停中相机仍平滑
-	var focus_rate := 4.5
+	if formal and cam_focus_override == Vector3.INF:
+		# M2V WASD 平移 (屏幕相对, 限幅); 移动/战斗/停留超时平滑回正
+		if not _pan_blocked():
+			var pan_dir := Vector3.ZERO
+			var axes := _cam_pan_axes()
+			if Input.is_physical_key_pressed(KEY_W):
+				pan_dir += axes[0]
+			if Input.is_physical_key_pressed(KEY_S):
+				pan_dir -= axes[0]
+			if Input.is_physical_key_pressed(KEY_D):
+				pan_dir += axes[1]
+			if Input.is_physical_key_pressed(KEY_A):
+				pan_dir -= axes[1]
+			if pan_dir.length() > 0.01:
+				cam_pan += pan_dir.normalized() * 7.5 * rdelta
+				_cam_pan_clamp()
+				cam_pan_last = elapsed
+		var player_moving := player.state == "combat" \
+			or player.global_position.distance_to(player.move_target) > 0.6
+		if cam_pan.length() > 0.001 and (player_moving or elapsed - cam_pan_last > 2.5):
+			var decay := 1.7 if player_moving else 1.0
+			cam_pan = cam_pan.lerp(Vector3.ZERO, clampf(rdelta * decay, 0.0, 1.0))
+			if cam_pan.length() < 0.01:
+				cam_pan = Vector3.ZERO
+		focus += cam_pan
+	var focus_rate := 10.0 if (mouse_dragging or touch_panning) else 4.5
 	cam_target = cam_target.lerp(focus, clampf(rdelta * focus_rate, 0.0, 1.0)) if elapsed > 0.1 else focus
 	var vp_size := get_viewport().get_visible_rect().size
 	var aspect := vp_size.x / maxf(vp_size.y, 1.0)
 	var want_dist := cam_override_dist if cam_override_dist > 0.0 \
-		else (cam_dist * 0.75 if player.state == "combat" else cam_dist)
-	var eff_yaw := 0.0 if formal else cam_yaw # 正式版固定方位(南向北看主街)
+		else (cam_dist * 0.85 if player.state == "combat" else cam_dist)
+	var eff_yaw := deg_to_rad(-32.0) if formal else cam_yaw # M2U 参考图斜角2.5D: 西南向东北看建筑转角
 	var pitch := deg_to_rad(45.0) if formal else (cam_pitch_override if cam_pitch_override > 0.0 else deg_to_rad(47.0))
 	var dist_rate := 3.2
 	cam_dist_cur = lerpf(cam_dist_cur, want_dist, clampf(rdelta * dist_rate, 0.0, 1.0))
 	var dist := cam_dist_cur * clampf(1.25 / aspect, 1.0, 1.85)
 	if formal: # 正交: cam_dist只映射视高(与旧透视42°同框), 机位拉远防近裁建筑
-		camera.size = dist * 0.92 # 正交无透视扩张, 视高放大才看得到两侧招牌(辐射式宽视野)
+		camera.size = dist * 0.80 # M2U 画面靠近2.5D: 默认视高约7.7m, 人物/48招动作占屏更大
 		var look_pt := cam_target + Vector3(0, 0.9, 0)
-		camera.position = look_pt + Vector3(0, sin(pitch), cos(pitch)) * maxf(dist, 22.0)
+		camera.position = look_pt + Basis(Vector3.UP, eff_yaw) * Vector3(0, sin(pitch), cos(pitch)) * maxf(dist, 22.0)
 	else:
 		var offset := Vector3(sin(eff_yaw) * cos(pitch), sin(pitch), cos(eff_yaw) * cos(pitch)) * dist
 		camera.position = cam_target + offset + Vector3(0, 0.8, 0)
@@ -12159,19 +12434,7 @@ func _process(delta: float) -> void:
 			rng.randf_range(-k, k))
 		if shake_t <= 0.0:
 			shake_amp = 0.0
-	camera.look_at(cam_target + Vector3(0, 0.0 if cam_focus_override != Vector3.INF else 0.9, 0), Vector3.UP)
-	if rain_particles: # 雨幕跟随焦点(世界坐标模拟, 移动不拖雨), 夜里最密白天细雨
-		rain_particles.position = cam_target + Vector3(0, 13.0, 0)
-		var rain_want := int(float(rain_particles.get_meta("base_amount", 700)) * (0.30 + 0.70 * lamp_factor))
-		if absi(rain_particles.amount - rain_want) > 60: # CPU粒子无amount_ratio, 分档改amount防每帧重分配
-			rain_particles.amount = rain_want
-		rain_particles.visible = true
-	if rain_splash:
-		rain_splash.position = cam_target + Vector3(0, 0.06, 0)
-		var splash_want := int(float(rain_splash.get_meta("base_amount", 170)) * (0.25 + 0.75 * lamp_factor))
-		if absi(rain_splash.amount - splash_want) > 30:
-			rain_splash.amount = splash_want
-		rain_splash.visible = lamp_factor > 0.05
+	camera.look_at(cam_target + Vector3(0, 0.9 if formal or cam_focus_override == Vector3.INF else 0.0, 0), Vector3.UP)
 	# 血条朝向相机 + 假阴影贴地 (远处非战斗者1/3帧更新)
 	var bar_frame := Engine.get_process_frames()
 	for fi in fighters.size():
@@ -15808,7 +16071,7 @@ func _rocket_all_demo(delta: float) -> void:
 				visual_adapters[f].body_type if visual_adapters.has(f) else "?")
 		cam_yaw = 0.0
 		cam_pitch_override = deg_to_rad(16.0)
-		cam_override_dist = 12.5
+		cam_override_dist = 14.5
 		cam_dist_cur = 12.5
 		cam_focus_override = Vector3(0, 0.95, 2.0)
 		cam_target = cam_focus_override
@@ -16200,7 +16463,7 @@ func _idle_demo(delta: float) -> void:
 				# 夜晚对比: 黄昏同机位 (正式俯视)
 				cam_yaw = 0.25
 				cam_pitch_override = -1.0
-				cam_override_dist = 12.5
+				cam_override_dist = 14.5
 				cam_dist_cur = 12.5
 				cam_focus_override = Vector3(0, 1.2, -3.0)
 				cam_target = cam_focus_override
@@ -16578,7 +16841,7 @@ func _m1_build_ui() -> void:
 		# M2 右下: 互动(上下文)/背包/队伍/菜单; 吃与包扎在背包内
 		# 上下文按钮(进入城门等)放角色/装备按钮组上方, 不与之重叠遮挡
 		m1_ctx_btn = _button(hud_layer, "互动", func() -> void: _m1_open_near())
-		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -176, -156, -8, -120)
+		_anchor(m1_ctx_btn, Control.PRESET_BOTTOM_RIGHT, -156, -140, -8, -104)
 		m1_ctx_btn.add_theme_font_size_override("font_size", 16)
 		m1_ctx_btn.visible = false
 		var nav := [["人", "角色", func() -> void: _rpg_open("char")],
@@ -16588,13 +16851,15 @@ func _m1_build_ui() -> void:
 			["队", "队伍", func() -> void: _rpg_open("team")],
 			["设", "设置", func() -> void: _m2_open_menu()]]
 		for ni in nav.size():
+			# M2V 右下菜单精简: 图标字+短词, 48x44 触控够点不遮画面
 			var nb := _button(hud_layer, str(nav[ni][0]) + "\n" + str(nav[ni][1]), nav[ni][2])
-			nb.add_theme_font_size_override("font_size", 12)
+			nb.add_theme_font_size_override("font_size", 11)
+			nb.add_theme_constant_override("line_spacing", -2)
 			nb.tooltip_text = str(nav[ni][1])
 			var col := ni % 3
 			var row := ni / 3
 			hud_nav_btns.append(nb)
-			_anchor(nb, Control.PRESET_BOTTOM_RIGHT, -176 + col * 56, -116 + row * 54, -124 + col * 56, -66 + row * 54)
+			_anchor(nb, Control.PRESET_BOTTOM_RIGHT, -156 + col * 50, -100 + row * 46, -108 + col * 50, -56 + row * 46)
 		m1_panel = _panel(hud_layer)
 		_anchor(m1_panel, Control.PRESET_CENTER, -270, -230, 270, 230)
 		m1_panel.visible = false
@@ -18611,7 +18876,7 @@ func _m2_new_game() -> void:
 	m2_owned = [2]
 	kills = 0
 	prof_xp = [0, 0, 0, 0, 0, 0]
-	time_of_day = 0.80 # 第一天19:12雨夜开局: 霓虹招牌+湿街倒影即第一印象
+	time_of_day = 0.80 # 第一天19:12赛博科技夜开局: 暖窗+霓虹招牌即第一印象 (无雨)
 	tod_target = -1.0
 	_m2_setup_player()
 	player.state = "idle"
@@ -18655,7 +18920,7 @@ func _m2_new_game() -> void:
 	_refresh_sun()
 	_m1_refresh()
 	m2_started = true
-	_banner("第一天雨夜 · FABIO:「先去酒馆找玛拉问活计」")
+	_banner("第一天夜里 · FABIO:「先去酒馆找玛拉问活计」")
 
 func _as_dict(v: Variant) -> Dictionary:
 	return v if v is Dictionary else {}
@@ -18987,9 +19252,10 @@ func _gb_keep_visible(id: String) -> bool:
 	return false
 
 
-# ---------------------------------------------------------------- M2T 雨夜/正交验收
-## --rain-demo: 只用按钮+点地从出生广场走主街到酒馆/诊所招牌前,
-## 断言固定45°正交/固定方位/雨粒子/雨夜开局, 三张实际运行截图。
+# ---------------------------------------------------------------- M2V 无雨夜/立面/平移验收
+## --m2v-demo (旧名 --rain-demo 兼容): 按钮+点地走主街到酒馆立面前,
+## 断言固定45°正交/固定方位/无雨粒子/夜晚开局/拖动平移不误触移动/
+## 平移限幅/短点移动且平移回正, 实际运行截图。
 var rain_demo := false
 var rain_t := 0.0
 var rain_phase := -1
@@ -19013,24 +19279,39 @@ func _rain_demo(delta: float) -> void:
 				rain_wait = t
 		0:
 			if t > rain_wait + 1.6:
-				_shot("m2t-rain-spawn.png")
+				_shot("m2v-night-spawn.png")
 				_rain_assert(camera.projection == Camera3D.PROJECTION_ORTHOGONAL,
 					"orthographic camera", str(camera.projection))
 				_rain_assert(absf(rad_to_deg(camera.rotation.x) + 45.0) < 1.5,
 					"fixed 45deg pitch", str(rad_to_deg(camera.rotation.x)))
-				_rain_assert(absf(camera.rotation.y) < 0.02, "fixed azimuth",
+				_rain_assert(absf(rad_to_deg(camera.rotation.y) + 32.0) < 2.0, "fixed azimuth",
 					str(rad_to_deg(camera.rotation.y)))
-				_rain_assert(rain_particles != null and rain_particles.visible
-					and rain_particles.amount >= 380, "rain particles on",
-					str(rain_particles.amount if rain_particles else 0))
+				_rain_assert(rain_particles == null and rain_splash == null,
+					"no rain particles/splash", "")
+				_rain_assert(camera.size < 8.6, "closer 2.5d framing", str(camera.size))
 				_rain_assert(time_of_day > 0.72 and time_of_day < 0.92,
-					"rain night opening", str(time_of_day))
+					"cyber night opening (no rain)", str(time_of_day))
+				_m2b_select_all() # 选中态截图: 卡片高亮+脚下光圈 (多选)
+				rain_phase = 7
+				rain_wait = t
+		7:
+			if t > rain_wait + 1.2:
+				_shot("m2v-selected.png")
+				var rings_on := 0
+				for sid in m2b_sel:
+					var sf := _m2b_fighter_of(_m2b_char(str(sid)))
+					if sf != null and sf.sel_ring and sf.sel_ring.visible:
+						rings_on += 1
+				_rain_assert(m2b_sel.size() >= 2 and rings_on == m2b_sel.size(),
+					"multi-select rings visible", "sel=%s rings=%d" % [str(m2b_sel), rings_on])
 				rain_phase = 1
+				rain_wait = t
+				rain_tap_t = 0.0
 				rain_wait = t
 				rain_tap_t = 0.0
 		1: # 点地走主街向北到市场/居民楼段
 			if player.global_position.z < 9.0:
-				_shot("m2t-rain-street.png")
+				_shot("m2v-night-street.png")
 				rain_phase = 2
 				rain_wait = t
 				rain_tap_t = 0.0
@@ -19042,19 +19323,75 @@ func _rain_demo(delta: float) -> void:
 				rain_tap_t = t
 				_gb_tap_world(Vector3(0, 0, 6))
 		2: # 继续到酒馆/诊所招牌段
-			if player.global_position.z < -7.5:
-				_shot("m2t-rain-signs.png")
-				_rain_assert(absf(rad_to_deg(camera.rotation.x) + 45.0) < 1.5,
-					"pitch still 45 after walk", str(rad_to_deg(camera.rotation.x)))
-				print("[rain] DONE fail=", rain_fail)
-				get_tree().quit(1 if rain_fail > 0 else 0)
+			if player.global_position.x > 3.0 and player.global_position.z < 0.5:
+				cam_focus_override = Vector3(5.0, 0.0, -8.0) # 截图对焦酒馆参考图立面
+				cam_override_dist = 14.5
+				rain_phase = 3
+				rain_wait = t
 			elif t - rain_wait > 45.0:
 				_rain_assert(false, "walk to signs timeout", str(player.global_position))
 				print("[rain] DONE fail=", rain_fail)
 				get_tree().quit(1)
 			elif t - rain_tap_t > 1.6:
 				rain_tap_t = t
-				_gb_tap_world(Vector3(0, 0, -10))
+				_gb_tap_world(Vector3(4.0, 0, -2.0))
+		3:
+			if t > rain_wait + 2.6:
+				_shot("m2v-ref-facade.png")
+				_rain_assert(absf(rad_to_deg(camera.rotation.x) + 45.0) < 1.5,
+					"pitch still 45 after walk", str(rad_to_deg(camera.rotation.x)))
+				# 平移验收: 解除截图对焦, 合成单指长拖 (真实 _unhandled_input 路径)
+				cam_focus_override = Vector3.INF
+				cam_override_dist = -1.0
+				cam_pan = Vector3.ZERO
+				rain_phase = 4
+				rain_wait = t
+		4:
+			if t > rain_wait + 1.2:
+				var vp := get_viewport().get_visible_rect().size
+				var c0 := vp * 0.5
+				var mt0: Vector3 = player.move_target
+				var dn := InputEventScreenTouch.new()
+				dn.index = 0
+				dn.position = c0
+				dn.pressed = true
+				_unhandled_input(dn)
+				for i in 6:
+					var dr := InputEventScreenDrag.new()
+					dr.index = 0
+					dr.position = c0 + Vector2(-42.0 * (i + 1), 30.0 * (i + 1))
+					dr.relative = Vector2(-42.0, 30.0)
+					_unhandled_input(dr)
+				var up := InputEventScreenTouch.new()
+				up.index = 0
+				up.position = c0 + Vector2(-252.0, 180.0)
+				up.pressed = false
+				_unhandled_input(up)
+				_rain_assert(cam_pan.length() > 1.0, "drag pans camera",
+					"pan=" + str(cam_pan))
+				_rain_assert(player.move_target.distance_to(mt0) < 0.01,
+					"drag does not trigger move", str(player.move_target))
+				# 限幅: 狂拖也不超 CAM_PAN_MAX
+				for i in 30:
+					_cam_pan_drag(Vector2(-80.0, 60.0))
+				_rain_assert(cam_pan.length() <= CAM_PAN_MAX + 0.01,
+					"pan clamped", "len=" + str(cam_pan.length()))
+				rain_phase = 5
+				rain_wait = t
+		5:
+			if t > rain_wait + 1.4:
+				_shot("m2v-pan-drag.png")
+				# 短点地面: 应触发移动, 且移动中平移回正
+				_gb_tap_world(player.global_position + Vector3(-2.5, 0, 3.5))
+				rain_phase = 6
+				rain_wait = t
+		6:
+			if t > rain_wait + 2.2:
+				_rain_assert(cam_pan.length() < CAM_PAN_MAX * 0.75,
+					"pan recenters while moving", "len=" + str(cam_pan.length()))
+				_shot("m2v-pan-recenter.png")
+				print("[rain] DONE fail=", rain_fail)
+				get_tree().quit(1 if rain_fail > 0 else 0)
 
 func _greybox_demo(delta: float) -> void:
 	gb_t += maxf(delta, m2_real_dt)
@@ -19292,7 +19629,7 @@ func _greybox_demo(delta: float) -> void:
 				_shot("m2h-flee.png")
 				_shot("m2k-gate-ctx.png")
 				_gb_assert(m1_ctx_btn.get_global_rect().end.y
-					<= get_viewport().get_visible_rect().size.y - 118.0, # M2R图标导航顶-116
+					<= get_viewport().get_visible_rect().size.y - 102.0, # M2V精简图标导航顶-100
 					"context button above char/equip buttons, no overlap",
 					"ctx=%s viewport_h=%.0f text=%s" % [
 						str(m1_ctx_btn.get_global_rect()),
@@ -21540,9 +21877,20 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 			heal_b.size = Vector2(36, 42)
 			heal_b.add_theme_font_size_override("font_size", 16)
 			heal_b.tooltip_text = "包扎" + nm0
+			var accent_bar := Panel.new() # M2V 选中左侧青色亮条
+			accent_bar.position = Vector2(0, 4)
+			accent_bar.size = Vector2(3, 52)
+			accent_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var ab_sb := StyleBoxFlat.new()
+			ab_sb.bg_color = Color(0.55, 0.95, 1.0)
+			ab_sb.set_corner_radius_all(1)
+			accent_bar.add_theme_stylebox_override("panel", ab_sb)
+			accent_bar.visible = false
+			b.add_child(accent_bar)
 			m2b_portrait_btns[cid] = b
 			m2b_portrait_bars[cid] = {"hp": hp_bar, "stam": stam_bar,
-				"name": name_l, "heal": heal_b, "status": status_l}
+				"name": name_l, "heal": heal_b, "status": status_l,
+				"accent": accent_bar}
 	for id in m2b_portrait_btns:
 		var c := _m2b_char(id)
 		var f := _m2b_fighter_of(c)
@@ -21587,10 +21935,37 @@ func _m2b_refresh_portraits(rebuild := false) -> void:
 					status_l2.text = stxt
 			(bars["stam"] as ProgressBar).value = clampf(
 				float(c.get("stam", 0.0)) / maxf(_m2b_stam_max(c), 1.0), 0.0, 1.0)
-		(m2b_portrait_btns[id] as Button).modulate = \
-			Color(1.25, 1.1, 0.75) if m2b_sel.has(id) else Color(0.9, 0.9, 0.9)
+		# M2V 选中高亮: 卡片青色描边 (主选中=sel[0] 更亮更粗) + 左亮条 +
+		# 名字青色; 画面中脚下外光圈 (主选中更强, 脉冲在 _process)
+		var card := m2b_portrait_btns[id] as Button
+		var is_sel: bool = m2b_sel.has(id)
+		var is_main: bool = is_sel and str(m2b_sel[0]) == str(id)
+		card.modulate = Color.WHITE
+		if is_sel:
+			var sel_sb := _sb(Color(0.10, 0.20, 0.24, 0.94) if is_main \
+				else Color(0.08, 0.15, 0.18, 0.90),
+				Color(0.55, 0.95, 1.0) if is_main else Color(0.35, 0.70, 0.80),
+				2 if is_main else 1)
+			card.add_theme_stylebox_override("normal", sel_sb)
+			card.add_theme_stylebox_override("hover", sel_sb)
+			card.add_theme_stylebox_override("pressed", sel_sb)
+		else:
+			card.remove_theme_stylebox_override("normal")
+			card.remove_theme_stylebox_override("hover")
+			card.remove_theme_stylebox_override("pressed")
+		var bars2: Dictionary = m2b_portrait_bars.get(id, {})
+		if bars2.has("accent"):
+			(bars2["accent"] as Panel).visible = is_sel
+		if bars2.has("name"):
+			(bars2["name"] as Label).add_theme_color_override("font_color",
+				Color(0.70, 0.97, 1.0) if is_sel else NEON_GREEN)
 		if f.ring_inst:
-			f.ring_inst.scale = Vector3(1.35, 1, 1.35) if m2b_sel.has(id) else Vector3.ONE
+			f.ring_inst.scale = Vector3(1.35, 1, 1.35) if is_sel else Vector3.ONE
+		if f.sel_ring:
+			f.sel_ring.visible = is_sel and f.state != "dead"
+		if f.name_label:
+			f.name_label.modulate = Color(0.72, 0.97, 1.0) if is_sel \
+				else Color(0.97, 0.94, 0.88)
 	var run_btn := m2b_squad_layer.get_node_or_null("m2b_run_btn") as Button
 	if run_btn:
 		run_btn.text = "跑" if m2b_run_mode else "走"
