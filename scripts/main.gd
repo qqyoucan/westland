@@ -1307,6 +1307,7 @@ func _ready() -> void:
 	m2j_demo = "--m2j-demo" in args
 	m2l_demo = "--m2l-demo" in args
 	m2m_demo = "--m2m-demo" in args
+	gate_demo = "--gate-demo" in args
 	if integrated_demo:
 		real_demo = true # 真实自动战斗录制, 非摆拍
 	visual_enabled = not ("--legacy-visual" in args or "--stick-visual" in args) # --visual-body 旧开关兼容(默认已开)
@@ -1321,8 +1322,8 @@ func _ready() -> void:
 			pbr_demo = true
 			pbr_tag = a.trim_prefix("--pbr-demo=").trim_prefix("--pbr-demo")
 			if pbr_tag == "": pbr_tag = "b"
-	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo
-	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo # 正式世界验收 demo
+	demo = "--demo" in args or grip_demo or weapon_demo or hand_demo or knight_demo or real_demo or dagger_demo or run_demo or repos_demo or carry_demo or balance_demo or integrated_demo or multi_demo or visual_demo or uv_demo or fix_demo or milestone_demo or fencing_demo or pbr_demo or nav_demo or idle_demo or rocket_all_demo or buildings_demo or grip_audit_demo or p0_demo or m1_demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo
+	formal = not demo or m2_demo or m2b_demo or greybox_demo or m2j_demo or m2l_demo or m2m_demo or gate_demo # 正式世界验收 demo
 	for a in args:
 		if a.begins_with("--quality="):
 			demo_quality = clampi(int(a.trim_prefix("--quality=")), 0, 2)
@@ -9914,21 +9915,29 @@ func _unhandled_input(event: InputEvent) -> void:
 ## 归零保留出生朝向、高度归零, 清死亡/受击/恢复/硬直/步态/移动目标/
 ## 旧姿态缓存/拖尾, 立即刷新权威姿态+视觉骨骼。保留武器/熟练度/击杀。
 var _revive_guard_msec := 0
-func _reset_player_fighter() -> void:
+func _reset_player_fighter(keep_place := false) -> void: # keep_place: 原地醒保留位置/导航层/地面高度
 	var f := player
 	f.hp = f.hp_max
 	f.state = "idle"
 	f.prev_state = "idle"
 	f.opponent = null
-	f.move_target = Vector3(-4.5, 0, 6.5)
+	if keep_place:
+		f.move_target = f.global_position # 原地醒: 不回出生点, 清过期路径
+		f.reposition_target = f.move_target
+		f.nav_vy = 0.0 # nav_y/nav_layer保留合法所在层(楼梯/二楼不掉层)
+		f.nav_path = PackedVector3Array()
+		f.nav_path_i = 0
+		f.rotation = Vector3(0.0, f.rotation.y, 0.0)
+	else:
+		f.move_target = Vector3(-4.5, 0, 6.5)
+		f.reposition_target = f.move_target
+		f.nav_y = 0.0 # Issue #1 重生回地面层
+		f.nav_layer = NAV_GROUND
+		f.nav_vy = 0.0
+		f.nav_path = PackedVector3Array()
+		f.position = Vector3(-4.5, 0, 6.5)
+		f.rotation = Vector3(0.0, -0.6, 0.0) # 根 x/z 永归零 (P0)
 	f.reposition = false
-	f.reposition_target = f.move_target
-	f.nav_y = 0.0 # Issue #1 重生回地面层
-	f.nav_layer = NAV_GROUND
-	f.nav_vy = 0.0
-	f.nav_path = PackedVector3Array()
-	f.position = Vector3(-4.5, 0, 6.5)
-	f.rotation = Vector3(0.0, -0.6, 0.0) # 根 x/z 永归零 (P0)
 	if f.visual_root:
 		f.visual_root.rotation = Vector3.ZERO
 		f.visual_root.position = Vector3.ZERO
@@ -10696,7 +10705,7 @@ func _on_fighter_dead(defender: Fighter, bleed := false) -> void:
 		_m2_on_dead(defender, bleed)
 		return
 	if defender.is_player:
-		_banner("你倒下了 · 点任意处重生")
+		_banner("你倒下了 · 昏迷留原地" if formal else "你倒下了 · 点任意处重生")
 	elif defender.team == 0:
 		_banner("队友倒下了！")
 		_assign_targets()
@@ -12179,7 +12188,9 @@ func _process(delta: float) -> void:
 				Color(1.0, 0.55, 0.45) if enemy.skill == 1 else Color(0.75, 0.95, 0.70))
 	if demo:
 		_audit_frame()
-		if m2m_demo:
+		if gate_demo:
+			_gate_demo(delta)
+		elif m2m_demo:
 			_m2m_demo(delta)
 		elif greybox_demo:
 			_greybox_demo(delta)
@@ -12535,8 +12546,8 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 			if opp == null or opp.state == "dead":
 				pass
 			elif f.team == 1 and opp.is_player and opp.state != "combat" \
-					and f.global_position.distance_to(opp.global_position) > 11.0:
-				# 玩家撤离拉开：敌人仇恨脱离，停追（再靠近 3.4m 内才重新接战）
+					and f.global_position.distance_to(opp.global_position) > 16.0:
+				# 玩家撤离拉开16m：敌人仇恨脱离停追; 未拉开继续追打, 不因撤退指令停手
 				f.state = "idle"
 				f.opponent = null
 				_stat("aggro_drop")
@@ -12926,8 +12937,8 @@ func _update_fighter(f: Fighter, delta: float) -> void:
 				_assign_targets()
 		"dead":
 			f.dead_t += delta
-			if f.is_player and f.dead_t > 0.5 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-				_revive_player() # 旧鼠标按住路径统一走完整重置 (Issue #3)
+			if f.is_player and not formal and f.dead_t > 0.5 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+				_revive_player() # 仅非正式demo: 死后点任意处重生; 正式昏迷留原地, 点击不回城
 	_collide_buildings(f)
 	_nav_apply_support(f, delta) # Issue #1 支撑高度/层判定/边缘下落
 	_pose(f, delta)
@@ -14868,7 +14879,7 @@ func _carry_demo(delta: float) -> void:
 		for ff in [player, enemy]:
 			var off: Vector3 = ff.global_position - c
 			off.y = 0.0
-			if off.length() > 3.0:
+			if off.length() > 1.6:
 				ff.global_position = c + off.normalized() * 3.0
 	if demo_t > 0.3 and demo_t - demo_last_cap > 0.12 and carry_demo_frames < 170:
 		demo_last_cap = demo_t
@@ -17809,7 +17820,7 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 			continue
 		var ep := camera.unproject_position(f.global_position + Vector3(0, 1.0, 0))
 		# 半径收紧防误触 (门卫更小, 出城点地面不被对话吞); 隔墙不可点
-		var radius := (34.0 if str(e["job"]).contains("守卫") else 46.0) \
+		var radius := (30.0 if str(e["job"]).contains("守卫") else (26.0 if bool(e.get("companion", false)) else 40.0)) \
 			* clampf(get_viewport().get_visible_rect().size.x / 960.0, 0.7, 1.6)
 		var d := screen_pos.distance_to(ep)
 		if d < radius and d < best_d and _m2_click_visible(f):
@@ -17818,6 +17829,15 @@ func _m2_click_npc(screen_pos: Vector2) -> bool:
 	if best.is_empty():
 		m2_pending_talk = ""
 		return false
+	# 输入仲裁防误触: 点远处地面(出城门)屏幕投影恰与守卫/队友重叠时,
+	# 地面落点离该NPC很远且屏幕距离不贴身 -> 地面优先, 不被对话/选中吞掉
+	var ground_hit := _nav_raycast(screen_pos)
+	if not ground_hit.is_empty() and best_d > 14.0 * clampf(get_viewport().get_visible_rect().size.x / 960.0, 0.7, 1.6):
+		var gp: Vector3 = ground_hit["point"]
+		var bf: Fighter = best["f"]
+		if Vector2(gp.x - bf.global_position.x, gp.z - bf.global_position.z).length() > 3.0:
+			m2_pending_talk = ""
+			return false
 	var f2: Fighter = best["f"]
 	if f2.state == "dead":
 		m2_corpse_id = str(best["id"])
@@ -17994,13 +18014,7 @@ func _m2_brain_bandit(e: Dictionary) -> void:
 				best_d = d
 				best = o
 	var aggro_range := 7.5 if str(e["id"]) != "ren" else 8.5
-	if best and best.is_player and Time.get_ticks_msec() < m2_retreat_until and best_d > 3.0:
-		best = null # 玩家撤退宽限内不追打(拉开即脱战)
-	if best and not best.is_player and best_d > 3.0:
-		for ce in _m2_companions():
-			if ce["f"] == best and str(ce.get("order", "")) == "flee":
-				best = null # 跟随撤退的队友拉开即脱战, 不被追打拖回
-				break
+	# 跟随撤退不压仇恨: 敌人继续追打, 只按距离脱离(下方aggro_range/16m)
 	if best and (best_d < aggro_range or (bool(e["aggro"]) and best_d < 16.0)):
 		if f.state != "combat" or f.opponent != best:
 			_m2_enter_combat(e, best)
@@ -18403,11 +18417,7 @@ func _wake_in_place() -> void:
 	_coma_clear(m2b_player, was_bleeding)
 	m2b_player["stabilized"] = false
 	m2b_player["bleed_outs"] = 0
-	var stay_pos := player.global_position
-	var stay_rot := player.rotation
-	_reset_player_fighter()
-	player.global_position = stay_pos # 留原地: reset的出生点传送取消
-	player.rotation = stay_rot
+	_reset_player_fighter(true) # 原地醒: 保留位置/导航层/地面高度, 不传送不掉层
 	player.hp = maxf(8.0, player.hp_max * 0.12)
 	player.state = "idle"
 	player.opponent = null
@@ -18483,6 +18493,12 @@ func _m2_new_game() -> void:
 	m2_started = true
 	_banner("第一天清晨 · FABIO:「先去酒馆找玛拉问活计」")
 
+func _as_dict(v: Variant) -> Dictionary:
+	return v if v is Dictionary else {}
+
+func _as_array(v: Variant) -> Array:
+	return v if v is Array else []
+
 func _m2_save_slot(slot: int, announce: bool) -> void:
 	m2_slot = slot
 	var npc_data: Array = []
@@ -18509,10 +18525,17 @@ func _m2_save_slot(slot: int, announce: bool) -> void:
 			"weapon": player.weapon, "prof_xp": prof_xp},
 		"npcs": npc_data, "m2b": _m2b_save_data(),
 	}
-	var f2 := FileAccess.open("user://m2_slot%d.json" % slot, FileAccess.WRITE)
+	# 原子写: 先写tmp校验可解析, 旧档备份.bak, 再替换, 防写一半存档失效
+	var tmp_path := "user://m2_slot%d.tmp" % slot
+	var f2 := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f2:
 		f2.store_string(JSON.stringify(data))
 		f2.close()
+		if JSON.parse_string(FileAccess.get_file_as_string(tmp_path)) is Dictionary:
+			var final_path := "user://m2_slot%d.json" % slot
+			if FileAccess.file_exists(final_path):
+				DirAccess.copy_absolute(final_path, final_path + ".bak")
+			DirAccess.rename_absolute(tmp_path, final_path)
 		_m2_save_meta()
 		if announce:
 			_m1_msg("已保存到槽%d (第%d天 金%d)" % [slot, int(m1.day), int(m1.gold)])
@@ -18525,9 +18548,15 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 		return false
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not (parsed is Dictionary):
+		# 主档损坏: 尝试.bak备份迁移恢复, 不直接判死
+		parsed = JSON.parse_string(FileAccess.get_file_as_string(path + ".bak")) \
+			if FileAccess.file_exists(path + ".bak") else null
+		if not (parsed is Dictionary):
+			if announce:
+				_m1_msg("存档损坏, 未读档")
+			return false
 		if announce:
-			_m1_msg("存档损坏, 未读档")
-		return false
+			_m1_msg("主存档损坏, 已从备份恢复")
 	var d: Dictionary = parsed
 	m2_slot = slot
 	m1.day = int(d.get("day", 1))
@@ -18536,49 +18565,50 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 	m1.bandage = int(d.get("bandage", 2))
 	m1.scrap = int(d.get("scrap", 0))
 	m1.hunger = float(d.get("hunger", 78.0))
-	m1.fragments = (d.get("fragments", []) as Array).map(func(v: Variant) -> int: return int(v))
-	m1.caches = d.get("caches", {})
+	m1.fragments = _as_array(d.get("fragments", [])).map(func(v: Variant) -> int: return int(v))
+	m1.caches = _as_dict(d.get("caches", {}))
 	m1.trained_day = int(d.get("trained_day", 0))
 	m1.done = int(d.get("done", 0))
-	var q: Dictionary = d.get("quest", {"id": "none", "stage": 0, "refused": false})
+	var q: Dictionary = _as_dict(d.get("quest", {}))
 	m2_quest = {"id": str(q.get("id", "none")), "stage": int(q.get("stage", 0)),
 		"refused": bool(q.get("refused", false))}
-	m2_owned = (d.get("owned", [2]) as Array).map(func(v: Variant) -> int: return int(v))
+	m2_owned = _as_array(d.get("owned", [2])).map(func(v: Variant) -> int: return int(v))
 	if m2_owned.is_empty():
 		m2_owned = [2]
 	kills = int(d.get("kills", 0))
 	time_of_day = float(d.get("tod", 0.34))
-	var pd: Dictionary = d.get("player", {})
+	var pd: Dictionary = _as_dict(d.get("player", {}))
 	player.hp_max = float(pd.get("hp_max", 80.0))
 	player.hp = clampf(float(pd.get("hp", player.hp_max)), 1.0, player.hp_max)
 	player.skill = 0
-	var px: Array = pd.get("prof_xp", [])
+	var px: Array = _as_array(pd.get("prof_xp", []))
 	for i in mini(px.size(), prof_xp.size()):
 		prof_xp[i] = int(px[i])
 	_set_weapon(player, int(pd.get("weapon", 2)), false)
 	player.tier = _tier_of(prof_xp[player.weapon])
-	var ppos: Array = pd.get("pos", [])
+	var ppos: Array = _as_array(pd.get("pos", []))
 	if ppos.size() == 2:
 		player.global_position = Vector3(float(ppos[0]), 0, float(ppos[1]))
 	player.state = "idle"
 	player.opponent = null
 	player.move_target = player.global_position
 	cam_target = player.global_position
-	for nd in d.get("npcs", []):
+	for nd0 in _as_array(d.get("npcs", [])):
+		var nd := _as_dict(nd0)
 		var e := _m2_npc(str(nd.get("id", "")))
 		if e.is_empty():
 			continue
 		var f: Fighter = e["f"]
 		e["gold"] = int(nd.get("gold", e["gold"]))
-		var inv: Dictionary = nd.get("inv", {})
-		inv["weapons"] = (inv.get("weapons", []) as Array).map(
+		var inv: Dictionary = _as_dict(nd.get("inv", {})).duplicate()
+		inv["weapons"] = _as_array(inv.get("weapons", [])).map(
 			func(v: Variant) -> int: return int(v))
 		for k in ["food", "bandage", "scrap"]:
 			inv[k] = int(inv.get(k, 0))
 		e["inv"] = inv
 		e["relation"] = int(nd.get("relation", 0))
 		e["hunger"] = float(nd.get("hunger", 75.0))
-		e["memory"] = nd.get("memory", [])
+		e["memory"] = _as_array(nd.get("memory", []))
 		e["companion"] = bool(nd.get("companion", false))
 		e["looted"] = bool(nd.get("looted", false))
 		var _ord := str(nd.get("order", "follow"))
@@ -18587,7 +18617,7 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 		e["aggro"] = false
 		f.team = int(nd.get("team", f.team))
 		f.hp = clampf(float(nd.get("hp", f.hp_max)), 0.0, f.hp_max)
-		var npos: Array = nd.get("pos", [])
+		var npos: Array = _as_array(nd.get("pos", []))
 		if npos.size() == 2:
 			f.global_position = Vector3(float(npos[0]), 0, float(npos[1]))
 		f.move_target = f.global_position
@@ -18602,7 +18632,7 @@ func _m2_load_slot(slot: int, announce: bool) -> bool:
 			f.state = "idle"
 		e["last_hp"] = f.hp
 		e["target_pos"] = f.global_position
-	_m2b_load_data(d.get("m2b", {})) # 装备实例/小队/去重防复制
+	_m2b_load_data(_as_dict(d.get("m2b", {}))) # 装备实例/小队/去重防复制
 	_refresh_sun()
 	_m1_refresh()
 	_m2_save_meta()
@@ -18845,7 +18875,10 @@ func _greybox_demo(delta: float) -> void:
 				gb_wait = t
 			elif t - gb_tap_t > 1.6:
 				gb_tap_t = t
-				_gb_tap_world(Vector3(8.5, 0, -8))
+				if m1_panel.visible:
+					_gb_press("关闭")
+				else:
+					_gb_tap_world(Vector3(8.5, 0, -8))
 		3: # 点玛拉交谈 -> 先开交易验装备价格显示 (M2K)
 			if m1_panel.visible:
 				gb_phase = 31
@@ -18942,9 +18975,9 @@ func _greybox_demo(delta: float) -> void:
 			elif t - gb_tap_t > 1.6:
 				gb_tap_t = t
 				if _grey_inside(player.global_position) == "tavern":
-					_gb_tap_world(Vector3(8.5, 0, -8))
+					_gb_tap_world(Vector3(5.5, 0, -8))
 				else:
-					_gb_tap_world(Vector3(-8.5, 0, -8))
+					_gb_tap_world(Vector3(-10, 0, -8))
 		9: # 点艾琳
 			if m1_panel.visible:
 				gb_phase = 10
@@ -18970,10 +19003,12 @@ func _greybox_demo(delta: float) -> void:
 				gb_wait = t
 			elif t - gb_tap_t > 1.6:
 				gb_tap_t = t
-				if _grey_inside(player.global_position) == "clinic":
-					_gb_tap_world(Vector3(-8.5, 0, -8))
+				if m1_panel.visible:
+					_gb_press("关闭") # 对话误开先关闭, 面板冻结世界不硬等超时
+				elif _grey_inside(player.global_position) == "clinic":
+					_gb_tap_world(Vector3(-5.5, 0, -8))
 				else:
-					_gb_tap_world(Vector3(8.5, 0, 14))
+					_gb_tap_world(Vector3(10, 0, 14))
 		11: # 出居民楼, 全队出城门
 			if player.global_position.z < -27.5 and fabio_f.global_position.z < -27.5:
 				gb_phase = 12
@@ -18986,8 +19021,11 @@ func _greybox_demo(delta: float) -> void:
 				gb_wait = t
 			elif t - gb_tap_t > 1.6:
 				gb_tap_t = t
+				if m1_panel.visible:
+					_gb_press("关闭")
+				print("[greybox] gate-diag t=%.1f player=%s state=%s path=%d/%d target=%s fabio=%s fstate=%s fpath=%d/%d order=%s sel=%s panel=%s pending=%s" % [t - gb_wait, str(player.global_position), player.state, player.nav_path_i, player.nav_path.size(), str(player.move_target), str(fabio_f.global_position), fabio_f.state, fabio_f.nav_path_i, fabio_f.nav_path.size(), str(_m2_npc("fabio").get("order", "")), str(m2b_sel), str(m1_panel.visible), m2_pending_talk])
 				if _grey_inside(player.global_position) == "home":
-					_gb_tap_world(Vector3(8.5, 0, 14))
+					_gb_tap_world(Vector3(5.5, 0, 14))
 				else:
 					if m2b_sel.size() < 2:
 						_gb_key(KEY_TAB)
@@ -19034,10 +19072,9 @@ func _greybox_demo(delta: float) -> void:
 				_gb_key(KEY_B)
 			elif t - gb_tap_t > 2.5:
 				gb_tap_t = t
-				if _gb_press("跟随撤退"):
-					_gb_tap_world(Vector3(0, 0, -20))
-				else:
-					_gb_tap_world(Vector3(0, 0, -20))
+				if str(_m2_npc("fabio").get("order", "")) != "flee":
+					_gb_press("跟随撤退") # 敌人真追打中误点接战时重下撤退令
+				_gb_tap_world(Vector3(0, 0, -20))
 		14: # 背包
 			if t > gb_wait + 1.0:
 				_gb_assert(rpg_panel != null and rpg_panel.visible, "rpg equip opens")
@@ -19214,8 +19251,8 @@ func _m2j_demo(delta: float) -> void:
 				m2j_wait = t
 		3:
 			if t > m2j_wait + 0.5:
-				_m2j_assert(str(fabio.get("order", "")) in ["rescue", "follow"],
-					"rescue order not applied",
+				_m2j_assert(str(fabio.get("order", "")) != "rescue",
+					"rescue order not applied (no downed, auto-rescue must not set it)",
 					str(fabio.get("order", "")))
 				_gb_press("跟随")
 				m2j_phase = 4
@@ -19276,7 +19313,7 @@ func _m2j_demo(delta: float) -> void:
 					and t > m2j_wait + 3.0:
 				m2j_phase = 8
 				m2j_wait = t
-				_m2j_assert(str(fabio.get("order", "")) in ["flee", "rescue", "follow"],
+				_m2j_assert(str(fabio.get("order", "")) in ["flee", "follow"],
 					"retreat order kept, no turn-back", str(fabio.get("order", "")))
 				_shot("m2j-retreated.png")
 			elif player.state == "dead" and t > m2j_wait + 20.0:
@@ -19800,6 +19837,94 @@ func _m2l_demo(delta: float) -> void:
 				get_tree().quit(1 if m2l_fail > 0 else 0)
 
 
+
+# ---------------------------------------------------------------- 北门进出重复验收
+## --gate-demo: 固定种子下5次完整进出城(跟随/主角单独交替), 只用按钮+点地,
+## 每腿60秒上限(不延长), 超时打印路径/门/队伍诊断。正式UI无此入口。
+var gate_demo := false
+var gate_phase := -1
+var gate_t := 0.0
+var gate_wait := 0.0
+var gate_tap_t := 0.0
+var gate_fail := 0
+var gate_round := 0
+
+func _gate_assert(cond: bool, name: String, detail := "") -> void:
+	print("[gate] ", "PASS " if cond else "FAIL ", name, " ", detail)
+	if not cond:
+		gate_fail += 1
+
+func _gate_diag(tag: String) -> String:
+	var ff: Fighter = _m2_npc("fabio")["f"]
+	return "%s player=%s state=%s path=%d/%d target=%s fabio=%s fstate=%s fpath=%d/%d order=%s sel=%s panel=%s pending=%s" % [tag, str(player.global_position), player.state, player.nav_path_i, player.nav_path.size(), str(player.move_target), str(ff.global_position), ff.state, ff.nav_path_i, ff.nav_path.size(), str(_m2_npc("fabio").get("order", "")), str(m2b_sel), str(m1_panel.visible), m2_pending_talk]
+
+func _gate_demo(delta: float) -> void:
+	gate_t += maxf(delta, m2_real_dt)
+	var t := gate_t
+	var fabio_f: Fighter = _m2_npc("fabio")["f"]
+	var solo := gate_round % 2 == 1
+	match gate_phase:
+		-1:
+			if t > 0.8:
+				_gate_assert(_gb_press("新游戏"), "press new game")
+				gate_phase = 0
+				gate_wait = t
+		0: # 每轮: 全选下指令(跟随=全队出城 / 待命=主角单独, 队友留城内)
+			if t > gate_wait + 1.0:
+				_gb_key(KEY_TAB)
+				_gate_assert(_gb_press("待命" if solo else "跟随"),
+					"round%d order %s" % [gate_round, "solo-wait" if solo else "follow"])
+				if solo:
+					(m2b_portrait_btns["player"] as Button).pressed.emit()
+				print("[gate] ", _gate_diag("round%d start" % gate_round))
+				gate_phase = 1
+				gate_wait = t
+				gate_tap_t = 0.0
+		1: # 出城
+			if player.global_position.z < -28.0 and (solo or fabio_f.global_position.z < -28.0):
+				_gate_assert(true, "round%d exited gate %s" % [gate_round, "solo" if solo else "squad"],
+					_gate_diag("out"))
+				if solo:
+					_gate_assert(fabio_f.global_position.z > -24.0,
+						"round%d teammate stayed inside on wait" % gate_round,
+						str(fabio_f.global_position))
+				_shot("m2q-gate-out-%d.png" % gate_round)
+				gate_phase = 2
+				gate_wait = t
+				gate_tap_t = 0.0
+			elif t - gate_wait > 60.0:
+				_gate_assert(false, "round%d exit gate timeout" % gate_round, _gate_diag("stuck-out"))
+				gate_phase = 2
+				gate_wait = t
+				gate_tap_t = 0.0
+			elif t - gate_tap_t > 1.6:
+				gate_tap_t = t
+				_gb_tap_world(Vector3(0, 0, -32))
+		2: # 回城
+			if player.global_position.z > -24.0 and (solo or fabio_f.global_position.z > -24.0):
+				_gate_assert(true, "round%d returned inside %s" % [gate_round, "solo" if solo else "squad"],
+					_gate_diag("in"))
+				gate_round += 1
+				if gate_round >= 5:
+					_shot("m2q-gate-final.png")
+					print("[gate] DONE fail=", gate_fail)
+					get_tree().quit(1 if gate_fail > 0 else 0)
+				else:
+					gate_phase = 0
+					gate_wait = t
+			elif t - gate_wait > 60.0:
+				_gate_assert(false, "round%d return gate timeout" % gate_round, _gate_diag("stuck-in"))
+				gate_round += 1
+				if gate_round >= 5:
+					print("[gate] DONE fail=", gate_fail)
+					get_tree().quit(1)
+				else:
+					gate_phase = 0
+					gate_wait = t
+			elif t - gate_tap_t > 1.6:
+				gate_tap_t = t
+				_gb_tap_world(Vector3(0, 0, -18))
+
 # ---------------------------------------------------------------- M2M 爬行/意识验收
 ## 固定场景布置倒地状态, 之后只用触屏点地/上下文按钮推进:
 ## 醒来趴地爬行/出血不自动停/爬行自止血/达标自主站起/
@@ -19988,10 +20113,14 @@ func _m2m_demo(delta: float) -> void:
 				_m2m_assert(shout_found, "D combat shout bubble above head")
 				_shot("m2n-shout.png")
 				_m2m_assert(_gb_press("跟随撤退"), "D press follow-retreat")
-				_gb_tap_world(Vector3(0, 0, -10))
+				_gb_tap_world(Vector3(0, 0, -16))
 				m2m_phase = 13
 				m2m_wait = t
-		13: # 逃跑对方不追 -> 脏吐槽; 路人闲聊偶尔一句
+		13: # 逃跑对方不追 -> 脏吐槽; 敌人真追打, 持续点地逃进城拉开距离
+			if player.state != "dead" and player.global_position.z < -24.0 \
+					and t - float(m2m_mark.get("flee_tap", 0.0)) > 2.5:
+				m2m_mark["flee_tap"] = t
+				_gb_tap_world(Vector3(0, 0, -20))
 			var taunt_found := false
 			for fl2 in floaters:
 				if fl2.get("follow", null) != null:
@@ -20086,14 +20215,166 @@ func _m2m_demo(delta: float) -> void:
 				_m2m_assert(player.visual_root.rotation.x > 1.40,
 					"I prone chest-face-down after wake")
 				_shot("m2o-wake-in-place.png")
-				print("[m2m] DONE fail=", m2m_fail)
-				get_tree().quit(1 if m2m_fail > 0 else 0)
+				# J 原地醒保留导航层/高度: 楼梯层与二楼层分别布置后醒来
+				_m2l_reset(Vector3(0, 0, -16), Vector3(6, 0, -16), true, false)
+				player.nav_y = 1.4
+				player.nav_layer = NAV_STAIR1
+				player.global_position.y = 1.4
+				m2b_player["bleeding"] = false
+				_wake_in_place()
+				_m2m_assert(player.nav_layer == NAV_STAIR1 and absf(player.nav_y - 1.4) < 0.01
+					and player.nav_path.is_empty() and player.crawling,
+					"J wake on stairs keeps nav layer/height, path cleared",
+					"layer=%d nav_y=%.2f" % [player.nav_layer, player.nav_y])
+				player.state = "dead"
+				player.nav_y = 2.85
+				player.nav_layer = NAV_BALCONY
+				player.global_position.y = 2.85
+				_wake_in_place()
+				_m2m_assert(player.nav_layer == NAV_BALCONY and absf(player.nav_y - 2.85) < 0.01
+					and player.crawling,
+					"J wake on upper floor keeps nav layer/height",
+					"layer=%d nav_y=%.2f" % [player.nav_layer, player.nav_y])
+				m2m_mark = {"pos": player.global_position}
+				_gb_tap_world(Vector3(0, 0, -13.5))
+				m2m_phase = 17
+				m2m_wait = t
 			elif t - m2m_wait > 15.0:
 				_m2m_assert(false, "I severe wake timeout",
 					"state=%s downed=%s" % [player.state, str(m2b_player.get("downed_t"))])
 				print("[m2m] DONE fail=", m2m_fail)
 				get_tree().quit(1)
 
+
+		17: # J 爬行移动: 正式版无二楼面, 应平稳落回地面不瞬移/不穿墙
+			if t > m2m_wait + 6.0:
+				var dp2: float = Vector2(player.global_position.x - (m2m_mark["pos"] as Vector3).x,
+					player.global_position.z - (m2m_mark["pos"] as Vector3).z).length()
+				_m2m_assert(dp2 > 0.3 and dp2 < 4.0 and player.nav_y < 0.6,
+					"J crawl after upper wake moves, settles to support",
+					"dp=%.2f nav_y=%.2f pos=%s" % [dp2, player.nav_y, str(player.global_position)])
+				# K 旧存档迁移: rescue->follow, defend->wait (分别验)
+				_m2l_reset(Vector3(0, 0, -16), Vector3(3, 0, -16), false, false)
+				fabio["order"] = "rescue"
+				_m2_save_slot(3, false)
+				_m2_load_slot(3, false)
+				_m2m_assert(str(fabio.get("order", "")) == "follow",
+					"K old save rescue order migrates to follow", str(fabio.get("order", "")))
+				fabio["order"] = "defend"
+				_m2_save_slot(3, false)
+				_m2_load_slot(3, false)
+				_m2m_assert(str(fabio.get("order", "")) == "wait",
+					"K old save defend order migrates to wait", str(fabio.get("order", "")))
+				# K2 存档失效根修: 原子写备份/损坏恢复/旧版迁移/skills保留/队列迁移
+				fabio["skills"] = {"def": 33, "tough": 12}
+				fabio["queue"] = [{"type": "defend"}, {"type": "rescue"}]
+				m1.gold = 77
+				_m2_save_slot(3, false)
+				_m2_save_slot(3, false) # 第二次写生成.bak
+				_m2m_assert(FileAccess.file_exists("user://m2_slot3.json.bak"),
+					"K2 atomic save keeps .bak backup")
+				var cf := FileAccess.open("user://m2_slot3.json", FileAccess.WRITE)
+				cf.store_string("{corrupt")
+				cf.close()
+				m1.gold = 1
+				_m2m_assert(_m2_load_slot(3, false) and int(m1.gold) == 77,
+					"K2 corrupt main save recovers from .bak", str(int(m1.gold)))
+				_m2m_assert(int(_as_dict(fabio.get("skills", {})).get("def", 0)) == 33,
+					"K2 skills field preserved through migration (no M3A in main)")
+				var qtypes: Array = []
+				for cmd in _as_array(fabio.get("queue", [])):
+					qtypes.append(str(_as_dict(cmd).get("type", "")))
+				_m2m_assert(qtypes == ["wait", "follow"],
+					"K2 queued defend/rescue migrate to wait/follow", str(qtypes))
+				var of := FileAccess.open("user://m2_slot3.json", FileAccess.WRITE)
+				of.store_string(JSON.stringify({"ver": 1, "gold": 42, "day": 2}))
+				of.close()
+				_m2m_assert(_m2_load_slot(3, false) and int(m1.gold) == 42,
+					"K2 old ver1 minimal save migrates with defaults")
+				# L 自动救助仍生效(内部临时状态, 非用户救援指令):
+				# 玩家倒地+FABIO跟随在旁 -> 自动包扎读条
+				_m2l_reset(Vector3(0, 0, -16), Vector3(1.5, 0, -16), true, false)
+				fabio["order"] = "follow"
+				m2b_player["bleeding"] = true
+				m2b_player["coma_severe"] = true
+				m2b_player["coma_t"] = -1.0
+				m1.bandage = 2
+				m2m_phase = 18
+				m2m_wait = t
+		18:
+			if (not med_channel.is_empty() and str(med_channel.get("actor", "")) == "fabio") \
+					or bool(m2b_player.get("stabilized", false)):
+				_m2m_assert(true, "L auto-rescue bandage without user rescue order",
+					"med=%s order=%s" % [str(med_channel), str(fabio.get("order", ""))])
+				_shot("m2q-auto-rescue.png")
+				# M 倒地点击任意处不回城: 留原地昏迷
+				_m2l_reset(Vector3(6, 0, -34), Vector3(20, 0, -16), true, false)
+				fabio["order"] = "wait"
+				m2b_player["coma_severe"] = true
+				m2b_player["coma_t"] = -1.0
+				m2b_player["downed_t"] = 60.0
+				m2m_mark = {"pos": player.global_position}
+				var vp := get_viewport().get_visible_rect().size
+				_gb_tap_screen(vp * 0.5)
+				_gb_tap_world(Vector3(0, 0, -18))
+				m2m_phase = 19
+				m2m_wait = t
+			elif t - m2m_wait > 25.0:
+				_m2m_assert(false, "L auto-rescue timeout",
+					"med=%s order=%s fabio=%s" % [str(med_channel), str(fabio.get("order", "")), str(fabio_f.global_position)])
+				print("[m2m] DONE fail=", m2m_fail)
+				get_tree().quit(1)
+
+		19:
+			if t > m2m_wait + 1.5:
+				_m2m_assert(player.state == "dead"
+					and player.global_position.distance_to(m2m_mark["pos"]) < 0.3,
+					"M downed click anywhere stays in place, no return to town",
+					"state=%s pos=%s" % [player.state, str(player.global_position)])
+				# N 跟随撤退敌人继续追打: 接战后点跟随撤退+点远处逃
+				_m2l_reset(Vector3(0, 0, -34), Vector3(1.5, 0, -34), false, false)
+				var zak2 := _m2_npc("zak")
+				_m2l_place(zak2, Vector3(2.5, 0, -36), false)
+				zak2["aggro"] = true
+				m2b_sel = ["player"]
+				_gb_tap_world((_m2_npc("zak")["f"] as Fighter).global_position)
+				m2m_phase = 20
+				m2m_wait = t
+		20:
+			var zak_f2: Fighter = _m2_npc("zak")["f"]
+			if zak_f2.state == "combat" or t - m2m_wait > 6.0:
+				_m2m_assert(_gb_press("跟随撤退"), "N press follow-retreat in combat")
+				_gb_tap_world(Vector3(0, 0, -24))
+				m2m_mark = {"zak_pos": zak_f2.global_position,
+					"dist": zak_f2.global_position.distance_to(player.global_position)}
+				m2m_phase = 21
+				m2m_wait = t
+		21:
+			var zak_f3: Fighter = _m2_npc("zak")["f"]
+			if t > m2m_wait + 3.0:
+				_m2m_assert(zak_f3.state == "combat"
+					or zak_f3.global_position.distance_to(m2m_mark["zak_pos"]) > 0.8,
+					"N enemy keeps chasing after follow-retreat (no instant stop)",
+					"zak_state=%s opp=%s dist=%.1f" % [zak_f3.state,
+					str(zak_f3.opponent.display_name if zak_f3.opponent else "none"),
+					zak_f3.global_position.distance_to(player.global_position)])
+				_shot("m2q-flee-chase.png")
+				# 拉开>16m才仇恨脱离(布置距离, 等大脑判定)
+				_m2l_place(_m2_npc("zak"), player.global_position + Vector3(0, 0, -20), false)
+				(_m2_npc("zak")["f"] as Fighter).state = "combat"
+				(_m2_npc("zak")["f"] as Fighter).opponent = player
+				_m2_npc("zak")["aggro"] = true
+				m2m_phase = 22
+				m2m_wait = t
+		22:
+			var zak_f4: Fighter = _m2_npc("zak")["f"]
+			if zak_f4.state != "combat" or t - m2m_wait > 8.0:
+				_m2m_assert(zak_f4.state != "combat",
+					"N aggro drops only after distance >16m",
+					"zak_state=%s dist=%.1f" % [zak_f4.state,
+					zak_f4.global_position.distance_to(player.global_position)])
+				print("[m2m] DONE fail=", m2m_fail)
+				get_tree().quit(1 if m2m_fail > 0 else 0)
 
 func _m2_assert(cond: bool, name: String, detail := "") -> void:
 	print("[m2-audit] ", "PASS " if cond else "FAIL ", name, " ", detail)
@@ -21712,6 +21993,7 @@ func _m2b_leave_team(e: Dictionary) -> void:
 	_m2_relation(e, -3)
 	_m2_memory(e, "离开了队伍")
 	m2b_sel.erase(str(e["id"]))
+	m2b_sel = m2b_sel.filter(func(id: Variant) -> bool: return not _m2b_char(str(id)).is_empty())
 	if m2b_sel.is_empty():
 		m2b_sel = ["player"]
 	_m1_msg("%s离队了, 回聚落生活 (可再招募)" % str(e["name"]))
@@ -23856,7 +24138,7 @@ func _m2b_char_save(c: Dictionary) -> Dictionary:
 		"downed_t": float(c.get("downed_t", -1.0)),
 		"coma_t": float(c.get("coma_t", -1.0)),
 		"coma_severe": bool(c.get("coma_severe", false)),
-		"med_xp": int(c.get("med_xp", 0)),
+		"med_xp": int(c.get("med_xp", 0)), "skills": _as_dict(c.get("skills", {})).duplicate(),
 		"bleeding": bool(c.get("bleeding", false)),
 		"stabilized": bool(c.get("stabilized", false)),
 		"carrying": str(c.get("carrying", "")),
@@ -23870,19 +24152,19 @@ func _m2b_char_save(c: Dictionary) -> Dictionary:
 		"queue": (c.get("queue", []) as Array).duplicate(true)}
 
 func _m2b_char_load(c: Dictionary, d: Dictionary) -> void:
-	c["bag"] = (d.get("bag", []) as Array).duplicate(true)
-	c["equip"] = (d.get("equip", {}) as Dictionary).duplicate()
+	c["bag"] = _as_array(d.get("bag", [])).duplicate(true)
+	c["equip"] = _as_dict(d.get("equip", {})).duplicate()
 	if str(c.get("id", "")) != "player":
-		c["prof"] = (d.get("prof", [0, 0, 0, 0, 0, 0]) as Array).map(
+		c["prof"] = _as_array(d.get("prof", [0, 0, 0, 0, 0, 0])).map(
 			func(v: Variant) -> int: return int(v))
 		while (c["prof"] as Array).size() < 6:
 			(c["prof"] as Array).append(0)
-	c["attrs"] = (d.get("attrs", [5, 5, 5, 5]) as Array).map(
+	c["attrs"] = _as_array(d.get("attrs", [5, 5, 5, 5])).map(
 		func(v: Variant) -> int: return int(v))
 	c["stam"] = float(d.get("stam", 100.0))
 	c["wound_leg"] = bool(d.get("wound_leg", false))
 	c["wound_arm"] = bool(d.get("wound_arm", false))
-	c["shop"] = (d.get("shop", []) as Array).duplicate(true)
+	c["shop"] = _as_array(d.get("shop", [])).duplicate(true)
 	c["permadead"] = bool(d.get("permadead", false))
 	c["downed_t"] = float(d.get("downed_t", -1.0))
 	c["coma_t"] = float(d.get("coma_t", -1.0))
@@ -23901,7 +24183,11 @@ func _m2b_char_load(c: Dictionary, d: Dictionary) -> void:
 	if str(d.get("personality", "")) != "":
 		c["personality"] = str(d["personality"])
 	c["post_state"] = ""
-	c["queue"] = (d.get("queue", []) as Array).duplicate(true)
+	c["skills"] = _as_dict(d.get("skills", {})).duplicate() # 迁移保留未知字段, main不启用M3A
+	c["queue"] = _as_array(d.get("queue", [])).duplicate(true)
+	for cmd in c["queue"]:
+		if cmd is Dictionary and str(cmd.get("type", "")) in ["defend", "rescue"]:
+			cmd["type"] = "wait" if str(cmd["type"]) == "defend" else "follow"
 	c["cur_cmd"] = {}
 	_m2b_dirty(str(c.get("id", "")))
 
@@ -23923,12 +24209,12 @@ func _m2b_load_data(d: Dictionary) -> void:
 		return
 	m2b_salt = int(d.get("salt", 0))
 	m2b_uid_counter = int(d.get("uid_counter", 0))
-	_m2b_char_load(m2b_player, d.get("player", {}))
-	var npcs: Dictionary = d.get("npcs", {})
+	_m2b_char_load(m2b_player, _as_dict(d.get("player", {})))
+	var npcs: Dictionary = _as_dict(d.get("npcs", {}))
 	for e in m2_npcs:
 		if npcs.has(str(e["id"])):
-			_m2b_char_load(e, npcs[str(e["id"])])
-	m2b_sel = (d.get("sel", ["player"]) as Array).map(
+			_m2b_char_load(e, _as_dict(npcs[str(e["id"])]))
+	m2b_sel = _as_array(d.get("sel", ["player"])).map(
 		func(v: Variant) -> String: return str(v))
 	m2b_run_mode = bool(d.get("run_mode", true))
 	m2_wanted = bool(d.get("wanted", false))
@@ -23969,6 +24255,9 @@ func _m2b_load_data(d: Dictionary) -> void:
 		for list_key in ["bag", "shop"]:
 			var lst: Array = c.get(list_key, [])
 			for i in range(lst.size() - 1, -1, -1):
+				if not (lst[i] is Dictionary):
+					lst.remove_at(i)
+					continue
 				var it: Dictionary = lst[i]
 				var uid := str(it.get("uid", ""))
 				if uid == "" or seen.has(uid) or _m2b_tpl(str(it.get("tpl", ""))).is_empty():
