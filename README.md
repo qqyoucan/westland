@@ -9,6 +9,18 @@
 5. 正式玩法基准 = 原版战斗小样 `main.tscn`/`scripts/main.gd`；新版街区只是美术测试，不开发摇杆/手动按钮模式；新美术以视觉层整合进原版，不在街区重写战斗。
 6. 每轮先截图/GIF 给 Hao 确认，点头再托管。
 
+## v2026.12.21-m2s nav物理盒同步 (2026-12-21)
+
+根因: 正式版nav_surfaces只有ground一层, _nav_build_physics仍建
+stair/balcony/bridge/roof物理盒(meta nav_surface=1..5), 点击命中
+隐形盒即nav_surfaces[id]越界(_nav_raycast index1), 且挡地面点击
+致出城/营地超时。修: 物理盒与nav_surfaces同步(正式只建ground),
+_nav_raycast对surface_id/solid_idx/snap_layer加边界守卫。
+visual_adapter模型load/instantiate空守卫(基线已有问题)。
+验收Xvfb --greybox-demo fail=0(home roof cut PASS),
+--gate-demo fail=0。托管包export/hosting-m2s交父代理原地址
+不重新share, iPad真机未测, 未验收不进M3。
+
 ## v2026.12.21-m2r 正式HUD重构 (2026-12-21)
 
 #11 HUD 14项只UI表现/布局, 不改48招/伤害/模型/成长/存档:

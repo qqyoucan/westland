@@ -2655,8 +2655,14 @@ func _nav_build_physics() -> void:
 	root.name = "NavCollision"
 	add_child(root)
 	# [中心, 尺寸, 旋转, 层id]
+	# 物理盒必须与 nav_surfaces 同步: 正式版只有 ground 一层, 若仍建
+	# stair/roof 盒(meta id 1..5) 点击命中即 nav_surfaces[id] 越界,
+	# 且隐形盒会挡地面点击致出城/营地超时。非正式才建上层盒。
 	var walk_shapes := [
 		[Vector3(0, -0.05, -5.0), Vector3(80, 0.1, 82.0), Vector3.ZERO, NAV_GROUND] if formal else [Vector3(0, -0.05, -2.5), Vector3(38, 0.1, 35.0), Vector3.ZERO, NAV_GROUND],
+	]
+	if not formal:
+		walk_shapes.append_array([
 		[Vector3(-2.51, 1.36, -8.37), Vector3(1.08, 0.12, 5.3),
 			Vector3(atan2(2.8, 4.35), 0, 0), NAV_STAIR1],
 		[Vector3(-6.27, 2.83, -11.02), Vector3(8.65, 0.12, 0.95), Vector3.ZERO, NAV_BALCONY],
@@ -2664,7 +2670,7 @@ func _nav_build_physics() -> void:
 			Vector3(0, 0, -atan2(2.85, 4.32)), NAV_STAIR2],
 		[Vector3(-6.22, 5.68, -10.82), Vector3(1.2, 0.12, 3.05), Vector3.ZERO, NAV_BRIDGE],
 		[Vector3(-6.37, 5.68, -14.5), Vector3(8.25, 0.12, 5.5), Vector3.ZERO, NAV_ROOF],
-	]
+		])
 	for ws in walk_shapes:
 		_nav_phys_box(root, ws[0], ws[1], ws[2], int(ws[3]), -1)
 	for si in nav_solids.size():
@@ -2706,6 +2712,8 @@ func _nav_raycast(screen_pos: Vector2) -> Dictionary:
 	var body := hit["collider"] as StaticBody3D
 	var surface_id := int(body.get_meta("nav_surface", -1))
 	var point: Vector3 = hit["position"]
+	if surface_id >= nav_surfaces.size():
+		surface_id = -1 # meta 与 nav_surfaces 不同步时按障碍吸附, 禁越界
 	if surface_id >= 0:
 		var s: Dictionary = nav_surfaces[surface_id]
 		var r: Rect2 = s["rect"]
@@ -2718,11 +2726,11 @@ func _nav_raycast(screen_pos: Vector2) -> Dictionary:
 	# 点中墙体/障碍: 按障碍高度带吸附到同层最近可达点, 否则地面墙前
 	var solid_idx := int(body.get_meta("nav_solid", -1))
 	var snap_layer := NAV_GROUND
-	if solid_idx >= 0:
+	if solid_idx >= 0 and solid_idx < nav_solids.size():
 		var y0 := float(nav_solids[solid_idx]["y0"])
-		if y0 >= 5.4:
+		if y0 >= 5.4 and NAV_ROOF < nav_surfaces.size():
 			snap_layer = NAV_ROOF
-		elif y0 >= 2.5 and y0 <= 3.4:
+		elif y0 >= 2.5 and y0 <= 3.4 and NAV_BALCONY < nav_surfaces.size():
 			snap_layer = NAV_BALCONY
 	var s2: Dictionary = nav_surfaces[snap_layer]
 	var r2: Rect2 = s2["rect"]

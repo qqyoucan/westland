@@ -433,7 +433,14 @@ func setup(f: Node3D, role_name: String, body := "", faction_name := "",
 		else ("res://assets/models/rocketbox/" + str(ROCKET_MODELS[body_type]) + ".glb" \
 		if is_rocket else "res://assets/models/Body_" + body_type + ".glb"))
 	print("[visual] role=", role, " body=", body_type, " model=", model_path)
-	var inst: Node3D = load(model_path).instantiate()
+	var packed := load(model_path) as PackedScene
+	if packed == null:
+		push_error("[visual] model load failed: " + model_path)
+		return
+	var inst: Node3D = packed.instantiate() as Node3D
+	if inst == null:
+		push_error("[visual] model instantiate failed: " + model_path)
+		return
 	if is_astro:
 		inst.rotation.y = PI # 面罩朝角色 +Z, 解剖 L 落游戏左
 	add_child(inst)
