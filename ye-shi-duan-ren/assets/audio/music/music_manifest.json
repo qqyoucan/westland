@@ -1,0 +1,41 @@
+[
+  {
+    "file": "assets/audio/music/explore_electric_city.ogg",
+    "title": "Electric City Part 1",
+    "author": "Tsorthan Grove",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/electric-city",
+    "duration_s": 76.8,
+    "loop": true,
+    "channels": 2,
+    "sample_rate": 44100,
+    "rms_dbfs": -24.0,
+    "size_bytes": 907763
+  },
+  {
+    "file": "assets/audio/music/combat_electric_city.ogg",
+    "title": "Electric City Part 2",
+    "author": "Tsorthan Grove",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/electric-city",
+    "duration_s": 115.2,
+    "loop": true,
+    "channels": 2,
+    "sample_rate": 44100,
+    "rms_dbfs": -22.0,
+    "size_bytes": 1594305
+  },
+  {
+    "file": "assets/audio/music/tension_shadows.ogg",
+    "title": "When the Shadows Gather",
+    "author": "Tsorthan Grove",
+    "license": "CC0-1.0",
+    "source": "https://opengameart.org/content/when-the-shadows-gather",
+    "duration_s": 153.6,
+    "loop": true,
+    "channels": 2,
+    "sample_rate": 44100,
+    "rms_dbfs": -25.0,
+    "size_bytes": 1511766
+  }
+]

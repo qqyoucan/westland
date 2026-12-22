@@ -3541,6 +3541,7 @@ func build_shop_menu(root: Control) -> void:
 	shop_list_box.add_theme_constant_override("separation", 7)
 	shop_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(shop_list_box)
+	_register_touch_scroll(scroll)
 	var close_b := Button.new()
 	close_b.text = "离开"
 	close_b.custom_minimum_size = Vector2(576, 48)
@@ -3589,6 +3590,7 @@ func build_loot_panel(root: Control) -> void:
 	loot_list_box.add_theme_constant_override("separation", 7)
 	loot_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(loot_list_box)
+	_register_touch_scroll(scroll)
 	var all_b := Button.new()
 	all_b.text = "全部取走（已拥有唯一装备除外）"
 	all_b.custom_minimum_size = Vector2(576, 48)
@@ -4444,8 +4446,9 @@ func spawn_npc(pos: Vector3, rot_y: float, cfg: Dictionary, kind: String) -> voi
 		p.merge({"hips": Vector3(0, 0.94, 0), "torso_rot": Vector3(0.05, 0.12, 0),
 			"el_r": Vector3(0.30, 1.14, -0.14), "wr_r": Vector3(0.27, 0.90, -0.30),
 			"el_l": Vector3(-0.30, 1.14, 0.20), "wr_l": Vector3(-0.26, 0.92, 0.36),
-			"knee_r": Vector3(0.14, 0.52, -0.26), "ank_r": Vector3(0.16, 0.16, -0.52),
-			"knee_l": Vector3(-0.14, 0.50, 0.30), "ank_l": Vector3(-0.15, 0.09, 0.50)}, true)
+			# 自然站立双脚微错, 禁迈步冻结姿 (Hao截图: 青袖NPC箱旁迈步静止)
+			"knee_r": Vector3(0.14, 0.51, -0.03), "ank_r": Vector3(0.16, 0.09, -0.07),
+			"knee_l": Vector3(-0.14, 0.50, 0.05), "ank_l": Vector3(-0.15, 0.09, 0.10)}, true)
 	else:
 		p.merge({"torso_rot": Vector3(0.13, 0, 0), "head_rot": Vector3(0.16, -0.2, 0),
 			"el_r": Vector3(0.32, 1.12, -0.10), "wr_r": Vector3(0.10, 0.94, -0.26),
@@ -4499,7 +4502,7 @@ func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
 		"street": false, "story_id": "", "carry": {"money": 0, "items": {}},
 		"counted_down": false, "flee_dest": Vector3.ZERO, "loot_wake_chance": 0.30,
 		"team": 0 if kind == "hero" else 1, "parked": false, "target": null,
-		"pose": p, "home": pos, "flash": 0.0,
+		"pose": p, "home": pos, "spawn_home": pos, "spawn_rot": rot_y, "flash": 0.0,
 		"strafe": -1.0 if kind == "spear" else 1.0, "strafe_t": rng.randf_range(0.4, 1.2),
 		"counter": false, "counter_t": 0.0, "retreat_t": 0.0,
 		"vel": Vector3.ZERO, "knock_vel": Vector3.ZERO, "step_acc": 0.0,
@@ -4660,8 +4663,12 @@ func _ready() -> void:
 	amb_test = "--ambtest" in args
 	amb_demo = "--ambdemo" in args
 	p34_test = "--p34atest" in args
+	retry_test = "--retrytest" in args
+	npc_test = "--npctest" in args
+	mus_test = "--mustest" in args
+	mus_demo = "--musdemo" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
-	if amb_demo: # 录像用独立干净存档, 不读正式档
+	if amb_demo or mus_demo: # 录像用独立干净存档, 不读正式档
 		save_path = "user://ye_shi_save_test_ambdemo.json"
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a4 in args:
@@ -4936,6 +4943,9 @@ func _ready() -> void:
 				if hud_shot == "chain_cart":
 					dlg.flags["cart_job"] = true
 				open_dialogue(cspec[1])
+			"npc_crate": # 截图NPC复查: 诊所门口青袖NPC+箱堆近景
+				cam_target = Vector3(4.6, 0.6, -3.6)
+				cam_ortho = 6.5
 			"settings": open_menu("settings")
 			"bag": open_menu("bag")
 			"log": open_menu("log")
@@ -5125,6 +5135,12 @@ func _ready() -> void:
 		await battle_audit()
 	if p34_test:
 		await p34_audit()
+	if retry_test:
+		await retry_audit()
+	if npc_test:
+		await npc_audit()
+	if mus_test:
+		await mus_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -5222,7 +5238,36 @@ var amb_active_local := 0 # 当前有声局部声源数 (上限6)
 var amb_slider: HSlider
 var amb_vol_label: Label
 var amb_test := false
+# S2 动态音乐: 独立 Music 总线默认45%, 两播放器交叉淡化只播一首
+var music_volume := 0.45
+var music_slider: HSlider
+var music_vol_label: Label
+var music_players: Array = []
+var music_streams := {}
+var music_state := "quiet" # quiet/explore/tension/combat
+var music_track := ""
+var music_cur_idx := 0
+var music_levels := [0.0, 0.0] # 两播放器线性电平
+var music_pos := {"explore": 0.0, "tension": 0.0, "combat": 0.0}
+var music_explore_wait := 4.5 # 新进游戏等3-6秒渐入
+var music_explore_t := 0.0
+var music_combat_hold := 0.0
+var music_switch_cd := 0.0
+var music_duck_db := 0.0
+var music_dlg_t := 0.0
+var mus_test := false
+var mus_demo := false
+var mus_demo_step := 0
+var mus_demo_t := 0.0
 var p34_test := false
+var retry_test := false
+var npc_test := false
+var npc_sim_fast := false # npctest加速模拟跳过姿势求解(只验移动/卡位)
+var touch_scrolls: Array = [] # 已注册触屏拖动滚动区
+var scroll_drag_ref: ScrollContainer = null
+var scroll_drag_start := Vector2.ZERO
+var scroll_dragging := false
+var scroll_disabled_btns: Array = []
 var amb_demo := false
 var amb_demo_step := 0
 var amb_demo_t := 0.0
@@ -6328,6 +6373,7 @@ func build_audio() -> void:
 	sfx_ui_players = sfx_players
 	print("[audio] variants=", total, " cats=", sfx_variants.size(), " bus_db=", AudioServer.get_bus_volume_db(0))
 	build_ambience()
+	build_music()
 
 # ---------- S1 环境音 (Hao ZIP 9 OGG: 7循环+2随机, CC0, 见 assets/audio/ambience/LICENSE_SOURCES.md) ----------
 # 声场: 夜市 market+wok / 暗巷 alley+city低 / 酒吧 bar / 诊所 clinic / 废楼 ventilation+creak随机
@@ -6470,6 +6516,166 @@ func _play_amb_oneshot(id: String, hp: Vector3) -> void:
 			pl.volume_db = linear_to_db(lin)
 			pl.play()
 			return
+
+# ---------- S2 动态音乐 (3 OGG CC0, 见 assets/audio/music/LICENSE_SOURCES.md) ----------
+# 探索不常驻: 完整播放后安静30-75s; 废楼/高危区 tension 低音量;
+# 真实交战才 combat; 对话 -10dB; 结束等5s确认再淡回环境音
+const MUSIC_DEFS := {
+	"explore": ["explore_electric_city.ogg", -8.0, 76.8],
+	"tension": ["tension_shadows.ogg", -12.0, 153.6],
+	"combat": ["combat_electric_city.ogg", -5.0, 115.2],
+}
+
+func build_music() -> void:
+	if not music_players.is_empty():
+		return
+	for track in MUSIC_DEFS.keys():
+		var path := "res://assets/audio/music/" + str(MUSIC_DEFS[track][0])
+		if ResourceLoader.exists(path):
+			var st: AudioStream = load(path)
+			if st is AudioStreamOggVorbis:
+				(st as AudioStreamOggVorbis).loop = true
+			music_streams[track] = st
+	for i in range(2):
+		var pl := AudioStreamPlayer.new()
+		pl.bus = "Music"
+		pl.volume_db = -60.0
+		add_child(pl)
+		music_players.append(pl)
+	apply_music_bus()
+	print("[music] tracks=", music_streams.size(), " players=", music_players.size())
+
+func apply_music_bus() -> void:
+	var bi := AudioServer.get_bus_index("Music")
+	if bi < 0:
+		return
+	if music_volume <= 0.001:
+		AudioServer.set_bus_mute(bi, true)
+	else:
+		AudioServer.set_bus_mute(bi, false)
+		AudioServer.set_bus_volume_db(bi, linear_to_db(music_volume) + music_duck_db)
+
+func _music_in_combat() -> bool:
+	if hero_e.is_empty() or hero_e["dead"]:
+		return false
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	for e in entities:
+		if int(e.get("team", 1)) != 1 or e["dead"] or e.get("parked", false) \
+				or bool(e.get("freed", false)):
+			continue
+		# 真实交战: 已仇恨锁定主角且近距, 或主角正在攻击该目标
+		# 远处红名/看见敌人不触发
+		var d: float = hp.distance_to((e["rig"] as Rig).position)
+		if bool(e.get("aggro", false)) and e.get("target", null) == hero_e and d < 12.0:
+			return true
+		if hero_e.get("target", null) == e and str(hero_e.get("state", "")) == "combat" and d < 6.0:
+			return true
+	return false
+
+func _music_in_danger(hp: Vector3) -> bool:
+	# 废楼院落 + 西南废墟高危区; 正常夜市不播 tension
+	if hp.distance_to(Vector3(-34.5, 0, 21.5)) < 15.0:
+		return true
+	if hp.x < -26.0 and hp.z > 10.0:
+		return true
+	return false
+
+func _music_switch(track: String) -> void:
+	if track == music_track:
+		return
+	# 保存当前曲位置 (tension/explore 跨边界续播不从头)
+	if music_track != "" and (music_players[music_cur_idx] as AudioStreamPlayer).playing:
+		music_pos[music_track] = (music_players[music_cur_idx] as AudioStreamPlayer).get_playback_position()
+	music_track = track
+	music_switch_cd = 2.0
+	if track == "":
+		return
+	var other := 1 - music_cur_idx
+	var pl: AudioStreamPlayer = music_players[other]
+	pl.stream = music_streams.get(track)
+	pl.volume_db = -60.0
+	music_levels[other] = 0.0
+	if audio_unlocked and pl.stream != null:
+		pl.play(float(music_pos.get(track, 0.0)))
+	music_cur_idx = other
+	if track == "explore":
+		music_explore_t = float(music_pos.get("explore", 0.0))
+
+func update_music(delta: float) -> void:
+	if music_players.is_empty() or hero_e.is_empty():
+		return
+	music_switch_cd = maxf(0.0, music_switch_cd - delta)
+	# 对话 ducking -10dB (2秒内降下, 关后慢慢恢复)
+	var duck_target := -10.0 if dlg_open else 0.0
+	music_duck_db = move_toward(music_duck_db, duck_target,
+		(5.0 if dlg_open else 3.5) * delta)
+	apply_music_bus()
+	if dlg_open:
+		music_dlg_t += delta
+	else:
+		music_dlg_t = 0.0
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	var fighting := _music_in_combat()
+	if fighting:
+		music_combat_hold = 5.0 # 结束等5s确认无持续战斗
+		music_explore_wait = maxf(music_explore_wait, 10.0) # 战后先安静回环境音
+	else:
+		music_combat_hold = maxf(0.0, music_combat_hold - delta)
+	var want := "quiet"
+	if hero_e["dead"]:
+		want = "quiet" # 失败音乐快速渐出交诊所环境音
+		music_explore_wait = maxf(music_explore_wait, 12.0)
+	elif fighting or music_combat_hold > 0.0:
+		want = "combat"
+	elif _music_in_danger(hp):
+		want = "tension"
+	elif music_state == "explore":
+		music_explore_t += delta
+		if music_explore_t >= float(MUSIC_DEFS["explore"][2]):
+			want = "quiet"
+			music_explore_wait = rng.randf_range(30.0, 75.0)
+			music_pos["explore"] = 0.0
+		else:
+			want = "explore"
+	else:
+		if not dlg_open:
+			music_explore_wait -= delta
+		want = "explore" if music_explore_wait <= 0.0 else "quiet"
+	# 长篇阅读: 对话超45s自动结束音乐留环境声
+	if dlg_open and music_dlg_t > 45.0 and want == "explore":
+		want = "quiet"
+		music_explore_wait = maxf(music_explore_wait, 20.0)
+	if want != music_state and (music_switch_cd <= 0.0 or want == "combat"):
+		music_state = want
+		_music_switch("" if want == "quiet" else want)
+	# 交叉淡化: 当前曲目标电平, 另一播放器淡出停播
+	for i in range(2):
+		var pl: AudioStreamPlayer = music_players[i]
+		var tgt := 0.0
+		if i == music_cur_idx and music_track != "":
+			tgt = db_to_linear(float(MUSIC_DEFS[music_track][1]))
+			if music_state == "explore" and music_explore_t > float(MUSIC_DEFS["explore"][2]) - 3.0:
+				tgt *= clampf((float(MUSIC_DEFS["explore"][2]) - music_explore_t) / 3.0, 0.0, 1.0)
+		var tau := 0.45 if (music_state == "combat" and tgt > float(music_levels[i])) else 1.0
+		if hero_e["dead"]:
+			tau = 0.3
+		music_levels[i] = lerpf(float(music_levels[i]), tgt, 1.0 - exp(-delta / tau))
+		var lv := float(music_levels[i])
+		if audio_unlocked and lv > 0.004:
+			if not pl.playing and pl.stream != null:
+				pl.play(float(music_pos.get(music_track, 0.0)) if i == music_cur_idx else 0.0)
+			pl.volume_db = linear_to_db(maxf(lv, 0.0001))
+		elif pl.playing and lv <= 0.004:
+			pl.stop()
+
+func music_snapshot() -> Dictionary:
+	var playing := 0
+	for pl in music_players:
+		if (pl as AudioStreamPlayer).playing:
+			playing += 1
+	return {"state": music_state, "track": music_track, "playing": playing,
+		"level": float(music_levels[music_cur_idx]), "duck": music_duck_db,
+		"wait": music_explore_wait}
 
 func amb_snapshot() -> Dictionary:
 	var out := {}
@@ -6800,9 +7006,12 @@ func zoom_at(at: Vector2, new_zoom: float) -> void:
 	_clamp_pan()
 
 func _clamp_pan() -> void:
+	# 限幅修正同步到 cam_target, 否则拖过界后跟随lerp把视角弹回(跳变)
+	var before := cam_pan
 	cam_pan.x = clampf(cam_pan.x, -44.0, 32.0)
 	cam_pan.z = clampf(cam_pan.z, -36.0, 26.0)
 	cam_pan.y = 0.0
+	cam_target += cam_pan - before
 
 func reset_camera() -> void:
 	set_zoom(1.0)
@@ -6817,14 +7026,18 @@ func set_game_speed(sp: float) -> void:
 	log_msg("倍速：%s" % ("暂停" if sp == 0.0 else str(sp) + "x"))
 	refresh_hud()
 func pan_by_screen(dxy: Vector2) -> void:
-	var vp := get_viewport().get_visible_rect().size
-	var wpp := cam_ortho / maxf(vp.y, 1.0)
-	var right := Vector3(0.707, 0, 0.707) # v0.12 西南相机屏幕右=东南
-	var up_ground := Vector3(0.707, 0, -0.707) # 屏幕上=东北
-	# 拖动方向跟手: 手指右移->场景右移(镜头左移), 下移->场景下移
-	var move := right * dxy.x * wpp - up_ground * dxy.y * wpp * 1.25
-	cam_pan -= move
-	cam_target -= move # 立即跟手, 不等跟随lerp
+	# 根修: 旧硬编码屏幕右/上是西南相机方位, v0.12 相机翻到东南后
+	# 未同步, 拖动方向整体转90°(右拖场景往右下斜移)=视角bug。
+	# 改为地面锚点法: 手指下地面点拖动前后保持不动, 与当前相机
+	# 角度/缩放严格一致, 只平移不旋转不倾斜。
+	set_camera(cam_target, cam_ortho)
+	var center := get_viewport().get_visible_rect().size * 0.5
+	var before := ground_at_screen(center)
+	var after := ground_at_screen(center + dxy)
+	var delta := before - after
+	delta.y = 0.0
+	cam_pan += delta
+	cam_target += delta # 立即跟手, 不等跟随lerp
 	_clamp_pan()
 
 func setup_shot_kind() -> void:
@@ -8251,7 +8464,7 @@ func wake_enemy(e: Dictionary, reason: String) -> void:
 			best_d = d
 			best = ex
 	e["flee_dest"] = best
-	e["home"] = best
+	# 原始出生点 spawn_home 永不被撤退目的地覆盖 (重试恢复原位)
 	rig.position.y = 0.0
 	rig.rotation = Vector3(0, rig.rotation.y, 0)
 	(e["label"] as Label3D).text = str(e["name"])
@@ -9384,6 +9597,25 @@ const QUEST_BATTLES := {
 			["c", "claw", "清障队打手", Vector3(-30.5, 0, 21.5), -1.57, 160.0, 0.08]]},
 }
 
+## 任务敌人原始出生点: 独立字段 spawn_home, 撤退/离场永不覆盖;
+## 旧档 home 已被街口污染时按规格表修复
+func quest_spawn_spec(e: Dictionary) -> Array:
+	var enc := str(e.get("quest_encounter", ""))
+	var sid := str(e.get("story_id", ""))
+	if enc == "" or not QUEST_BATTLES.has(enc):
+		return []
+	var suffix := sid.trim_prefix(enc + ":")
+	for fs in QUEST_BATTLES[enc]["foes"]:
+		if str(fs[0]) == suffix:
+			return fs
+	return []
+
+func quest_spawn_home(e: Dictionary) -> Vector3:
+	var fs := quest_spawn_spec(e)
+	if not fs.is_empty():
+		return fs[3]
+	return e.get("spawn_home", e.get("home", Vector3.ZERO))
+
 func sync_chain_npcs() -> void:
 	# cart 打手 NPC: 未取回且未开战时在场, 取回/开战后离场
 	var show_cart := true
@@ -9430,6 +9662,10 @@ func start_quest_battle(encounter: String, result_node: String) -> bool:
 	var existing := quest_enemies(encounter)
 	if existing.is_empty():
 		for fs in spec["foes"]:
+			# 已死亡/清理/倒地的剧情敌人读档后实体可能不存在, 不得重建复活
+			if str(story_states.get(encounter + ":" + str(fs[0]), "")) \
+					in ["dead", "cleaned", "critical", "unconscious"]:
+				continue
 			var cfg: Dictionary = alley_cfg(str(fs[0])) if encounter == "alley_brawl" \
 				else enemy_cfg(str(fs[1]))
 			var e := spawn_entity(str(fs[1]), str(fs[2]), fs[3], float(fs[4]),
@@ -9439,17 +9675,27 @@ func start_quest_battle(encounter: String, result_node: String) -> bool:
 			e["street"] = false
 			e["armor"] = float(fs[6])
 			e["home"] = fs[3]
+			e["spawn_home"] = fs[3] # 原始出生点独立保存, 撤退不覆盖
+			e["spawn_rot"] = float(fs[4])
 			e["carry"] = {"money": 12, "items": {"bandage": 1} if str(fs[0]) == "b" else {}}
 			sync_looted(e)
 			existing.append(e)
 	else:
-		# 重试: 存活者回原位再战 (已死亡/清理者不复活, 人数随存活状态)
+		# 重试: 存活者各自回原始出生点再战, 不聚集街口
+		# (已死亡/清理者不复活, 人数随存活状态)
 		for e in existing:
 			if e["dead"] or bool(e.get("freed", false)):
 				continue
 			if str(e.get("down_state", "")) != "":
 				continue # 昏迷/重伤者不强行拉起
-			(e["rig"] as Rig).position = e.get("home", arena)
+			var origin := quest_spawn_home(e)
+			e["spawn_home"] = origin
+			e["home"] = origin
+			e["flee_dest"] = Vector3.ZERO
+			(e["rig"] as Rig).position = origin
+			var fs2 := quest_spawn_spec(e)
+			(e["rig"] as Rig).rotation.y = float(fs2[4]) if not fs2.is_empty() \
+				else float(e.get("spawn_rot", 0.0))
 			(e["rig"] as Rig).visible = true
 			(e["label"] as Label3D).visible = true
 			e["parked"] = false
@@ -9497,7 +9743,7 @@ func finish_quest_battle(outcome: String) -> void:
 						bd = d
 						best = ex
 				e["flee_dest"] = best
-				e["home"] = best
+				# 只记撤退目的地, 不覆盖 home/spawn_home 原始出生点
 				record_story_state(e)
 	if outcome == "win":
 		for e in quest_enemies(encounter):
@@ -9888,6 +10134,7 @@ func _input(event: InputEvent) -> void:
 	# v0.7: _input 先于 GUI, 点按钮/地面/任意处都算手势解锁 (iOS Safari)
 	if (event is InputEventKey and event.pressed) or (event is InputEventMouseButton and event.pressed) or (event is InputEventScreenTouch and event.pressed):
 		unlock_audio()
+	_handle_scroll_input(event)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if demo:
@@ -10665,6 +10912,7 @@ func build_map_event_panels(root: Control) -> void:
 	scroll.position = Vector2(24, 110)
 	scroll.size = Vector2(552, 368)
 	event_panel.add_child(scroll)
+	_register_touch_scroll(scroll)
 	event_list_box = VBoxContainer.new()
 	event_list_box.add_theme_constant_override("separation", 7)
 	scroll.add_child(event_list_box)
@@ -10692,10 +10940,15 @@ func save_game() -> void:
 			var ep: Vector3 = e.get("clean_pos", Vector3.ZERO) \
 				if bool(e.get("freed", false)) else (e["rig"] as Rig).position
 			var home: Vector3 = e.get("home", ep)
+			var spawn_home: Vector3 = quest_spawn_home(e) \
+				if str(e.get("quest_encounter", "")) != "" \
+				else e.get("spawn_home", home)
 			var fd: Vector3 = e.get("flee_dest", Vector3.ZERO)
 			foes.append({"uid": int(e.get("uid", 0)), "kind": e["kind"],
 				"name": str(e["name"]), "x": ep.x, "z": ep.z,
 				"home_x": home.x, "home_z": home.z,
+				"spawn_home_x": spawn_home.x, "spawn_home_z": spawn_home.z,
+				"spawn_rot": float(e.get("spawn_rot", 0.0)),
 				"rot_y": 0.0 if bool(e.get("freed", false)) else (e["rig"] as Rig).rotation.y,
 				"quest_encounter": str(e.get("quest_encounter", "")),
 				"hp": float(e["hp"]), "maxhp": float(e["maxhp"]),
@@ -10739,7 +10992,7 @@ func save_game() -> void:
 		"hp": float(hero_e.get("hp", 240.0)),
 		"maxhp": float(hero_e.get("maxhp", 240.0)),
 		"bleed": bool(hero_e.get("bleed", false)),
-		"amb_volume": amb_volume,
+		"amb_volume": amb_volume, "music_volume": music_volume,
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -10764,6 +11017,12 @@ func load_save() -> void:
 		amb_slider.set_value_no_signal(amb_volume * 100.0)
 	if amb_vol_label:
 		amb_vol_label.text = "%d%%" % int(round(amb_volume * 100.0))
+	music_volume = clampf(float(parsed.get("music_volume", 0.45)), 0.0, 1.0)
+	apply_music_bus()
+	if music_slider:
+		music_slider.set_value_no_signal(music_volume * 100.0)
+	if music_vol_label:
+		music_vol_label.text = "%d%%" % int(round(music_volume * 100.0))
 	for id in parsed.get("discovered", []):
 		discovered_shops[str(id)] = true
 	log_history = []
@@ -10885,6 +11144,15 @@ func load_save() -> void:
 			rig.rotation.y = float(fd.get("rot_y", rig.rotation.y))
 			e["home"] = Vector3(float(fd.get("home_x", rig.position.x)), 0,
 				float(fd.get("home_z", rig.position.z)))
+			e["spawn_home"] = Vector3(float(fd.get("spawn_home_x", e["home"].x)), 0,
+				float(fd.get("spawn_home_z", e["home"].z)))
+			e["spawn_rot"] = float(fd.get("spawn_rot", rig.rotation.y))
+			e["story_id"] = str(fd.get("story_id", e.get("story_id", "")))
+			e["quest_encounter"] = str(fd.get("quest_encounter", e.get("quest_encounter", "")))
+			if str(e["quest_encounter"]) != "":
+				# 旧档 home/spawn_home 可能已被撤退街口污染, 按规格表修复原位
+				e["spawn_home"] = quest_spawn_home(e)
+				e["home"] = e["spawn_home"]
 			e["maxhp"] = float(fd.get("maxhp", e["maxhp"]))
 			e["hp"] = clampf(float(fd.get("hp", e["maxhp"])), 0.0, float(e["maxhp"]))
 			e["aggro"] = bool(fd.get("aggro", false))
@@ -11671,7 +11939,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or retry_test or npc_test or mus_test or mus_demo \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
@@ -11716,6 +11984,97 @@ func _rpg_label(parent: Control, text: String, px := 16,
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
+
+## 触屏拖动滚动: 子按钮 mouse_filter=STOP 会吞拖动, ScrollContainer
+## 原生拖滚在 iPad 上不生效。注册后 _input 全局接管: 按下在滚动区内,
+## 移动>10px 开始滚动并禁用子按钮防误触选中/装备, 松手恢复; 点选照常。
+func _register_touch_scroll(scroll: ScrollContainer) -> void:
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	scroll.scroll_deadzone = 8
+	if not touch_scrolls.has(scroll):
+		touch_scrolls.append(scroll)
+
+func _scroll_at(pos: Vector2) -> ScrollContainer:
+	for i in range(touch_scrolls.size() - 1, -1, -1):
+		var sc: ScrollContainer = touch_scrolls[i]
+		if not is_instance_valid(sc):
+			touch_scrolls.remove_at(i)
+			continue
+		if sc.is_visible_in_tree() and sc.get_global_rect().has_point(pos):
+			return sc
+	return null
+
+func _scroll_set_btns_enabled(enabled: bool) -> void:
+	if enabled:
+		for b in scroll_disabled_btns:
+			if is_instance_valid(b):
+				(b as Button).disabled = false
+		scroll_disabled_btns.clear()
+	elif scroll_drag_ref != null:
+		for node in scroll_drag_ref.find_children("*", "Button", true, false):
+			var btn := node as Button
+			if not btn.disabled:
+				btn.disabled = true
+				scroll_disabled_btns.append(btn)
+
+func _handle_scroll_input(event: InputEvent) -> bool:
+	# 返回 true=已接管滚动手势
+	if event is InputEventMouseButton and event.pressed \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var sc := _scroll_at(event.position)
+		if sc != null:
+			sc.scroll_vertical += -70 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 70
+			get_viewport().set_input_as_handled()
+			return true
+		return false
+	var press_pos := Vector2.ZERO
+	var is_press := false
+	var is_release := false
+	var drag_rel := Vector2.ZERO
+	var drag_pos := Vector2.ZERO
+	var is_drag := false
+	if event is InputEventScreenTouch:
+		press_pos = event.position
+		is_press = event.pressed
+		is_release = not event.pressed
+	elif event is InputEventScreenDrag:
+		is_drag = true
+		drag_pos = event.position
+		drag_rel = event.relative
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		press_pos = event.position
+		is_press = event.pressed
+		is_release = not event.pressed
+	elif event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+		is_drag = true
+		drag_pos = event.position
+		drag_rel = event.relative
+	if is_press:
+		scroll_drag_ref = _scroll_at(press_pos)
+		scroll_drag_start = press_pos
+		scroll_dragging = false
+		return false
+	if is_drag and scroll_drag_ref != null:
+		if not scroll_dragging and drag_pos.distance_to(scroll_drag_start) > 10.0:
+			scroll_dragging = true
+			_scroll_set_btns_enabled(false)
+		if scroll_dragging:
+			scroll_drag_ref.scroll_vertical -= int(round(drag_rel.y))
+			get_viewport().set_input_as_handled()
+			return true
+		return false
+	if is_release:
+		var was := scroll_dragging
+		scroll_dragging = false
+		scroll_drag_ref = null
+		if was:
+			# 松手帧后恢复按钮, 防本次松手误触选中/装备
+			get_tree().create_timer(0.05).timeout.connect(
+				func() -> void: _scroll_set_btns_enabled(true))
+			get_viewport().set_input_as_handled()
+			return true
+	return false
 
 func build_rpg_panel(root: Control) -> void:
 	rpg_panel = Panel.new()
@@ -11795,6 +12154,7 @@ func _build_text_page(text: String) -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rpg_content.add_child(scroll)
+	_register_touch_scroll(scroll)
 	var l := _rpg_label(scroll, text, 17)
 	l.custom_minimum_size = Vector2(rpg_content.size.x - 24.0, 0)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -11841,6 +12201,7 @@ func _build_bag_page() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_box.add_child(scroll)
+	_register_touch_scroll(scroll)
 	var items_box := VBoxContainer.new()
 	items_box.add_theme_constant_override("separation", 6)
 	items_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -12383,6 +12744,69 @@ func bag_audit() -> void:
 			money, int(snap["money"]), str(bag), str(equip)])
 	if hero_weapon != "katana":
 		fails.append("load_weapon_not_katana:" + hero_weapon)
+	# 背包触屏滚动: 内容超出可拖到底, 拖动不误触选中, 滚轮可滚, 点选正常
+	for id in ITEM_DEFS.keys():
+		bag[id] = maxi(int(bag.get(id, 0)), 1)
+	open_menu("bag")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var bag_scroll: ScrollContainer = null
+	for sc in touch_scrolls:
+		if is_instance_valid(sc) and (sc as ScrollContainer).is_visible_in_tree() \
+				and rpg_panel.is_ancestor_of(sc):
+			bag_scroll = sc
+	if bag_scroll == null:
+		fails.append("bag_scroll_missing")
+	else:
+		var vmax := bag_scroll.get_v_scroll_bar().max_value \
+			- bag_scroll.get_v_scroll_bar().page
+		if vmax <= 10.0:
+			fails.append("bag_scroll_no_overflow vmax=%.0f" % vmax)
+		var sel_before := rpg_sel_item
+		var center := bag_scroll.get_global_rect().get_center()
+		_touch_event(0, center, true)
+		for i in range(1, 11):
+			_drag_event(0, center + Vector2(0, -i * 40), Vector2(0, -40))
+		_touch_event(0, center + Vector2(0, -400), false)
+		await get_tree().process_frame
+		if bag_scroll.scroll_vertical < 200:
+			fails.append("bag_drag_no_scroll v=%d" % bag_scroll.scroll_vertical)
+		if rpg_sel_item != sel_before:
+			fails.append("bag_drag_misselect")
+		# 拖到底
+		_touch_event(0, center, true)
+		for i in range(1, 21):
+			_drag_event(0, center + Vector2(0, -i * 60), Vector2(0, -60))
+		_touch_event(0, center + Vector2(0, -1200), false)
+		await get_tree().create_timer(0.1).timeout
+		if bag_scroll.scroll_vertical < int(vmax) - 2:
+			fails.append("bag_drag_not_bottom v=%d vmax=%.0f" % [
+				bag_scroll.scroll_vertical, vmax])
+		# 滚轮向上
+		var wheel := InputEventMouseButton.new()
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+		wheel.pressed = true
+		wheel.position = center
+		get_viewport().push_input(wheel, true)
+		await get_tree().process_frame
+		if bag_scroll.scroll_vertical >= int(vmax) - 2:
+			fails.append("bag_wheel_no_scroll")
+		# 点选仍正常: 点第一个可见物品按钮
+		bag_scroll.scroll_vertical = 0
+		await get_tree().process_frame
+		var tapped := false
+		for node in bag_scroll.find_children("*", "Button", true, false):
+			var btn := node as Button
+			if btn.is_visible_in_tree() and not btn.disabled:
+				var bc := btn.get_global_rect().get_center()
+				_touch_event(0, bc, true)
+				_touch_event(0, bc, false)
+				tapped = true
+				break
+		await get_tree().process_frame
+		if not tapped:
+			fails.append("bag_tap_no_button")
+	close_menu()
 	print("BAG_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" money=", money, " weight=%.1f/%.0f" % [bag_weight(), carry_cap()],
 		" atk_mult=%.2f def=%.2f" % [equip_atk_mult(), equip_def_total()])
@@ -13448,8 +13872,8 @@ func build_game_hud() -> void:
 	menu_panel = Panel.new()
 	menu_panel.anchor_left = 0.5; menu_panel.anchor_right = 0.5
 	menu_panel.anchor_top = 0.5; menu_panel.anchor_bottom = 0.5
-	menu_panel.position = Vector2(-230, -226)
-	menu_panel.size = Vector2(460, 452)
+	menu_panel.position = Vector2(-230, -254)
+	menu_panel.size = Vector2(460, 508)
 	menu_panel.add_theme_stylebox_override("panel",
 		_hud_style(Color(0.04, 0.05, 0.07, 0.92), Color(0.35, 0.85, 0.85, 0.45), 8))
 	menu_panel.visible = false
@@ -13461,7 +13885,7 @@ func build_game_hud() -> void:
 	menu_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_settings_box = VBoxContainer.new()
 	menu_settings_box.position = Vector2(28, 66)
-	menu_settings_box.size = Vector2(404, 300)
+	menu_settings_box.size = Vector2(404, 356)
 	menu_settings_box.add_theme_constant_override("separation", 12)
 	menu_panel.add_child(menu_settings_box)
 	pause_btn = Button.new()
@@ -13526,6 +13950,37 @@ func build_game_hud() -> void:
 		apply_amb_bus()
 		save_dirty = true)
 	menu_settings_box.add_child(amb_row)
+	# S2 音乐独立音量滑杆 (默认45%, 保存; 不影响环境音/拟音)
+	var mus_row := HBoxContainer.new()
+	mus_row.custom_minimum_size = Vector2(404, 44)
+	mus_row.add_theme_constant_override("separation", 10)
+	var mus_lab := Label.new()
+	mus_lab.text = "音乐"
+	mus_lab.add_theme_font_override("font", font)
+	mus_lab.add_theme_font_size_override("font_size", 19)
+	mus_lab.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+	mus_row.add_child(mus_lab)
+	music_slider = HSlider.new()
+	music_slider.min_value = 0.0
+	music_slider.max_value = 100.0
+	music_slider.step = 1.0
+	music_slider.value = music_volume * 100.0
+	music_slider.custom_minimum_size = Vector2(240, 44)
+	music_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	music_slider.focus_mode = Control.FOCUS_NONE
+	mus_row.add_child(music_slider)
+	music_vol_label = Label.new()
+	music_vol_label.text = "%d%%" % int(round(music_volume * 100.0))
+	music_vol_label.add_theme_font_override("font", font)
+	music_vol_label.add_theme_font_size_override("font_size", 19)
+	music_vol_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.90))
+	mus_row.add_child(music_vol_label)
+	music_slider.value_changed.connect(func(v: float) -> void:
+		music_volume = clampf(v / 100.0, 0.0, 1.0)
+		music_vol_label.text = "%d%%" % int(round(v))
+		apply_music_bus()
+		save_dirty = true)
+	menu_settings_box.add_child(mus_row)
 	menu_settings_box.add_child(reset_btn)
 	reset_btn.add_theme_font_override("font", font)
 	reset_btn.add_theme_font_size_override("font_size", 19)
@@ -13546,7 +14001,7 @@ func build_game_hud() -> void:
 			close_menu())
 	build_map_event_panels(root)
 	build_rpg_panel(root) # P2-4/P2-5 背包/角色/技能/日志/队伍
-	var close_b := _row_btn(menu_panel, "关闭", Rect2(28, 382, 404, 50))
+	var close_b := _row_btn(menu_panel, "关闭", Rect2(28, 438, 404, 50))
 	close_b.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); close_menu())
 	# ---- 开发模式面板 (默认隐藏; 熟练度/3对3/倍速/六武器/回正) ----
 	dev_panel = Panel.new()
@@ -14265,6 +14720,38 @@ func update_npc(n: Dictionary, delta: float) -> void:
 			while ni < npath.size() and rig.position.distance_to(npath[ni]) < 0.42:
 				ni += 1
 			n["path_i"] = ni
+			if ni >= npath.size() and d.length() > 0.5:
+				# 路径已到最近可达点但目标在障碍内/不可达: 放弃该目标
+				# 站一会儿换新目标, 不对着摊位建筑原地走僵住
+				n["target"] = rig.position
+				n["wait_t"] = rng.randf_range(1.0, 2.5)
+				n["vel"] = Vector3.ZERO
+				n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
+				moving = false
+				_apply_npc_idle(n)
+				return
+			# 看门狗: 有移动意图但2.5秒位移<0.15 = 卡位
+			n["stuck_t"] = float(n.get("stuck_t", 0.0)) + delta
+			if float(n["stuck_t"]) > 2.5:
+				var last_np: Vector3 = n.get("stuck_pos", rig.position)
+				if rig.position.distance_to(last_np) < 0.15:
+					n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
+					if int(n.get("stuck_retry", 0)) >= 1:
+						# 第二次仍卡: 放弃目标回活动区附近换新作息
+						n["target"] = n["home"]
+						n["wait_t"] = rng.randf_range(1.0, 2.5)
+						n["stuck_retry"] = 0
+					else:
+						n["stuck_retry"] = 1
+						ensure_path(n, target, true) # 超时重寻绕行
+						npath = n.get("path", [])
+						ni = 0
+						n["path_i"] = 0
+					n["vel"] = Vector3.ZERO
+				else:
+					n["stuck_retry"] = 0
+				n["stuck_t"] = 0.0
+				n["stuck_pos"] = rig.position
 			var steer: Vector3 = npath[ni] if ni < npath.size() else target
 			var sd := steer - rig.position
 			sd.y = 0
@@ -14273,11 +14760,35 @@ func update_npc(n: Dictionary, delta: float) -> void:
 			vel = vel.lerp(want, 1.0 - exp(-6.0 * delta))
 			n["vel"] = vel
 			rig.position = collide(rig.position + vel * delta)
+			# 分离: 不与路人/店员/剧情NPC/实体重叠穿身抖动 (只推闲逛者)
+			for other in npcs:
+				if other == n or not (other["rig"] as Rig).visible:
+					continue
+				var od: Vector3 = rig.position - (other["rig"] as Rig).position
+				od.y = 0
+				var omin := 0.68
+				if od.length() < omin:
+					if od.length() < 0.001:
+						od = Vector3(sin(float(n["seed"]) * 7.0), 0,
+							cos(float(n["seed"]) * 7.0))
+					rig.position = collide((other["rig"] as Rig).position
+						+ od.normalized() * omin)
+			for e2 in entities:
+				if e2.get("parked", false) or bool(e2.get("freed", false)):
+					continue
+				var ed: Vector3 = rig.position - (e2["rig"] as Rig).position
+				ed.y = 0
+				var emin := 0.34 + float(e2.get("radius", 0.34))
+				if ed.length() < emin and ed.length() > 0.001:
+					rig.position = collide((e2["rig"] as Rig).position
+						+ ed.normalized() * emin)
 			if sd.length() > 0.05:
 				rig.rotation.y = lerp_angle(rig.rotation.y, atan2(sd.x, sd.z), clampf(delta * 5.0, 0, 1))
 			moving = vel.length() > 0.2
 	if moving:
 		n["phase"] = float(n["phase"]) + delta * 6.2
+		if npc_sim_fast:
+			return
 		var wp := pose_walk("npc", float(n["phase"]), false)
 		# NPC 无武器: 手臂自然摆动
 		var sw := sin(float(n["phase"])) * 0.16
@@ -14289,64 +14800,77 @@ func update_npc(n: Dictionary, delta: float) -> void:
 		wp.erase("blade_dir")
 		apply_npc_pose(n, wp)
 	else:
-		var p: Dictionary = (n["pose"] as Dictionary).duplicate()
-		# 路人自然站立: 呼吸+重心微摆+头微转, 不呆站
-		var brn := sin(game_t * 1.5 + float(n["seed"]) * 3.0)
-		var swn := sin(game_t * 0.58 + float(n["seed"]) * 5.0)
-		p = _follow_upper(p, Vector3(swn * 0.016, brn * 0.011, 0),
-			Vector3(brn * 0.012, swn * 0.03, swn * 0.016))
-		p["head_rot"] = (p.get("head_rot", Vector3.ZERO) as Vector3) + Vector3(0, sin(game_t * 0.42 + float(n["seed"]) * 7.0) * 0.10, swn * 0.01)
-		p["sh_r"] = (p["sh_r"] as Vector3) + Vector3(0, brn * 0.007, 0)
-		p["sh_l"] = (p["sh_l"] as Vector3) + Vector3(0, brn * 0.007, 0)
-		if n.has("keeper"):
-			# 店员营业动作循环: 干活~4.5s -> 招呼/张望~1.6s -> 干活, 不傻站无标签
-			var cyc := fmod(game_t + float(n["seed"]) * 2.7, 6.4)
-			var act: String = n["keeper"]
-			if cyc > 4.7:
-				# 招呼客人: 右手抬起轻挥, 头朝广场
-				var wv := sin(game_t * 5.2 + float(n["seed"])) * 0.07
-				p["wr_r"] = Vector3(0.34 + wv, 1.62, 0.30)
-				p["el_r"] = Vector3(0.40, 1.30, 0.18)
-				p["head_rot"] = Vector3(0.02, sin(game_t * 0.8 + float(n["seed"])) * 0.22, 0)
-			elif act == "grill":
-				# 翻烤: 双手在烤架上方交替小幅翻动, 身体微前倾
-				var f1 := sin(game_t * 2.6 + float(n["seed"]))
-				var f2 := sin(game_t * 2.6 + float(n["seed"]) + PI)
-				p["wr_r"] = Vector3(0.24 + f1 * 0.10, 1.06 + absf(f1) * 0.05, 0.55)
-				p["wr_l"] = Vector3(-0.24 + f2 * 0.10, 1.06 + absf(f2) * 0.05, 0.55)
-				p["el_r"] = Vector3(0.38, 1.16, 0.26)
-				p["el_l"] = Vector3(-0.38, 1.16, 0.26)
-				p["torso_rot"] = Vector3(0.14, f1 * 0.04, 0)
-				p["head_rot"] = Vector3(0.22, f1 * 0.08, 0)
-			elif act == "stir":
-				# 搅锅/捞面: 右手画圈, 左手扶锅沿
-				var sa := game_t * 2.2 + float(n["seed"])
-				p["wr_r"] = Vector3(0.16 + cos(sa) * 0.13, 1.10 + sin(sa * 2.0) * 0.03, 0.50 + sin(sa) * 0.10)
-				p["el_r"] = Vector3(0.36, 1.20, 0.24)
-				p["wr_l"] = Vector3(-0.30, 1.04, 0.52)
-				p["torso_rot"] = Vector3(0.12, cos(sa) * 0.05, 0)
-				p["head_rot"] = Vector3(0.20, 0, 0)
-			elif act == "pour":
-				# 倒酒/擦杯: 右手倾斜小晃, 左手托杯
-				var pf := sin(game_t * 1.8 + float(n["seed"]))
-				p["wr_r"] = Vector3(0.26, 1.22 + pf * 0.04, 0.48)
-				p["el_r"] = Vector3(0.40, 1.24, 0.20)
-				p["wr_l"] = Vector3(-0.18, 1.08, 0.50)
-				p["head_rot"] = Vector3(0.16, pf * 0.06, 0)
-			elif act == "count":
-				# 点货/算账: 双手台面交替点动, 偶尔抬头
-				var cf := sin(game_t * 3.4 + float(n["seed"]))
-				p["wr_r"] = Vector3(0.20 + cf * 0.12, 1.03, 0.52)
-				p["wr_l"] = Vector3(-0.22, 1.03 + maxf(0.0, cf) * 0.04, 0.52)
-				p["head_rot"] = Vector3(0.18 - maxf(0.0, sin(game_t * 0.7 + float(n["seed"]))) * 0.14, cf * 0.05, 0)
-			else: # wipe 擦拭台面: 右手左右扫
-				var wf := sin(game_t * 2.4 + float(n["seed"]))
-				p["wr_r"] = Vector3(wf * 0.30, 1.02, 0.54)
-				p["el_r"] = Vector3(0.36 + wf * 0.10, 1.14, 0.26)
-				p["wr_l"] = Vector3(-0.32, 1.00, 0.46)
-				p["torso_rot"] = Vector3(0.13, wf * 0.07, wf * 0.03)
-				p["head_rot"] = Vector3(0.20, wf * 0.10, 0)
-		apply_npc_pose(n, p)
+		_apply_npc_idle(n)
+
+func _apply_npc_idle(n: Dictionary) -> void:
+	if npc_sim_fast and not n.has("keeper"):
+		return
+	var p: Dictionary = (n["pose"] as Dictionary).duplicate()
+	# 路人自然站立: 呼吸+重心微摆+头微转, 不呆站
+	var brn := sin(game_t * 1.5 + float(n["seed"]) * 3.0)
+	var swn := sin(game_t * 0.58 + float(n["seed"]) * 5.0)
+	p = _follow_upper(p, Vector3(swn * 0.016, brn * 0.011, 0),
+		Vector3(brn * 0.012, swn * 0.03, swn * 0.016))
+	p["head_rot"] = (p.get("head_rot", Vector3.ZERO) as Vector3) + Vector3(0, sin(game_t * 0.42 + float(n["seed"]) * 7.0) * 0.10, swn * 0.01)
+	p["sh_r"] = (p["sh_r"] as Vector3) + Vector3(0, brn * 0.007, 0)
+	p["sh_l"] = (p["sh_l"] as Vector3) + Vector3(0, brn * 0.007, 0)
+	# 待机下肢活气: 重心左右换+一脚轻点地, 杜绝迈步冻结观感
+	var shift := sin(game_t * 0.45 + float(n["seed"]) * 4.0)
+	p["hips"] = (p["hips"] as Vector3) + Vector3(shift * 0.022, -absf(shift) * 0.008, 0)
+	var tap := maxf(sin(game_t * 1.9 + float(n["seed"]) * 6.0), 0.0)
+	p["ank_r"] = (p["ank_r"] as Vector3) + Vector3(0, tap * 0.028, tap * 0.035)
+	p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(0, tap * 0.012, tap * 0.02)
+	p["wr_r"] = (p["wr_r"] as Vector3) + Vector3(0, brn * 0.012, swn * 0.02)
+	p["wr_l"] = (p["wr_l"] as Vector3) + Vector3(0, -brn * 0.012, -swn * 0.02)
+	if n.has("keeper"):
+		# 店员营业动作循环: 干活~4.5s -> 招呼/张望~1.6s -> 干活, 不傻站无标签
+		var cyc := fmod(game_t + float(n["seed"]) * 2.7, 6.4)
+		var act: String = n["keeper"]
+		if cyc > 4.7:
+			# 招呼客人: 右手抬起轻挥, 头朝广场
+			var wv := sin(game_t * 5.2 + float(n["seed"])) * 0.07
+			p["wr_r"] = Vector3(0.34 + wv, 1.62, 0.30)
+			p["el_r"] = Vector3(0.40, 1.30, 0.18)
+			p["head_rot"] = Vector3(0.02, sin(game_t * 0.8 + float(n["seed"])) * 0.22, 0)
+		elif act == "grill":
+			# 翻烤: 双手在烤架上方交替小幅翻动, 身体微前倾
+			var f1 := sin(game_t * 2.6 + float(n["seed"]))
+			var f2 := sin(game_t * 2.6 + float(n["seed"]) + PI)
+			p["wr_r"] = Vector3(0.24 + f1 * 0.10, 1.06 + absf(f1) * 0.05, 0.55)
+			p["wr_l"] = Vector3(-0.24 + f2 * 0.10, 1.06 + absf(f2) * 0.05, 0.55)
+			p["el_r"] = Vector3(0.38, 1.16, 0.26)
+			p["el_l"] = Vector3(-0.38, 1.16, 0.26)
+			p["torso_rot"] = Vector3(0.14, f1 * 0.04, 0)
+			p["head_rot"] = Vector3(0.22, f1 * 0.08, 0)
+		elif act == "stir":
+			# 搅锅/捞面: 右手画圈, 左手扶锅沿
+			var sa := game_t * 2.2 + float(n["seed"])
+			p["wr_r"] = Vector3(0.16 + cos(sa) * 0.13, 1.10 + sin(sa * 2.0) * 0.03, 0.50 + sin(sa) * 0.10)
+			p["el_r"] = Vector3(0.36, 1.20, 0.24)
+			p["wr_l"] = Vector3(-0.30, 1.04, 0.52)
+			p["torso_rot"] = Vector3(0.12, cos(sa) * 0.05, 0)
+			p["head_rot"] = Vector3(0.20, 0, 0)
+		elif act == "pour":
+			# 倒酒/擦杯: 右手倾斜小晃, 左手托杯
+			var pf := sin(game_t * 1.8 + float(n["seed"]))
+			p["wr_r"] = Vector3(0.26, 1.22 + pf * 0.04, 0.48)
+			p["el_r"] = Vector3(0.40, 1.24, 0.20)
+			p["wr_l"] = Vector3(-0.18, 1.08, 0.50)
+			p["head_rot"] = Vector3(0.16, pf * 0.06, 0)
+		elif act == "count":
+			# 点货/算账: 双手台面交替点动, 偶尔抬头
+			var cf := sin(game_t * 3.4 + float(n["seed"]))
+			p["wr_r"] = Vector3(0.20 + cf * 0.12, 1.03, 0.52)
+			p["wr_l"] = Vector3(-0.22, 1.03 + maxf(0.0, cf) * 0.04, 0.52)
+			p["head_rot"] = Vector3(0.18 - maxf(0.0, sin(game_t * 0.7 + float(n["seed"]))) * 0.14, cf * 0.05, 0)
+		else: # wipe 擦拭台面: 右手左右扫
+			var wf := sin(game_t * 2.4 + float(n["seed"]))
+			p["wr_r"] = Vector3(wf * 0.30, 1.02, 0.54)
+			p["el_r"] = Vector3(0.36 + wf * 0.10, 1.14, 0.26)
+			p["wr_l"] = Vector3(-0.32, 1.00, 0.46)
+			p["torso_rot"] = Vector3(0.13, wf * 0.07, wf * 0.03)
+			p["head_rot"] = Vector3(0.20, wf * 0.10, 0)
+	apply_npc_pose(n, p)
 
 func apply_npc_pose(n: Dictionary, p_in: Dictionary) -> void:
 	var p := _solve_limbs(p_in.duplicate(), "", false)
@@ -14946,6 +15470,9 @@ func _process(delta: float) -> void:
 		Engine.time_scale = base_time_scale
 	game_t += delta
 	update_ambience(delta) # S1 环境音声场/渐变/ducking
+	update_music(delta) # S2 动态音乐状态机
+	if mus_demo:
+		mus_demo_update(delta)
 	if amb_demo:
 		amb_demo_update(delta)
 	if amb_test:
@@ -15418,13 +15945,32 @@ func _v10_touch_test() -> Array:
 	var pan1 := cam_pan
 	_touch_event(0, Vector2(760, 432), false)
 	var pan_delta := pan1 - pan0
-	# 右移分量: cam_pan 沿 -right; 下移: 沿 +up_ground. 投影校验符号
-	var right := Vector3(0.707, 0, 0.707)
-	var up_g := Vector3(0.707, 0, -0.707)
-	var pan_ok: bool = pan_delta.dot(-right) > 0.3 and pan_delta.dot(up_g) > 0.15
+	# 东南相机: 屏幕右地面方向=东北(0.707,0,-0.707), 屏幕上=西北
+	# (-0.707,0,-0.707)。右下拖: cam_pan 沿 -右 +上(场景跟手右下)。
+	# 旧测试用西南相机向量, 与旧bug同错故未发现方向转90°。
+	var right := Vector3(0.707, 0, -0.707)
+	var up_g := Vector3(-0.707, 0, -0.707)
+	var pan_ok: bool = pan_delta.dot(-right) > 0.3 and pan_delta.dot(up_g) > 0.15 \
+		and absf(pan_delta.dot(right)) < absf(pan_delta.dot(up_g)) + 1.2
 	out.append("touch_pan delta=(%.2f,%.2f) follow=%s" % [pan_delta.x, pan_delta.z, "PASS" if pan_ok else "FAIL"])
-	# 松手不回弹: 等一帧后 pan 不变 (此处同步检查状态机已复位)
-	out.append("touch_release mode=%s pan_kept=%s" % [touch_mode, "PASS" if cam_pan.distance_to(pan1) < 0.01 else "FAIL"])
+	# 拖动后相机角度不变: basis 与固定45°等距一致, 只平移
+	set_camera(cam_target, cam_ortho)
+	var basis_z := cam.global_transform.basis.z
+	var angle_ok: bool = absf(basis_z.x - 0.569) < 0.02 \
+		and absf(basis_z.y - 0.593) < 0.02 and absf(basis_z.z - 0.569) < 0.02
+	out.append("touch_pan_angle z=(%.3f,%.3f,%.3f) %s" % [basis_z.x, basis_z.y,
+		basis_z.z, "PASS" if angle_ok else "FAIL"])
+	# 拖过限幅不跳变: cam_target 与 cam_pan 同步限幅
+	cam_pan = Vector3(31.9, 0, 0)
+	cam_target = Vector3(31.9, 0.6, 0)
+	pan_by_screen(Vector2(-4000, 0))
+	var clamp_ok: bool = cam_pan.x <= 32.01 and absf(cam_target.x - cam_pan.x) < 0.01
+	out.append("touch_pan_clamp pan_x=%.2f target_x=%.2f %s" % [cam_pan.x,
+		cam_target.x, "PASS" if clamp_ok else "FAIL"])
+	# 松手不回弹 (pan1 为松手前量, 上面限幅检查已重置故只查状态机复位)
+	out.append("touch_release mode=%s pan_kept=%s" % [touch_mode, "PASS" if touch_mode == "none" else "FAIL"])
+	reset_camera()
+	cam_target = Vector3(0, 0.6, 0)
 	# 双指捏合放大: 两指 (560,360)(720,360) -> (480,360)(800,360), 间距160->320 期望zoom x2(封顶1.8)
 	reset_camera()
 	cam_target = Vector3(0, 0.6, 0)
@@ -15992,6 +16538,7 @@ func build_dialogue_ui(root: Control) -> void:
 	dlg_lines_box.add_theme_constant_override("separation", 6)
 	dlg_lines_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dlg_scroll.add_child(dlg_lines_box)
+	_register_touch_scroll(dlg_scroll)
 	var choice_scroll := ScrollContainer.new()
 	choice_scroll.custom_minimum_size = Vector2(644, 196)
 	choice_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -17040,6 +17587,490 @@ func p34_audit() -> void:
 	print("P34A_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" connected=", dlg.connected_count(), " money=", money,
 		" debt=", medical_debt)
+	get_tree().quit()
+
+## S2验收: 探索间歇/危险/真实交战/对话duck/结束回环境/音量保存
+func mus_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	unlock_audio()
+	_park_all_foes()
+	hero_e["dead"] = false
+	hero_e["hp"] = hero_e["maxhp"]
+	(hero_e["rig"] as Rig).position = Vector3(0, 0, 0)
+	dlg_open = false
+	if music_streams.size() != 3 or music_players.size() != 2:
+		fails.append("tracks=%d players=%d" % [music_streams.size(), music_players.size()])
+	# 探索: 等待期安静, 之后渐入
+	music_state = "quiet"
+	music_track = ""
+	music_explore_wait = 4.5
+	for i in range(30):
+		update_music(0.1)
+	if music_state != "quiet":
+		fails.append("explore_too_early")
+	for i in range(40):
+		update_music(0.1)
+	if music_state != "explore" or float(music_levels[music_cur_idx]) < 0.05:
+		fails.append("explore_no_start state=" + music_state)
+	# 远处红名不触发战斗曲
+	var foe: Dictionary = entities[1]
+	foe["parked"] = false
+	(foe["rig"] as Rig).visible = true
+	(foe["rig"] as Rig).position = Vector3(30, 0, 0)
+	foe["aggro"] = true
+	foe["target"] = hero_e
+	foe["dead"] = false
+	for i in range(20):
+		update_music(0.1)
+	if music_state == "combat":
+		fails.append("far_enemy_triggered_combat")
+	# 废楼危险区 tension (先脱战)
+	foe["aggro"] = false
+	foe["target"] = null
+	music_combat_hold = 0.0
+	music_switch_cd = 0.0
+	(hero_e["rig"] as Rig).position = Vector3(-34.5, 0, 21.5)
+	for i in range(40):
+		update_music(0.1)
+	if music_state != "tension":
+		fails.append("tension_no_start state=" + music_state)
+	# 真实交战 combat
+	(foe["rig"] as Rig).position = Vector3(-32.5, 0, 21.5)
+	foe["aggro"] = true
+	foe["target"] = hero_e
+	for i in range(30):
+		update_music(0.1)
+	if music_state != "combat" or float(music_levels[music_cur_idx]) < 0.15:
+		fails.append("combat_no_start state=" + music_state)
+	if int(music_snapshot()["playing"]) > 2:
+		fails.append("players_overlap")
+	# 对话 duck -10dB
+	dlg_open = true
+	for i in range(30):
+		update_music(0.1)
+	if music_duck_db > -8.0:
+		fails.append("dlg_duck=%.1f" % music_duck_db)
+	dlg_open = false
+	for i in range(40):
+		update_music(0.1)
+	if music_duck_db < -1.0:
+		fails.append("dlg_duck_not_recovered=%.1f" % music_duck_db)
+	# 战斗结束: hold 5s 后淡出回 quiet/tension (仍在废楼=tension)
+	foe["aggro"] = false
+	foe["target"] = null
+	hero_e["target"] = null
+	hero_e["state"] = "idle"
+	for i in range(30):
+		update_music(0.1)
+	if music_state != "combat":
+		fails.append("combat_ended_too_fast")
+	for i in range(60):
+		update_music(0.1)
+	if music_state != "tension":
+		fails.append("after_combat_state=" + music_state)
+	# 探索完整播放后安静30-75s
+	(hero_e["rig"] as Rig).position = Vector3(0, 0, 0)
+	music_switch_cd = 0.0
+	music_state = "explore"
+	music_explore_t = 76.7
+	_music_switch("explore")
+	music_switch_cd = 0.0
+	music_explore_t = 76.7
+	for i in range(10):
+		update_music(0.1)
+	if music_state != "quiet" or music_explore_wait < 25.0:
+		fails.append("explore_not_intermittent wait=%.0f" % music_explore_wait)
+	# 音量保存往返 + 设0静音不影响 amb/sfx
+	music_volume = 0.30
+	apply_music_bus()
+	save_game()
+	music_volume = 0.45
+	var keep_mus: bool = mus_test
+	mus_test = false
+	load_save()
+	mus_test = keep_mus
+	if absf(music_volume - 0.30) > 0.001:
+		fails.append("volume_roundtrip=%.2f" % music_volume)
+	music_volume = 0.0
+	apply_music_bus()
+	if not AudioServer.is_bus_mute(AudioServer.get_bus_index("Music")):
+		fails.append("music_not_muted")
+	if AudioServer.is_bus_mute(AudioServer.get_bus_index("SFX")):
+		fails.append("sfx_muted_by_music")
+	music_volume = 0.45
+	apply_music_bus()
+	print("MUS_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" snap=", music_snapshot())
+	get_tree().quit()
+
+## S2录像: 探索安静->渐入->开战切换->对话降->结束回环境 (打码)
+func mus_demo_update(delta: float) -> void:
+	mus_demo_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match mus_demo_step:
+		0:
+			if mus_demo_t > 0.5:
+				dlg_mask_text = true
+				unlock_audio()
+				_park_all_foes()
+				(hero_e["rig"] as Rig).position = Vector3(0, 0, 0)
+				hero_e["state"] = "idle"
+				hero_e["hp"] = hero_e["maxhp"]
+				music_explore_wait = 3.0
+				mus_demo_step = 1; mus_demo_t = 0.0
+		1: # 安静探索 -> 音乐渐入后走向敌人开战
+			if mus_demo_t > 9.0:
+				var foe: Dictionary = entities[1]
+				foe["parked"] = false
+				(foe["rig"] as Rig).visible = true
+				(foe["label"] as Label3D).visible = true
+				(foe["bar"] as Label3D).visible = true
+				(foe["rig"] as Rig).position = Vector3(3.5, 0, 0.5)
+				foe["hp"] = foe["maxhp"]
+				foe["dead"] = false
+				cmd_attack(foe)
+				mus_demo_step = 2; mus_demo_t = 0.0
+		2: # 交战中开对话降音乐
+			if mus_demo_t > 10.0:
+				open_dialogue("npc:doctor")
+				mus_demo_step = 3; mus_demo_t = 0.0
+		3:
+			if mus_demo_t > 5.0:
+				close_dialogue()
+				# 结束战斗: 敌人撤退离场
+				var foe2: Dictionary = entities[1]
+				foe2["aggro"] = false
+				foe2["target"] = null
+				foe2["state"] = "flee"
+				foe2["flee_dest"] = EXIT_POINTS[1]
+				hero_e["target"] = null
+				hero_e["state"] = "idle"
+				mus_demo_step = 4; mus_demo_t = 0.0
+		4: # hold+淡出回环境音
+			if mus_demo_t > 12.0:
+				print("MUS_DEMO_DONE snap=", music_snapshot())
+				get_tree().quit()
+
+## NPC巡查: 长时间模拟闲逛/店员/剧情NPC, 卡死/重叠/穿障碍统计
+func npc_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	var wander: Array = []
+	var keepers := 0
+	for n in npcs:
+		if bool(n.get("wander", false)):
+			wander.append(n)
+		if n.has("keeper"):
+			keepers += 1
+	if wander.is_empty() or keepers < 5:
+		fails.append("counts wander=%d keepers=%d" % [wander.size(), keepers])
+	# 人为卡位: 一名闲逛者目标设到摊位障碍内, 看门狗应放弃不僵住
+	var victim: Dictionary = wander[0]
+	(victim["rig"] as Rig).position = Vector3(-6.3, 0, -2.2)
+	victim["target"] = Vector3(-6.3, 0, -5.0) # 串燒摊内不可达
+	victim["path"] = []
+	victim["wait_t"] = 0.0
+	var travel: Array = []
+	var still_max: Array = []
+	var still_cur: Array = []
+	for n in wander:
+		travel.append(0.0)
+		still_max.append(0.0)
+		still_cur.append(0.0)
+	var keeper_pose0: Vector3 = Vector3.ZERO
+	for n in npcs:
+		if n.has("keeper"):
+			keeper_pose0 = (n["rig"] as Rig).hand_r.position
+			break
+	# 加速模拟 240 游戏秒 (0.05步长), 只推进NPC作息
+	var sim_t := 0.0
+	var prev_pos: Array = []
+	for n in wander:
+		prev_pos.append((n["rig"] as Rig).position)
+	var sim_step := 0
+	npc_sim_fast = true
+	while sim_t < 240.0:
+		game_t += 0.1
+		sim_t += 0.1
+		sim_step += 1
+		for n in npcs:
+			if not (n["rig"] as Rig).visible:
+				continue
+			if bool(n.get("wander", false)):
+				update_npc(n, 0.1)
+		for wi in range(wander.size()):
+			var n: Dictionary = wander[wi]
+			var pos: Vector3 = (n["rig"] as Rig).position
+			var moved: float = pos.distance_to(prev_pos[wi])
+			travel[wi] = float(travel[wi]) + moved
+			var tgt: Vector3 = n["target"]
+			if tgt.distance_to(pos) > 0.5 and moved < 0.002:
+				still_cur[wi] = float(still_cur[wi]) + 0.1
+				still_max[wi] = maxf(float(still_max[wi]), float(still_cur[wi]))
+			else:
+				still_cur[wi] = 0.0
+			prev_pos[wi] = pos
+	npc_sim_fast = false
+	var stuck := 0
+	var min_travel := 1e9
+	var max_still := 0.0
+	var unstuck_total := 0
+	for wi in range(wander.size()):
+		min_travel = minf(min_travel, float(travel[wi]))
+		max_still = maxf(max_still, float(still_max[wi]))
+		unstuck_total += int(wander[wi].get("unstuck_n", 0))
+		if float(still_max[wi]) > 8.0:
+			stuck += 1
+	if stuck > 0:
+		fails.append("stuck=%d max_still=%.1f" % [stuck, max_still])
+	if min_travel < 20.0:
+		fails.append("wander_min_travel=%.1f" % min_travel)
+	# 终态巡查: 不在障碍内 (collide推离量小), 彼此不重叠
+	var in_obstacle := 0
+	for n in wander:
+		var pos2: Vector3 = (n["rig"] as Rig).position
+		if collide(pos2).distance_to(pos2) > 0.05:
+			in_obstacle += 1
+	if in_obstacle > 0:
+		fails.append("in_obstacle=%d" % in_obstacle)
+	var overlap := 0
+	for i in range(npcs.size()):
+		if not (npcs[i]["rig"] as Rig).visible:
+			continue
+		for j in range(i + 1, npcs.size()):
+			if not (npcs[j]["rig"] as Rig).visible:
+				continue
+			if (npcs[i]["rig"] as Rig).position.distance_to(
+					(npcs[j]["rig"] as Rig).position) < 0.45:
+				overlap += 1
+	if overlap > 0:
+		fails.append("overlap_pairs=%d" % overlap)
+	# 截图复现: 闲逛者贴诊所旁箱堆(4.3,-4.2)目标在箱后, 应绕行/放弃不冻结
+	var crate_v: Dictionary = wander[1]
+	(crate_v["rig"] as Rig).position = Vector3(4.4, 0, -3.1)
+	crate_v["target"] = Vector3(4.3, 0, -5.6)
+	crate_v["path"] = []
+	crate_v["wait_t"] = 0.0
+	var crate_pos0: Vector3 = (crate_v["rig"] as Rig).position
+	for _ci in range(120):
+		game_t += 0.1
+		update_npc(crate_v, 0.1)
+	var crate_moved: float = (crate_v["rig"] as Rig).position.distance_to(crate_pos0)
+	if crate_moved < 0.3 and int(crate_v.get("unstuck_n", 0)) == 0:
+		fails.append("crate_frozen moved=%.2f" % crate_moved)
+	# 全类型动画冻结审计: 可见NPC采样手/头/脚关节, 3秒内须有可见微动;
+	# 待机双脚前后差>0.35=迈步冻结姿 (截图根因) 直接判失败
+	var frozen := 0
+	var stride_pose := 0
+	var joint0: Array = []
+	for n in npcs:
+		var r0: Rig = n["rig"]
+		joint0.append([r0.hand_r.position, r0.head.position, r0.foot_r.position])
+	for _fi in range(30):
+		game_t += 0.1
+		for n in npcs:
+			if (n["rig"] as Rig).visible:
+				update_npc(n, 0.1)
+	for idx in range(npcs.size()):
+		var n2: Dictionary = npcs[idx]
+		var r2: Rig = n2["rig"]
+		if not r2.visible:
+			continue
+		var jm: float = r2.hand_r.position.distance_to(joint0[idx][0]) \
+			+ r2.head.position.distance_to(joint0[idx][1]) \
+			+ r2.foot_r.position.distance_to(joint0[idx][2])
+		if jm < 0.01:
+			frozen += 1
+		if not bool(n2.get("wander", false)) \
+				and absf(r2.foot_r.position.z - r2.foot_l.position.z) > 0.35:
+			stride_pose += 1
+	if frozen > 0:
+		fails.append("anim_frozen=%d" % frozen)
+	if stride_pose > 0:
+		fails.append("stride_pose=%d" % stride_pose)
+	# 店员营业动作在动 (手腕位移), 非僵住
+	var keeper_moved := 0.0
+	for n in npcs:
+		if n.has("keeper"):
+			game_t += 1.7
+			update_npc(n, 0.1)
+			keeper_moved = (n["rig"] as Rig).hand_r.position.distance_to(keeper_pose0)
+			break
+	if keeper_moved < 0.01:
+		fails.append("keeper_frozen")
+	if DisplayServer.get_name() != "headless":
+		DirAccess.make_dir_recursive_absolute(
+			ProjectSettings.globalize_path("res://export/shots-p3-4a-fix"))
+		for shot in [["npc_market", Vector3(-2, 0.6, -2)],
+				["npc_west", Vector3(-21, 0.6, 0)],
+				["npc_ruin", Vector3(-33, 0.6, 21)]]:
+			cam_target = shot[1]
+			cam_ortho = 13.0
+			set_camera(cam_target, cam_ortho)
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(
+				"res://export/shots-p3-4a-fix/" + str(shot[0]) + ".png")
+		print("NPC_SHOTS_SAVED")
+	print("NPC_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" npcs=", npcs.size(), " wander=", wander.size(), " keepers=", keepers,
+		" sim=240s min_travel=%.1f max_still=%.1fs unstuck=%d overlap=%d" % [
+			min_travel, max_still, unstuck_total, overlap])
+	get_tree().quit()
+
+## P3-4A修复验收四步: 1原位置 2撤退不覆盖出生点 3重试各自原位
+## 4保存读档后重试原位; 已死亡清理的剧情敌人不复活
+func retry_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	_battle_reset()
+	hero_e["maxhp"] = 400.0
+	hero_e["hp"] = 400.0
+	if not await _quest_walk_talk(Vector3(1.99, 0, -5.87)):
+		fails.append("market_no_open")
+	_dlg_pick("market_hub.02")
+	_dlg_pick("market_work.01")
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("cart_no_open")
+	_dlg_pick("cart_alley.02") # 开战
+	var foes := quest_enemies("cart_thugs")
+	if foes.size() != 2:
+		fails.append("foes=%d" % foes.size())
+	# 1 原位置: spawn_home 与规格表一致且两人分散
+	var origins := {}
+	for e in foes:
+		origins[str(e["story_id"])] = quest_spawn_home(e)
+		if (e.get("spawn_home", Vector3.ZERO) as Vector3).distance_to(
+				quest_spawn_home(e)) > 0.01:
+			fails.append("spawn_home_mismatch_" + str(e["story_id"]))
+	if foes.size() == 2 and (origins["cart_thugs:a"] as Vector3).distance_to(
+			origins["cart_thugs:b"]) < 2.5:
+		fails.append("origins_clustered")
+	# 一名已死亡并清理, 后续重试/读档不得复活
+	var foe_b: Dictionary = foes[1] if foes.size() > 1 else {}
+	if not foe_b.is_empty():
+		kill_entity(foe_b, (hero_e["rig"] as Rig).position, hero_e,
+			{"move": "面", "overkill": 999.0})
+		if str(foe_b.get("down_state", "")) != "dead":
+			fails.append("foe_b_not_dead")
+		cleanup_body(foe_b)
+	# 2 撤退: 真实走离区域, 出生点不被街口覆盖
+	_v09_click_world(Vector3(2.0, 0, -2.0))
+	var retreated: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("cart_thugs", "")) == "retreat", 9000)
+	if not retreated:
+		fails.append("retreat_not_triggered")
+	var foe_a: Dictionary = foes[0] if not foes.is_empty() else {}
+	if not foe_a.is_empty():
+		if (foe_a.get("spawn_home", Vector3.ZERO) as Vector3).distance_to(
+				origins["cart_thugs:a"]) > 0.01:
+			fails.append("retreat_overwrote_spawn_home")
+		if (foe_a.get("home", Vector3.ZERO) as Vector3).distance_to(
+				origins["cart_thugs:a"]) > 0.01:
+			fails.append("retreat_overwrote_home")
+	var rbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "cart_combat", 900)
+	if not rbranch:
+		fails.append("retreat_branch")
+	_dlg_pick("cart_combat.02")
+	_dlg_pick("cart_retreat.01")
+	# 3 重试: 存活者回各自原位, 已清理者不复活
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("retry_no_open")
+	_dlg_pick("cart_alley.02")
+	if (foe_a["rig"] as Rig).position.distance_to(origins["cart_thugs:a"]) > 0.6:
+		fails.append("retry_not_origin pos=" + str((foe_a["rig"] as Rig).position))
+	if not bool(foe_b.get("freed", false)) or str(foe_b.get("state", "")) != "cleaned":
+		fails.append("cleaned_revived_on_retry")
+	# 再次撤退后保存退出读档
+	_v09_click_world(Vector3(2.0, 0, -2.0))
+	var retreated2: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("cart_thugs", "")) == "retreat", 9000)
+	if not retreated2:
+		fails.append("retreat2_not_triggered")
+	var rbranch2: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "cart_combat", 900)
+	if not rbranch2:
+		fails.append("retreat2_branch")
+	_dlg_pick("cart_combat.02")
+	_dlg_pick("cart_retreat.01")
+	close_dialogue()
+	save_game()
+	dlg = DialogueManager.new(self)
+	var keep_r: bool = retry_test
+	retry_test = false
+	load_save()
+	retry_test = keep_r
+	# 4 读档: 出生点仍为原位, 已清理者不重建
+	var loaded := quest_enemies("cart_thugs").filter(func(e: Dictionary) -> bool:
+		return not bool(e.get("freed", false)))
+	if loaded.size() != 1:
+		fails.append("load_foes=%d" % loaded.size())
+	if str(story_states.get("cart_thugs:b", "")) != "cleaned":
+		fails.append("load_cleaned_state")
+	var loaded_a: Dictionary = loaded[0] if not loaded.is_empty() else {}
+	if not loaded_a.is_empty() and (loaded_a.get("spawn_home", Vector3.ZERO) as Vector3) \
+			.distance_to(origins["cart_thugs:a"]) > 0.01:
+		fails.append("load_spawn_home_changed")
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("load_retry_no_open")
+	_dlg_pick("cart_alley.02")
+	if not loaded_a.is_empty() and (loaded_a["rig"] as Rig).position.distance_to(
+			origins["cart_thugs:a"]) > 0.6:
+		fails.append("load_retry_not_origin pos="
+			+ str((loaded_a["rig"] as Rig).position))
+	if quest_enemies("cart_thugs").filter(func(e: Dictionary) -> bool:
+			return not bool(e.get("freed", false))).size() != 1:
+		fails.append("load_retry_revived_cleaned")
+	# 截图: 重试原位分散 (非headless时)
+	if DisplayServer.get_name() != "headless" and not loaded_a.is_empty():
+		loaded_a["aggro"] = false
+		loaded_a["state"] = "idle"
+		loaded_a["act"] = {}
+		hero_e["aggro"] = false
+		hero_e["state"] = "idle"
+		hero_e["act"] = {}
+		hero_e["target"] = null
+		(hero_e["rig"] as Rig).position = Vector3(-20.0, 0, 5.2)
+		cam_target = Vector3(-20.0, 0.6, 2.0)
+		cam_ortho = 11.0
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		DirAccess.make_dir_recursive_absolute(
+			ProjectSettings.globalize_path("res://export/shots-p3-4a-fix"))
+		var img := get_viewport().get_texture().get_image()
+		img.save_png("res://export/shots-p3-4a-fix/retry_origin.png")
+		print("RETRY_SHOT_SAVED ", img.get_size())
+		# 相机拖动对比: 拖前/右下拖后/回正, 角度不变只平移
+		cam_pan = Vector3.ZERO
+		cam_target = Vector3(-20.0, 0.6, 2.0)
+		set_camera(cam_target, cam_ortho)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(
+			"res://export/shots-p3-4a-fix/cam_drag_before.png")
+		pan_by_screen(Vector2(320, 160))
+		set_camera(cam_target, cam_ortho)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(
+			"res://export/shots-p3-4a-fix/cam_drag_after.png")
+		reset_camera()
+		cam_target = Vector3(-20.0, 0.6, 2.0)
+		set_camera(cam_target, cam_ortho)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(
+			"res://export/shots-p3-4a-fix/cam_drag_reset.png")
+		print("CAM_DRAG_SHOTS_SAVED")
+	print("RETRY_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" origin_a=", origins.get("cart_thugs:a"), " origin_b=",
+		origins.get("cart_thugs:b"))
 	get_tree().quit()
 
 func _dlg_pick(choice_id: String) -> void:

@@ -538,3 +538,32 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   LICENSE_SOURCES.md。图片与音频本轮不传: 9 个环境音 OGG
   (7循环+2随机) 未上传仓库, clone 缺环境音音频需另行同步;
   其余图片/字体/63拟音此前已在仓库。
+
+## P3-4A修复+S2 (2026-12-22, Hao 验收通过, 已托管)
+- 重试定位: 任务敌人原始出生点独立字段 spawn_home 持久化, 撤退/苏醒
+  只记 flee_dest 不覆盖; 重试各自回原位分散不聚集街口; 旧档 home
+  被街口污染按 QUEST_BATTLES 规格表修复; 已死亡/清理不复活。
+  --retrytest 四步 PASS (原位/撤退/重试/读档)。
+- 相机拖动: pan_by_screen 旧硬编码西南相机方向与东南相机差90°,
+  改地面锚点法跟手只平移; 限幅修正同步 cam_target 防弹回跳变。
+  v10test touch_pan/angle/clamp PASS。
+- NPC卡位: 闲逛目标不可达放弃换目标, 2.5s看门狗重寻/回活动区,
+  闲逛者与NPC/实体分离。--npctest 240s模拟卡死0/重叠0 PASS。
+- 背包滚动: 触屏拖动滚动全局接管 (背包/文本/商店/搜刮/事件/对话),
+  拖动禁用子按钮防误触, 滚轮可滚, 滚动条常显。bagtest PASS。
+- S2动态音乐: 3 OGG CC0 (assets/audio/music/), Music总线默认45%
+  独立滑杆保存; 探索完整播放后安静30-75s, 废楼tension低音量,
+  真实交战combat, 对话-10dB, 结束hold5s淡回环境。--mustest PASS。
+- 包 export/hosting-s2-music/ PCK 22239164 字节 SHA256
+  2c4241ef2f9dd698700c0b0423ddf7b267a38165340f34c94863228f92ef0f2f,
+  分片 window.__PCK_B64_PARTS[N]="…" JS包装 (裸base64加载器读不到
+  是此前分片缺失根因), PCK_CHUNK_BYTES 同步包装后字节
+  [7413132,7413132,7413132,7413144], 加载器模拟拼接解码逐字节
+  一致 + 本地HTTP200。未托管未推仓库, P3-4B未开始。
+- NPC姿势冻结补修: 女性待机迈步腿型+腿不动看似卡死, 改自然微错
+  站立+重心换脚轻点地+手臂随呼吸摆; npctest 关节冻结采样
+  28 NPC 冻结0/迈步姿0 PASS。包已覆盖重打 PCK 22239804 字节。
+- 仓库同步 (Hao 验收, 只传文本): main.gd/README 及
+  assets/audio/music/ 的 .import/music_manifest.json/
+  LICENSE_SOURCES.md。音频不传: 环境音9 OGG+音乐3 OGG 未上传,
+  clone 缺环境音与音乐音频需另行同步; P3-4B未开始。
