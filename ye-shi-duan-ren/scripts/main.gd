@@ -4291,6 +4291,47 @@ func build_actors() -> void:
 	npcs[-1]["dlg_trigger"] = "region:alley_brawl"
 	npcs[-1]["alley"] = true
 	npcs[-1]["click_r"] = 52.0 # 广场点地面移动不被争端NPC截胡, 点本人交谈
+	# P3-4A 跨地点链 NPC 实体 (真实地点, 不改地图美术):
+	# 西街口 gang / 西支路 cart 两打手+老秦 / 废楼入口+拾荒者+失踪者
+	spawn_npc(Vector3(-17.0, 0, 22.0), 2.8, {
+		"armor": Color("#4a3a4e"), "edge": Color("#9a7ab8"), "cloth": Color("#332838"),
+		"dark": Color("#201a24"), "accent": Color("#c8a24a"), "bulk": 1.06,
+		"skin": Color("#c89878"), "hair": Color("#14100e"), "style": "civilian_m2",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:gang"
+	for cspec in [[Vector3(-21.2, 0, 0.8), 2.2], [Vector3(-18.8, 0, 3.2), -0.9]]:
+		spawn_npc(cspec[0], cspec[1], {
+			"armor": Color("#5e4438"), "edge": Color("#e03a44"), "cloth": Color("#3a2e28"),
+			"dark": Color("#281e1a"), "accent": Color("#c8543c"), "bulk": 1.02,
+			"skin": Color("#b57e56"), "hair": Color("#20140e"), "style": "claw",
+			"pouch": true}, "vendor")
+		npcs[-1]["dlg_trigger"] = "region:cart"
+		npcs[-1]["cart"] = true
+		npcs[-1]["click_r"] = 52.0
+	spawn_npc(Vector3(-20.0, 0, 4.6), 3.0, {
+		"armor": Color("#5e5648"), "edge": Color("#a89a7a"), "cloth": Color("#3c382e"),
+		"dark": Color("#26241e"), "accent": Color("#c8b490"), "bulk": 0.88,
+		"skin": Color("#d0a07c"), "hair": Color("#8a8478"), "style": "oldman"}, "oldman")
+	npcs[-1]["dlg_trigger"] = "npc:qin"
+	spawn_npc(Vector3(-30.2, 0, 21.5), -1.57, {
+		"armor": Color("#44584e"), "edge": Color("#9ad8b0"), "cloth": Color("#2e3c34"),
+		"dark": Color("#1e2822"), "accent": Color("#8ad8a8"), "bulk": 0.94,
+		"skin": Color("#a8744e"), "hair": Color("#14100e"), "style": "civilian_m",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "region:ruin"
+	npcs[-1]["click_r"] = 52.0
+	spawn_npc(Vector3(-34.0, 0, 19.5), 1.2, {
+		"armor": Color("#6a5a44"), "edge": Color("#e8c88a"), "cloth": Color("#463c2e"),
+		"dark": Color("#2a241c"), "accent": Color("#e0a060"), "bulk": 0.92,
+		"skin": Color("#c89878"), "hair": Color("#221a14"), "style": "civilian_m2",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:liao"
+	spawn_npc(Vector3(-35.0, 0, 24.0), 0.6, {
+		"armor": Color("#4e5e6e"), "edge": Color("#8ad8e0"), "cloth": Color("#343e4c"),
+		"dark": Color("#22262c"), "accent": Color("#8ad8ff"), "bulk": 0.86,
+		"skin": Color("#e0b090"), "hair": Color("#1a161e"), "style": "woman",
+		"skirt": true}, "woman")
+	npcs[-1]["dlg_trigger"] = "npc:wansheng"
 	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
 	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
 		"armor": Color("#3e5a52"), "edge": Color("#59e6dc"), "cloth": Color("#2c3a36"),
@@ -4616,7 +4657,13 @@ func _ready() -> void:
 	trade_test = "--tradetest" in args
 	loot_test = "--loottest" in args
 	battle_test = "--battletest" in args
+	amb_test = "--ambtest" in args
+	amb_demo = "--ambdemo" in args
+	p34_test = "--p34atest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
+	if amb_demo: # 录像用独立干净存档, 不读正式档
+		save_path = "user://ye_shi_save_test_ambdemo.json"
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a4 in args:
 		if a4.begins_with("--") and a4.ends_with("test"):
 			save_path = "user://ye_shi_save_test_" + a4.trim_prefix("--") + ".json"
@@ -4879,6 +4926,16 @@ func _ready() -> void:
 					_dlg_pick("clinic_hub.02")
 				if hud_shot == "dlg_clinic":
 					close_dialogue()
+			"chain_gang", "chain_cart", "chain_ruin":
+				dlg_mask_text = true # 截图打码不泄露剧情
+				var cspec: Array = {"chain_gang": [Vector3(-15.5, 0, 20.5), "npc:gang"],
+					"chain_cart": [Vector3(-18.0, 0, 0.5), "region:cart"],
+					"chain_ruin": [Vector3(-28.5, 0, 20.0), "region:ruin"]}[hud_shot]
+				(hero_e["rig"] as Rig).position = cspec[0]
+				cam_target = Vector3(cspec[0].x, 0.6, cspec[0].z)
+				if hud_shot == "chain_cart":
+					dlg.flags["cart_job"] = true
+				open_dialogue(cspec[1])
 			"settings": open_menu("settings")
 			"bag": open_menu("bag")
 			"log": open_menu("log")
@@ -5066,6 +5123,8 @@ func _ready() -> void:
 		loot_audit()
 	if battle_test:
 		await battle_audit()
+	if p34_test:
+		await p34_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -5153,6 +5212,20 @@ var sfx_last_variant := {}
 var sfx_cat_cooldown := {}
 var sfx_played := {}
 var sfx_event_log: Array = [] # [game_t, cat, variant_idx, vol_db, pitch] 录像混音用
+# S1 环境音: 独立 Ambience 总线, 手动距离增益(听音原点=玩家), 区域3秒交叉淡化
+var amb_volume := 0.70 # 设置滑杆 0..1, 默认70%, 存档保存
+var amb_duck_db := 0.0 # 对话 ducking 当前值 (目标 -6dB / 恢复0, 1秒渐变)
+var amb_sources: Array = [] # {id,player,gain_db,radius,pos,zone,cur(线性),local}
+var amb_weld_t := 14.0 # 义体维修焊接随机 20-45s (首次14s内)
+var amb_creak_t := 18.0 # 废楼金属吱响随机 25-70s (首次18s内)
+var amb_active_local := 0 # 当前有声局部声源数 (上限6)
+var amb_slider: HSlider
+var amb_vol_label: Label
+var amb_test := false
+var p34_test := false
+var amb_demo := false
+var amb_demo_step := 0
+var amb_demo_t := 0.0
 var hero_prof := 1 # 0新手 1熟练 2高手 (默认中间档)
 var enemy_prof := 1
 const PROF_NAMES := ["新手", "熟练", "高手"]
@@ -6239,13 +6312,330 @@ func build_audio() -> void:
 	# 改全 2D 池, 音量/声像按声源距主角手动混音, 与相机距离无关。
 	AudioServer.set_bus_mute(0, false)
 	AudioServer.set_bus_volume_db(0, 0.0)
+	# S1 独立总线 Master/Ambience/SFX/Music(预留), 只建一套不堆叠
+	for bus_name in ["Ambience", "SFX", "Music"]:
+		if AudioServer.get_bus_index(bus_name) < 0:
+			AudioServer.add_bus()
+			var bi := AudioServer.bus_count - 1
+			AudioServer.set_bus_name(bi, bus_name)
+			AudioServer.set_bus_send(bi, "Master")
+	apply_amb_bus()
 	for i in range(20):
 		var pl := AudioStreamPlayer.new()
-		pl.bus = "Master"
+		pl.bus = "SFX"
 		add_child(pl)
 		sfx_players.append(pl)
 	sfx_ui_players = sfx_players
 	print("[audio] variants=", total, " cats=", sfx_variants.size(), " bus_db=", AudioServer.get_bus_volume_db(0))
+	build_ambience()
+
+# ---------- S1 环境音 (Hao ZIP 9 OGG: 7循环+2随机, CC0, 见 assets/audio/ambience/LICENSE_SOURCES.md) ----------
+# 声场: 夜市 market+wok / 暗巷 alley+city低 / 酒吧 bar / 诊所 clinic / 废楼 ventilation+creak随机
+# 增益/半径以 ambience_manifest.json 为起点; 听音原点=玩家位置, 手动距离增益
+func _amb_stream(file: String, loop_it: bool) -> AudioStream:
+	var path := "res://assets/audio/ambience/" + file
+	if not ResourceLoader.exists(path):
+		return null
+	var st: AudioStream = load(path)
+	if st is AudioStreamOggVorbis:
+		(st as AudioStreamOggVorbis).loop = loop_it
+	return st
+
+func build_ambience() -> void:
+	if not amb_sources.is_empty():
+		return # 只允许一套播放器, 重复进出不堆叠
+	# id, file, gain_db(manifest), radius_m(0=2D分区/全局), pos, zone
+	var defs := [
+		["city", "city_bed_loop.ogg", -6.0, 0.0, Vector3.ZERO, "global"],
+		["market", "market_murmur_loop.ogg", -3.0, 0.0, Vector3(-2, 0, -1), "market"],
+		["alley", "alley_distant_loop.ogg", -10.0, 0.0, Vector3.ZERO, "alley"],
+		["wok_bbq", "wok_sizzle_loop.ogg", -7.0, 9.0, Vector3(-6.3, 0, -5.0), "local"],
+		["wok_noodle", "wok_sizzle_loop.ogg", -7.0, 9.0, Vector3(1.45, 0, -5.45), "local"],
+		["bar", "bar_murmur_loop.ogg", -9.0, 11.0, Vector3(17.5, 0, -23.5), "local"],
+		["clinic", "clinic_machine_loop.ogg", -9.0, 8.0, Vector3(6.4, 0, -5.5), "local"],
+		["vent_north", "ventilation_loop.ogg", -7.0, 10.0, Vector3(-11, 0, -9), "local"],
+		["vent_bar", "ventilation_loop.ogg", -7.0, 10.0, Vector3(12, 0, -24), "local"],
+		["vent_ruin", "ventilation_loop.ogg", -7.0, 10.0, Vector3(-36, 0, 20), "local"],
+		["weld", "repair_weld_oneshot.ogg", -9.0, 9.0, Vector3(27.5, 0, 13), "oneshot"],
+		["creak", "ruin_metal_creak.ogg", -8.0, 16.0, Vector3(-36, 0, 20.5), "oneshot"],
+	]
+	for d in defs:
+		var pl := AudioStreamPlayer.new()
+		pl.bus = "Ambience"
+		pl.stream = _amb_stream(str(d[1]), str(d[5]) != "oneshot")
+		pl.volume_db = -60.0
+		add_child(pl)
+		amb_sources.append({"id": str(d[0]), "player": pl, "gain_db": float(d[2]),
+			"radius": float(d[3]), "pos": d[4], "zone": str(d[5]), "cur": 0.0,
+			"target": 0.0, "offset": 7.3 if str(d[0]) == "wok_noodle" else 0.0})
+	print("[amb] sources=", amb_sources.size(), " bus=", AudioServer.get_bus_index("Ambience"))
+
+func apply_amb_bus() -> void:
+	var bi := AudioServer.get_bus_index("Ambience")
+	if bi < 0:
+		return
+	if amb_volume <= 0.001:
+		AudioServer.set_bus_mute(bi, true)
+	else:
+		AudioServer.set_bus_mute(bi, false)
+		AudioServer.set_bus_volume_db(bi, linear_to_db(amb_volume) + amb_duck_db)
+
+func amb_zone_weights(hp: Vector3) -> Dictionary:
+	# 夜市中心 (-2,-1): 10m内全量, 22m外归零; 暗巷反向 (远离夜市越明显)
+	var d_market := Vector2(hp.x + 2.0, hp.z + 1.0).length()
+	var market_w := 1.0 - smoothstep(10.0, 22.0, d_market)
+	var alley_w := smoothstep(13.0, 25.0, d_market)
+	return {"market": market_w, "alley": alley_w, "d_market": d_market}
+
+func amb_target_linear(src: Dictionary, hp: Vector3, zw: Dictionary) -> float:
+	var base := db_to_linear(float(src["gain_db"]))
+	match str(src["zone"]):
+		"global":
+			return base * (0.55 + 0.45 * float(zw["alley"])) # 暗巷 city 更明显, 夜市压低
+		"market":
+			return base * float(zw["market"])
+		"alley":
+			return base * float(zw["alley"])
+		"local":
+			var d: float = hp.distance_to(src["pos"])
+			var r := float(src["radius"])
+			if d >= r:
+				return 0.0
+			return base * pow(1.0 - d / r, 1.4) # 靠近明显, 边缘自然归零
+	return 0.0
+
+func update_ambience(delta: float) -> void:
+	if amb_sources.is_empty() or hero_e.is_empty():
+		return
+	# 对话 ducking: 阅读对话 -6dB, 关闭1秒恢复 (打开约0.6秒降下)
+	var duck_target := -6.0 if dlg_open else 0.0
+	var rate := 10.0 if dlg_open else 6.0 # dB/秒, 恢复约1秒
+	amb_duck_db = move_toward(amb_duck_db, duck_target, rate * delta)
+	apply_amb_bus()
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	var zw := amb_zone_weights(hp)
+	# 先算目标, 局部同时有声上限6 (取目标最大的6个, 其余停播)
+	var locals: Array = []
+	for src in amb_sources:
+		if str(src["zone"]) == "oneshot":
+			continue
+		src["target"] = amb_target_linear(src, hp, zw)
+		if str(src["zone"]) == "local" and float(src["target"]) > 0.004:
+			locals.append(src)
+	locals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["target"]) > float(b["target"]))
+	var allowed := {}
+	for i in range(mini(6, locals.size())):
+		allowed[str(locals[i]["id"])] = true
+	amb_active_local = 0
+	var k := 1.0 - exp(-delta / 1.0) # 约3秒交叉淡化 (tau=1s, 3tau≈95%)
+	for src in amb_sources:
+		if str(src["zone"]) == "oneshot":
+			continue
+		var tgt := float(src["target"])
+		if str(src["zone"]) == "local" and not allowed.has(str(src["id"])):
+			tgt = 0.0
+		src["cur"] = lerpf(float(src["cur"]), tgt, k)
+		var pl: AudioStreamPlayer = src["player"]
+		var cur := float(src["cur"])
+		if audio_unlocked and cur > 0.004:
+			if not pl.playing:
+				pl.play(float(src["offset"]))
+			pl.volume_db = linear_to_db(maxf(cur, 0.0001))
+			if str(src["zone"]) == "local":
+				amb_active_local += 1
+		elif pl.playing and cur <= 0.004:
+			pl.stop() # 远距停播, 不空转
+	# 随机偶发: 焊接 20-45s (义体维修12m内), 金属吱响 25-70s (废楼18m内), 离开不触发
+	amb_weld_t -= delta
+	if amb_weld_t <= 0.0:
+		amb_weld_t = rng.randf_range(20.0, 45.0)
+		if audio_unlocked and hp.distance_to(Vector3(26.6, 0, 13)) < 12.0:
+			_play_amb_oneshot("weld", hp)
+	amb_creak_t -= delta
+	if amb_creak_t <= 0.0:
+		amb_creak_t = rng.randf_range(25.0, 70.0)
+		if audio_unlocked and hp.distance_to(Vector3(-34.5, 0, 21.5)) < 18.0:
+			_play_amb_oneshot("creak", hp)
+
+func _play_amb_oneshot(id: String, hp: Vector3) -> void:
+	for src in amb_sources:
+		if str(src["id"]) == id:
+			var d: float = hp.distance_to(src["pos"])
+			var r := float(src["radius"])
+			var lin := db_to_linear(float(src["gain_db"])) * pow(clampf(1.0 - d / (r * 1.6), 0.0, 1.0), 1.2)
+			if lin <= 0.004:
+				return
+			var pl: AudioStreamPlayer = src["player"]
+			pl.volume_db = linear_to_db(lin)
+			pl.play()
+			return
+
+func amb_snapshot() -> Dictionary:
+	var out := {}
+	for src in amb_sources:
+		out[str(src["id"])] = float(src["cur"])
+	return out
+
+
+# S1 验收: 五声场参数不同/渐变连续/对话ducking/音量保存往返/63拟音仍在
+var amb_test_step := 0
+var amb_test_t := 0.0
+var amb_test_fails: Array = []
+var amb_test_snaps := {}
+var amb_test_prev_cur := -1.0
+var amb_test_max_jump := 0.0
+
+func _amb_check(name: String, ok: bool, detail: String) -> void:
+	print("[ambtest] ", name, " ", "PASS" if ok else "FAIL", " ", detail)
+	if not ok:
+		amb_test_fails.append(name)
+
+func amb_test_update(delta: float) -> void:
+	amb_test_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	# 渐变连续性采样: market 线性增益单帧变化不应跳变
+	var snap0 := amb_snapshot()
+	if amb_test_prev_cur >= 0.0:
+		amb_test_max_jump = maxf(amb_test_max_jump, absf(float(snap0.get("market", 0.0)) - amb_test_prev_cur) / maxf(delta, 0.001)) # 每秒变化率
+	amb_test_prev_cur = float(snap0.get("market", 0.0))
+	match amb_test_step:
+		0:
+			if amb_test_t > 0.3:
+				unlock_audio()
+				_park_all_foes()
+				var total := 0
+				for cat in sfx_variants.keys():
+					total += (sfx_variants[cat] as Array).size()
+				_amb_check("foley63", total == 63 and sfx_variants.size() == 16, "total=%d cats=%d" % [total, sfx_variants.size()])
+				_amb_check("buses", AudioServer.get_bus_index("Ambience") >= 0 and AudioServer.get_bus_index("SFX") >= 0 and AudioServer.get_bus_index("Music") >= 0, "amb=%d sfx=%d music=%d" % [AudioServer.get_bus_index("Ambience"), AudioServer.get_bus_index("SFX"), AudioServer.get_bus_index("Music")])
+				_amb_check("sources12", amb_sources.size() == 12, "n=%d" % amb_sources.size())
+				var loops_ok := true
+				for src in amb_sources:
+					var st: AudioStream = (src["player"] as AudioStreamPlayer).stream
+					if st == null:
+						loops_ok = false
+					elif str(src["zone"]) != "oneshot" and st is AudioStreamOggVorbis and not (st as AudioStreamOggVorbis).loop:
+						loops_ok = false
+				_amb_check("loops_loaded", loops_ok, "")
+				(hero_e["rig"] as Rig).position = Vector3(6.4, 0, -3.4) # 诊所
+				amb_test_step = 1; amb_test_t = 0.0
+		1:
+			if amb_test_t > 3.5:
+				amb_test_snaps["clinic"] = amb_snapshot()
+				(hero_e["rig"] as Rig).position = Vector3(-4.0, 0, -2.0) # 夜市摊群
+				amb_test_step = 2; amb_test_t = 0.0
+		2:
+			if amb_test_t > 3.5:
+				amb_test_snaps["market"] = amb_snapshot()
+				(hero_e["rig"] as Rig).position = Vector3(17.5, 0, -21.6) # 酒吧门前
+				amb_test_step = 3; amb_test_t = 0.0
+		3:
+			if amb_test_t > 3.5:
+				amb_test_snaps["bar"] = amb_snapshot()
+				(hero_e["rig"] as Rig).position = Vector3(-19.5, 0, 20.0) # 西南暗巷
+				amb_test_step = 4; amb_test_t = 0.0
+		4:
+			if amb_test_t > 3.5:
+				amb_test_snaps["alley"] = amb_snapshot()
+				(hero_e["rig"] as Rig).position = Vector3(-33.0, 0, 21.5) # 废墟院落
+				amb_test_step = 5; amb_test_t = 0.0
+		5:
+			if amb_test_t > 3.5:
+				amb_test_snaps["ruin"] = amb_snapshot()
+				var c: Dictionary = amb_test_snaps["clinic"]
+				var m: Dictionary = amb_test_snaps["market"]
+				var b: Dictionary = amb_test_snaps["bar"]
+				var a: Dictionary = amb_test_snaps["alley"]
+				var r: Dictionary = amb_test_snaps["ruin"]
+				_amb_check("clinic_field", float(c["clinic"]) > 0.10 and float(c["bar"]) < 0.01, "clinic=%.3f bar=%.3f" % [c["clinic"], c["bar"]])
+				_amb_check("market_field", float(m["market"]) > 0.45 and float(m["wok_bbq"]) > 0.03 and float(m["alley"]) < 0.05, "market=%.3f wok=%.3f alley=%.3f" % [m["market"], m["wok_bbq"], m["alley"]])
+				_amb_check("bar_field", float(b["bar"]) > 0.08 and float(b["market"]) < 0.20, "bar=%.3f market=%.3f" % [b["bar"], b["market"]])
+				_amb_check("alley_field", float(a["alley"]) > 0.12 and float(a["market"]) < 0.05 and float(a["city"]) > 0.20, "alley=%.3f market=%.3f city=%.3f" % [a["alley"], a["market"], a["city"]])
+				_amb_check("ruin_field", float(r["vent_ruin"]) > 0.05 and float(r["market"]) < 0.02, "vent=%.3f market=%.3f" % [r["vent_ruin"], r["market"]])
+				_amb_check("fade_continuous", amb_test_max_jump < 0.85, "max_rate=%.3f/s (tau=1s指数渐变, 无阶跃)" % amb_test_max_jump)
+				_amb_check("local_cap6", amb_active_local <= 6, "active_local=%d" % amb_active_local)
+				# 对话 ducking
+				(hero_e["rig"] as Rig).position = Vector3(-4.0, 0, -2.0)
+				open_dialogue("npc:doctor")
+				amb_test_step = 6; amb_test_t = 0.0
+		6:
+			if amb_test_t > 1.2:
+				_amb_check("ducking_on", dlg_open and amb_duck_db < -5.5, "duck=%.2fdB" % amb_duck_db)
+				close_dialogue()
+				amb_test_step = 7; amb_test_t = 0.0
+		7:
+			if amb_test_t > 1.3:
+				_amb_check("ducking_recover", amb_duck_db > -0.5, "duck=%.2fdB" % amb_duck_db)
+				# 音量设置保存往返: 设35%存档, 改回70后读档应恢复35
+				amb_volume = 0.35
+				apply_amb_bus()
+				save_game()
+				amb_volume = 0.70
+				apply_amb_bus()
+				load_save()
+				_amb_check("volume_save_roundtrip", absf(amb_volume - 0.35) < 0.001, "vol=%.2f" % amb_volume)
+				var bi := AudioServer.get_bus_index("Ambience")
+				_amb_check("volume_bus_db", absf(AudioServer.get_bus_volume_db(bi) - linear_to_db(0.35)) < 0.6, "bus_db=%.2f" % AudioServer.get_bus_volume_db(bi))
+				amb_volume = 0.0
+				apply_amb_bus()
+				_amb_check("volume_zero_mute", AudioServer.is_bus_mute(bi), "")
+				amb_volume = 0.70
+				apply_amb_bus()
+				_amb_check("sfx_bus_untouched", absf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("SFX"))) < 0.01, "")
+				print("AMB_TEST ", "PASS" if amb_test_fails.is_empty() else "FAIL " + ",".join(amb_test_fails))
+				get_tree().quit()
+
+# S1 录像演示: 真实点击移动 诊所(对话ducking)->夜市->酒吧->暗巷->废楼, 不剧透(对话打码)
+func amb_demo_update(delta: float) -> void:
+	amb_demo_t += delta
+	if amb_demo_step >= 3 and dlg_open:
+		close_dialogue() # 路上误触 NPC 对话立即关闭, 不全程 ducking
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match amb_demo_step:
+		0:
+			if amb_demo_t > 0.5:
+				dlg_mask_text = true # 录像不剧透
+				unlock_audio()
+				_park_all_foes()
+				(hero_e["rig"] as Rig).position = Vector3(6.6, 0, -3.2)
+				hero_e["state"] = "idle"
+				hero_e["hp"] = hero_e["maxhp"]
+				hero_e["bleed"] = false
+				amb_demo_step = 1; amb_demo_t = 0.0
+		1: # 诊所声场停留后开对话 (ducking)
+			if amb_demo_t > 3.0:
+				open_dialogue("npc:doctor")
+				amb_demo_step = 2; amb_demo_t = 0.0
+		2:
+			if amb_demo_t > 4.0:
+				close_dialogue()
+				amb_demo_step = 3; amb_demo_t = 0.0
+		3: # 恢复后走向夜市摊群
+			if amb_demo_t > 1.5:
+				_v09_click_world(Vector3(-4.0, 0, -1.0))
+				amb_demo_step = 4; amb_demo_t = 0.0
+		4:
+			if (hp.distance_to(Vector3(-4.0, 0, -1.0)) < 1.6 and hero_e["state"] == "idle") or amb_demo_t > 14.0:
+				amb_demo_step = 5; amb_demo_t = 0.0
+		5: # 夜市停留后去酒吧
+			if amb_demo_t > 3.0:
+				_v09_click_world(Vector3(15.0, 0, -18.5))
+				amb_demo_step = 6; amb_demo_t = 0.0
+		6:
+			if (hp.distance_to(Vector3(15.0, 0, -18.5)) < 1.8 and hero_e["state"] == "idle") or amb_demo_t > 20.0:
+				amb_demo_step = 7; amb_demo_t = 0.0
+		7: # 酒吧停留后经暗巷去废楼
+			if amb_demo_t > 3.5:
+				_v09_click_world(Vector3(-32.0, 0, 21.5))
+				amb_demo_step = 8; amb_demo_t = 0.0
+		8:
+			if (hp.distance_to(Vector3(-32.0, 0, 21.5)) < 2.2 and hero_e["state"] == "idle") or amb_demo_t > 34.0:
+				amb_demo_step = 9; amb_demo_t = 0.0
+		9: # 废楼停留 (ventilation+creak随机) 后结束
+			if amb_demo_t > 6.0:
+				print("AMB_DEMO_DONE active_local=", amb_active_local, " snap=", amb_snapshot())
+				get_tree().quit()
 
 func unlock_audio() -> void:
 	if audio_unlocked:
@@ -8965,12 +9355,46 @@ func alley_cfg(which: String) -> Dictionary:
 		"accent": Color("#59c8e6"), "bulk": 0.94, "skin": Color("#a8744e"),
 		"hair": Color("#14100e"), "style": "civilian_m2", "pouch": true}
 
-func quest_enemies() -> Array:
+func quest_enemies(encounter := "alley_brawl") -> Array:
 	var out: Array = []
 	for e in entities:
-		if str(e.get("quest_encounter", "")) == "alley_brawl":
+		if str(e.get("quest_encounter", "")) == encounter:
 			out.append(e)
 	return out
+
+# P3-4A 任务战斗规格 (manifest encounters: 人数/武器/区域/撤退可回来)
+const QUEST_BATTLES := {
+	"alley_brawl": {"arena": Vector3(-21.0, 0, -10.5), "retreat_r": 18.0,
+		"label": "武器店前广场冲突", "foes": [
+			["a", "claw", "争端者甲", Vector3(-22.1, 0, -9.4), 2.36, 115.0, 0.02],
+			["b", "claw", "争端者乙", Vector3(-19.9, 0, -11.6), -0.79, 115.0, 0.02]]},
+	"cart_thugs": {"arena": Vector3(-20.0, 0, 2.0), "retreat_r": 16.0,
+		"label": "西支路冲突", "foes": [
+			["a", "claw", "短刀打手", Vector3(-21.2, 0, 0.8), 2.2, 115.0, 0.0],
+			["b", "claw", "铁管打手", Vector3(-18.8, 0, 3.2), -0.9, 115.0, 0.0]]},
+	"ruin_scavengers": {"arena": Vector3(-34.5, 0, 21.5), "retreat_r": 18.0,
+		"label": "废楼冲突", "foes": [
+			["a", "spear", "长矛拾荒者", Vector3(-36.0, 0, 19.8), 1.2, 150.0, 0.03],
+			["b", "claw", "双匕拾荒者", Vector3(-33.0, 0, 20.0), -1.0, 130.0, 0.03],
+			["c", "claw", "直刀拾荒者", Vector3(-35.5, 0, 23.0), 0.4, 130.0, 0.03]]},
+	"ruin_cleanup": {"arena": Vector3(-31.0, 0, 21.5), "retreat_r": 18.0,
+		"label": "废楼清障冲突", "foes": [
+			["a", "spear", "清障队安保", Vector3(-32.5, 0, 19.5), 1.4, 190.0, 0.08],
+			["b", "claw", "清障队打手", Vector3(-32.5, 0, 23.5), -0.6, 160.0, 0.08],
+			["c", "claw", "清障队打手", Vector3(-30.5, 0, 21.5), -1.57, 160.0, 0.08]]},
+}
+
+func sync_chain_npcs() -> void:
+	# cart 打手 NPC: 未取回且未开战时在场, 取回/开战后离场
+	var show_cart := true
+	if dlg != null and dlg.flags.has("cart_recovered"):
+		show_cart = false
+	if not quest_battle.is_empty() and str(quest_battle.get("encounter", "")) == "cart_thugs" \
+			and str(quest_battle.get("pending_result", "")) == "":
+		show_cart = false
+	for n in npcs:
+		if bool(n.get("cart", false)):
+			(n["rig"] as Rig).visible = show_cart
 
 func sync_alley_npcs() -> void:
 	# 争端 NPC 显隐: 未解决且未开战时在场; 解决/绕行/开战后离场;
@@ -8987,42 +9411,68 @@ func sync_alley_npcs() -> void:
 	for n in npcs:
 		if bool(n.get("alley", false)):
 			(n["rig"] as Rig).visible = show
+	sync_chain_npcs()
 
 func start_quest_battle(encounter: String, result_node: String) -> bool:
-	if encounter != "alley_brawl":
+	if not QUEST_BATTLES.has(encounter):
 		return false
-	if encounter_results.has(encounter):
-		log_msg("这场争端已经结束")
+	var prev := str(encounter_results.get(encounter, ""))
+	if prev == "win":
+		log_msg("这场冲突已经结束")
 		return false
+	if prev != "":
+		encounter_results.erase(encounter) # 撤退/战败后可回来重试 (剧本允许)
+	var spec: Dictionary = QUEST_BATTLES[encounter]
+	var arena: Vector3 = spec["arena"]
 	quest_battle = {"encounter": encounter, "result_node": result_node,
-		"arena": [ALLEY_ARENA.x, ALLEY_ARENA.z], "pending_result": ""}
-	var existing := quest_enemies()
+		"arena": [arena.x, arena.z], "retreat_r": float(spec["retreat_r"]),
+		"pending_result": ""}
+	var existing := quest_enemies(encounter)
 	if existing.is_empty():
-		# 在两名争端 NPC 原位生成唯一任务敌人 (弱护甲, 非致命分隔目标)
-		var spots := [["a", Vector3(-22.1, 0, -9.4), 2.36, "争端者甲"],
-			["b", Vector3(-19.9, 0, -11.6), -0.79, "争端者乙"]]
-		for s in spots:
-			var e := spawn_entity("claw", str(s[3]), s[1], float(s[2]),
-				alley_cfg(str(s[0])), "claw", 115.0)
-			e["story_id"] = "alley_brawl:" + str(s[0])
-			e["quest_encounter"] = "alley_brawl"
+		for fs in spec["foes"]:
+			var cfg: Dictionary = alley_cfg(str(fs[0])) if encounter == "alley_brawl" \
+				else enemy_cfg(str(fs[1]))
+			var e := spawn_entity(str(fs[1]), str(fs[2]), fs[3], float(fs[4]),
+				cfg, str(fs[1]), float(fs[5]))
+			e["story_id"] = encounter + ":" + str(fs[0])
+			e["quest_encounter"] = encounter
 			e["street"] = false
-			e["armor"] = 0.02
-			e["home"] = s[1]
-			e["carry"] = {"money": 10 if str(s[0]) == "a" else 14,
-				"items": {"bandage": 1} if str(s[0]) == "b" else {}}
+			e["armor"] = float(fs[6])
+			e["home"] = fs[3]
+			e["carry"] = {"money": 12, "items": {"bandage": 1} if str(fs[0]) == "b" else {}}
 			sync_looted(e)
 			existing.append(e)
+	else:
+		# 重试: 存活者回原位再战 (已死亡/清理者不复活, 人数随存活状态)
+		for e in existing:
+			if e["dead"] or bool(e.get("freed", false)):
+				continue
+			if str(e.get("down_state", "")) != "":
+				continue # 昏迷/重伤者不强行拉起
+			(e["rig"] as Rig).position = e.get("home", arena)
+			(e["rig"] as Rig).visible = true
+			(e["label"] as Label3D).visible = true
+			e["parked"] = false
+			e["state"] = "idle"
+			e["act"] = {}
+			e["aggro"] = false
+			e["target"] = null
+			e["bleed"] = false
+			e["hp"] = maxf(float(e["hp"]), float(e["maxhp"]) * 0.7)
 	for e in existing:
-		if not e["dead"] and not e.get("parked", false):
+		if not e["dead"] and not e.get("parked", false) \
+				and str(e.get("down_state", "")) == "":
 			e["aggro"] = true
 			e["target"] = hero_e
 			e["state"] = "combat"
 	sync_alley_npcs()
-	add_event("quest", "武器店前广场冲突开始", "alley_start", 1.0)
-	log_msg("冲突开始：制止两人即可，不必下死手（离开广场即撤退）")
-	if not existing.is_empty() and not existing[0]["dead"]:
-		cmd_attack(existing[0])
+	sync_chain_npcs()
+	add_event("quest", str(spec["label"]) + "开始", encounter + "_start", 1.0)
+	log_msg("冲突开始（离开区域即撤退，撤退后可回来）")
+	for e in existing:
+		if not e["dead"] and str(e.get("down_state", "")) == "":
+			cmd_attack(e)
+			break
 	save_dirty = true
 	return true
 
@@ -9033,7 +9483,7 @@ func finish_quest_battle(outcome: String) -> void:
 	encounter_results[encounter] = outcome # 实际结果持久化, 分支只认它
 	quest_battle["pending_result"] = outcome
 	if outcome == "retreat":
-		for e in quest_enemies():
+		for e in quest_enemies(encounter):
 			if not e["dead"] and not e.get("parked", false):
 				e["aggro"] = false
 				e["target"] = null
@@ -9050,13 +9500,14 @@ func finish_quest_battle(outcome: String) -> void:
 				e["home"] = best
 				record_story_state(e)
 	if outcome == "win":
-		for e in quest_enemies():
+		for e in quest_enemies(encounter):
 			e["aggro"] = false
 			e["target"] = null
-	add_event("quest", "广场冲突结果：" + {"win": "制止", "retreat": "撤退",
-		"loss": "战败"}[outcome], "alley_result", 1.0)
+	add_event("quest", "冲突结果：" + {"win": "制止", "retreat": "撤退",
+		"loss": "战败"}[outcome], encounter + "_result", 1.0)
 	save_dirty = true
 	sync_alley_npcs()
+	sync_chain_npcs()
 
 func update_quest_battle() -> void:
 	if quest_battle.is_empty():
@@ -9067,7 +9518,7 @@ func update_quest_battle() -> void:
 		if dlg_panel != null and not dlg_open and shop_open_id == "":
 			var node_id := str(quest_battle.get("result_node", "alley_fight"))
 			quest_battle = {}
-			dlg.start(node_id, "region:alley_brawl")
+			dlg.start(node_id, dlg.node_owner(node_id))
 			dlg_open = true
 			dlg_panel.visible = true
 			if dlg_shop_btn:
@@ -9077,7 +9528,7 @@ func update_quest_battle() -> void:
 		return
 	if hero_e.is_empty() or hero_e["dead"]:
 		return # 战败由 respawn_hero 结算后触发 loss
-	var foes := quest_enemies()
+	var foes := quest_enemies(str(quest_battle.get("encounter", "alley_brawl")))
 	if foes.is_empty():
 		return
 	var all_down := true
@@ -9090,7 +9541,7 @@ func update_quest_battle() -> void:
 		return
 	var arena_arr: Array = quest_battle.get("arena", [ALLEY_ARENA.x, ALLEY_ARENA.z])
 	var arena := Vector3(float(arena_arr[0]), 0, float(arena_arr[1]))
-	if (hero_e["rig"] as Rig).position.distance_to(arena) > ALLEY_RETREAT_R:
+	if (hero_e["rig"] as Rig).position.distance_to(arena) > float(quest_battle.get("retreat_r", ALLEY_RETREAT_R)):
 		finish_quest_battle("retreat") # 脱离广场区域=撤退, 对方停手离场
 
 func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
@@ -10288,6 +10739,7 @@ func save_game() -> void:
 		"hp": float(hero_e.get("hp", 240.0)),
 		"maxhp": float(hero_e.get("maxhp", 240.0)),
 		"bleed": bool(hero_e.get("bleed", false)),
+		"amb_volume": amb_volume,
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -10306,6 +10758,12 @@ func load_save() -> void:
 	if not (parsed is Dictionary):
 		return
 	events = (parsed.get("events", []) as Array).slice(-200)
+	amb_volume = clampf(float(parsed.get("amb_volume", 0.70)), 0.0, 1.0) # S1 环境音音量设置保存
+	apply_amb_bus()
+	if amb_slider:
+		amb_slider.set_value_no_signal(amb_volume * 100.0)
+	if amb_vol_label:
+		amb_vol_label.text = "%d%%" % int(round(amb_volume * 100.0))
 	for id in parsed.get("discovered", []):
 		discovered_shops[str(id)] = true
 	log_history = []
@@ -11213,9 +11671,9 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test \
 		or v08_test or exit_test or retarget_test or switch_test \
-		or shot_mode != "" or hud_shot != "" or demo or demo3v3
+		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
 
 
@@ -12990,8 +13448,8 @@ func build_game_hud() -> void:
 	menu_panel = Panel.new()
 	menu_panel.anchor_left = 0.5; menu_panel.anchor_right = 0.5
 	menu_panel.anchor_top = 0.5; menu_panel.anchor_bottom = 0.5
-	menu_panel.position = Vector2(-230, -196)
-	menu_panel.size = Vector2(460, 392)
+	menu_panel.position = Vector2(-230, -226)
+	menu_panel.size = Vector2(460, 452)
 	menu_panel.add_theme_stylebox_override("panel",
 		_hud_style(Color(0.04, 0.05, 0.07, 0.92), Color(0.35, 0.85, 0.85, 0.45), 8))
 	menu_panel.visible = false
@@ -13003,7 +13461,7 @@ func build_game_hud() -> void:
 	menu_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_settings_box = VBoxContainer.new()
 	menu_settings_box.position = Vector2(28, 66)
-	menu_settings_box.size = Vector2(404, 240)
+	menu_settings_box.size = Vector2(404, 300)
 	menu_settings_box.add_theme_constant_override("separation", 12)
 	menu_panel.add_child(menu_settings_box)
 	pause_btn = Button.new()
@@ -13037,6 +13495,37 @@ func build_game_hud() -> void:
 	reset_btn = Button.new()
 	reset_btn.text = "重置存档（新开局）"
 	reset_btn.custom_minimum_size = Vector2(404, 52)
+	# S1 环境音独立音量滑杆 (默认70%, 保存; 不影响战斗拟音 SFX 总线)
+	var amb_row := HBoxContainer.new()
+	amb_row.custom_minimum_size = Vector2(404, 44)
+	amb_row.add_theme_constant_override("separation", 10)
+	var amb_lab := Label.new()
+	amb_lab.text = "环境音"
+	amb_lab.add_theme_font_override("font", font)
+	amb_lab.add_theme_font_size_override("font_size", 19)
+	amb_lab.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+	amb_row.add_child(amb_lab)
+	amb_slider = HSlider.new()
+	amb_slider.min_value = 0.0
+	amb_slider.max_value = 100.0
+	amb_slider.step = 1.0
+	amb_slider.value = amb_volume * 100.0
+	amb_slider.custom_minimum_size = Vector2(240, 44)
+	amb_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	amb_slider.focus_mode = Control.FOCUS_NONE
+	amb_row.add_child(amb_slider)
+	amb_vol_label = Label.new()
+	amb_vol_label.text = "%d%%" % int(round(amb_volume * 100.0))
+	amb_vol_label.add_theme_font_override("font", font)
+	amb_vol_label.add_theme_font_size_override("font_size", 19)
+	amb_vol_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.90))
+	amb_row.add_child(amb_vol_label)
+	amb_slider.value_changed.connect(func(v: float) -> void:
+		amb_volume = clampf(v / 100.0, 0.0, 1.0)
+		amb_vol_label.text = "%d%%" % int(round(v))
+		apply_amb_bus()
+		save_dirty = true)
+	menu_settings_box.add_child(amb_row)
 	menu_settings_box.add_child(reset_btn)
 	reset_btn.add_theme_font_override("font", font)
 	reset_btn.add_theme_font_size_override("font_size", 19)
@@ -13057,7 +13546,7 @@ func build_game_hud() -> void:
 			close_menu())
 	build_map_event_panels(root)
 	build_rpg_panel(root) # P2-4/P2-5 背包/角色/技能/日志/队伍
-	var close_b := _row_btn(menu_panel, "关闭", Rect2(28, 322, 404, 50))
+	var close_b := _row_btn(menu_panel, "关闭", Rect2(28, 382, 404, 50))
 	close_b.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); close_menu())
 	# ---- 开发模式面板 (默认隐藏; 熟练度/3对3/倍速/六武器/回正) ----
 	dev_panel = Panel.new()
@@ -14456,6 +14945,11 @@ func _process(delta: float) -> void:
 		hitstop_until_msec = 0
 		Engine.time_scale = base_time_scale
 	game_t += delta
+	update_ambience(delta) # S1 环境音声场/渐变/ducking
+	if amb_demo:
+		amb_demo_update(delta)
+	if amb_test:
+		amb_test_update(delta)
 	# P2-5 生存真实衰减: 饥饿约25分钟耗尽, 疲劳活动消耗, 义体自然冷却
 	if not hero_e.is_empty() and not hero_e["dead"]:
 		hunger = clampf(hunger - delta * 0.067, 0.0, 100.0)
@@ -15248,7 +15742,10 @@ const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
 	"npc:liquor": "酒水摊", "npc:supply": "補給摊", "npc:pawn": "當舖",
 	"npc:repair": "修理摊／義體維修", "npc:weapon": "武器店",
 	"npc:hotel": "旅館", "npc:bar": "酒吧", "npc:ling": "酒吧侧桌",
-	"npc:musician": "酒吧电子琴", "region:alley_brawl": "武器店前广场"}
+	"npc:musician": "酒吧电子琴", "region:alley_brawl": "武器店前广场",
+	"npc:gang": "西街口", "region:cart": "西支路", "npc:qin": "西支路",
+	"region:ruin": "西南废楼", "npc:liao": "西南废楼",
+	"npc:wansheng": "西南废楼"}
 const TRIGGER_SHOP := {"npc:doctor": "clinic", "npc:pawn": "pawn",
 	"npc:weapon": "weapon", "npc:hotel": "hotel", "npc:bar": "bar",
 	"npc:repair": "cyber", "npc:grocery": "grocery"}
@@ -15286,7 +15783,10 @@ func complete_objectives(trigger: String) -> void:
 # 跨三 NPC 差事阶段同步 (剧本 flag 驱动, 不写剧情文本):
 # 诊所接差事 -> 修理取件/酒吧交付 (顺序自由) -> 回诊所结算
 func sync_story_objectives() -> void:
-	if dlg == null or not dlg.flags.has("medicine_job"):
+	if dlg == null:
+		return
+	sync_chain_objectives()
+	if not dlg.flags.has("medicine_job"):
 		return
 	var delivered: bool = dlg.flags.has("medicine_delivered")
 	var paid: bool = dlg.flags.has("filter_paid")
@@ -15306,6 +15806,20 @@ func sync_story_objectives() -> void:
 		add_objective("errand_filter", "前往修理摊／義體維修取件", "npc:repair")
 	if not paid and dlg.flags.has("filter"):
 		add_objective("errand_return", "返回夜诊所结算差事", "npc:doctor")
+
+# P3-4A 日志目标: 只显示玩家已知信息 (接了才出现, 不暴露隐藏路线)
+func sync_chain_objectives() -> void:
+	var f: Dictionary = dlg.flags
+	if f.has("cart_job") and not f.has("cart_recovered"):
+		add_objective("chain_cart", "前往西支路处理手推车的事", "region:cart")
+	if f.has("cart_return_ready") and not f.has("cart_paid"):
+		add_objective("chain_cart_return", "返回夜市回报手推车的事", "npc:hong")
+	if f.has("gang_job") and not f.has("gang_paid") and not f.has("wansheng_evidence"):
+		add_objective("chain_ruin", "前往西南废楼调查", "region:ruin")
+	if f.has("gang_job") and f.has("wansheng_evidence") and not f.has("gang_paid"):
+		add_objective("chain_gang_report", "回西街口回报调查结果", "npc:gang")
+	if f.has("ruin_hint") and not f.has("gang_job") and not f.has("ledger_copy"):
+		add_objective("chain_ruin_hint", "西南废楼也许值得一探", "region:ruin")
 
 func dlg_result(encounter: String, outcome: String) -> bool:
 	# P3-3: 只认实际战斗记录的结果, 无记录/不匹配一律 false
@@ -16262,6 +16776,269 @@ func battle_audit() -> void:
 			fails.append("cleanup_in_save")
 	print("BATTLE_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" connected=", dlg.connected_count(), " nodes=", nodes_before, "->", nodes_after,
+		" debt=", medical_debt)
+	get_tree().quit()
+
+## P3-4A 验收: 新存档同一链多路线 (拒绝/检定失败后继续/非战斗/撤退重试/
+## 战败继续/清理战), 选择真实影响金钱关系物品, 存档幂等不重复刷
+func _p34_force_check(success: bool, dc: int) -> void:
+	dlg.rng.seed = 11
+	var probe := RandomNumberGenerator.new()
+	probe.seed = 11
+	var guard := 0
+	while guard < 200:
+		var roll := probe.randi_range(1, 12)
+		if (roll + 1 >= dc) == success:
+			break
+		guard += 1
+	dlg.rng.seed = 11
+	for i in range(guard):
+		dlg.rng.randi_range(1, 12)
+
+func p34_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	if dlg.connected_count() != 172:
+		fails.append("connected=%d" % dlg.connected_count())
+	# ---- 路线1: 拒绝/检定失败后继续 + 非战斗全链 ----
+	_quest_reset()
+	hero_e["hp"] = 240.0
+	hero_e["maxhp"] = 240.0
+	if objectives.any(func(ob: Dictionary) -> bool:
+			return str(ob.get("id", "")).begins_with("chain_")):
+		fails.append("objective_before_known")
+	if not await _quest_walk_talk(Vector3(1.99, 0, -5.87)):
+		fails.append("r1_market_no_open")
+	_dlg_pick("market_hub.02")
+	_dlg_pick("market_work.01") # 接手推车差事 +30
+	if not dlg.flags.has("cart_job") or money != 90:
+		fails.append("r1_cart_job money=%d" % money)
+	if not objectives.any(func(ob: Dictionary) -> bool:
+			return str(ob.get("id", "")) == "chain_cart"):
+		fails.append("r1_objective_missing")
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("r1_cart_no_open")
+	if dlg.current_id != "cart_alley":
+		fails.append("r1_cart_entry=" + dlg.current_id)
+	_dlg_pick("cart_alley.04") # 拒绝离开
+	if dlg_open or dlg.flags.has("cart_recovered"):
+		fails.append("r1_refuse_state")
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("r1_cart_retalk")
+	_dlg_pick("cart_alley.01")
+	_p34_force_check(false, 11)
+	_dlg_pick("cart_talk.02") # 说理检定失败
+	if dlg.current_id != "cart_spotted":
+		fails.append("r1_check_fail=" + dlg.current_id)
+	_dlg_pick("cart_spotted.03") # 失败后离开, 不卡死
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("r1_cart_retalk2")
+	_dlg_pick("cart_alley.03") # 改走搜查非战斗路线
+	_dlg_pick("cart_search.01")
+	if not dlg.flags.has("qin_saved") or not dlg.flags.has("cart_recovered"):
+		fails.append("r1_cart_recovered")
+	_dlg_pick("cart_take.01")
+	if not await _quest_walk_talk(Vector3(1.99, 0, -5.87)):
+		fails.append("r1_return_no_open")
+	if dlg.current_id != "market_cart_done":
+		fails.append("r1_return_entry=" + dlg.current_id)
+	_dlg_pick("market_cart_done.01") # 回报 +30 关系+2
+	if money != 120 or int(dlg.relationships.get("market", 0)) != 2:
+		fails.append("r1_paid money=%d rel=%d" % [money, int(dlg.relationships.get("market", 0))])
+	if not await _quest_walk_talk(Vector3(-20.0, 0, 4.6)):
+		fails.append("r1_qin_no_open")
+	_dlg_pick("qin_hub.01") # 任务物品一次
+	if int(dlg.quest_items.get("bracelet", 0)) != 1:
+		fails.append("r1_bracelet")
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r1_gang_no_open")
+	_dlg_pick("gang_hub.07") # 先拒绝
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r1_gang_retalk")
+	_dlg_pick("gang_hub.04")
+	_dlg_pick("gang_missing.01") # 已知线索
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r1_gang_retalk2")
+	_dlg_pick("gang_hub.03")
+	_dlg_pick("gang_contract.01") # 接调查
+	if not dlg.flags.has("gang_job"):
+		fails.append("r1_gang_job")
+	if not await _quest_walk_talk(Vector3(-30.2, 0, 21.5)):
+		fails.append("r1_ruin_no_open")
+	if dlg.current_id != "ruin_entry":
+		fails.append("r1_ruin_entry=" + dlg.current_id)
+	_dlg_pick("ruin_entry.03") # 探索楼梯
+	_dlg_pick("ruin_stairs.02")
+	var band_before := item_count("bandage")
+	_dlg_pick("ruin_loot.01") # 探索拾取真实入包
+	if item_count("bandage") != band_before + 1 \
+			or int(dlg.quest_items.get("scrap_bag", 0)) != 1:
+		fails.append("r1_loot")
+	_dlg_pick("ruin_stairs.01")
+	_dlg_pick("ruin_note.01")
+	_dlg_pick("ruin_stairs.03") # 终端
+	_dlg_pick("ruin_terminal.03") # 清障交涉 (回避战斗)
+	_p34_force_check(true, 12)
+	_dlg_pick("ruin_cleanup.02")
+	if dlg.current_id != "ruin_negotiate":
+		fails.append("r1_negotiate=" + dlg.current_id)
+	_dlg_pick("ruin_negotiate.01")
+	if not dlg.flags.has("cleanup_truce"):
+		fails.append("r1_truce")
+	_p34_force_check(true, 12)
+	_dlg_pick("ruin_terminal.01") # 检定读终端
+	if dlg.current_id != "ruin_read":
+		fails.append("r1_read=" + dlg.current_id)
+	_dlg_pick("ruin_read.01")
+	if not dlg.flags.has("ledger_copy"):
+		fails.append("r1_ledger")
+	_dlg_pick("ruin_terminal.05")
+	if not await _quest_walk_talk(Vector3(-34.0, 0, 19.5)):
+		fails.append("r1_liao_no_open")
+	_dlg_pick("ruin_scavs.02")
+	_dlg_pick("ruin_missing.01") # 跨地点目标, 自己走过去
+	if dlg_open or dlg.pending_node != "wansheng_hub":
+		fails.append("r1_cross pending=" + dlg.pending_node)
+	if not await _quest_walk_talk(Vector3(-35.0, 0, 24.0)):
+		fails.append("r1_wansheng_no_open")
+	if dlg.current_id != "wansheng_hub":
+		fails.append("r1_wansheng_node=" + dlg.current_id)
+	_dlg_pick("wansheng_hub.02")
+	_dlg_pick("wansheng_leave.01")
+	if not dlg.flags.has("wansheng_evidence"):
+		fails.append("r1_evidence")
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r1_report_no_open")
+	_dlg_pick("gang_hub.08")
+	_dlg_pick("gang_report.01") # 回报 +80
+	if money != 200 or not dlg.flags.has("gang_paid"):
+		fails.append("r1_report money=%d" % money)
+	_dlg_pick("gang_report_leave.01")
+	# 不重复刷: 再谈回报选项隐藏, 金钱不变; 存档往返状态一致
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r1_gang_again")
+	if "gang_hub.08" in _quest_ids():
+		fails.append("r1_report_repeatable")
+	close_dialogue()
+	save_game()
+	dlg = DialogueManager.new(self)
+	objectives = []
+	var keep34: bool = p34_test
+	p34_test = false
+	load_save()
+	p34_test = keep34
+	if money != 200 or not dlg.flags.has("gang_paid") \
+			or int(dlg.quest_items.get("bracelet", 0)) != 1 \
+			or not dlg.flags.has("ledger_copy"):
+		fails.append("r1_save_roundtrip money=%d" % money)
+	# ---- 路线2: 撤退重试胜利 + 战败继续 + 清障战 ----
+	_battle_reset()
+	bag["w_katana"] = 1
+	equip["main"] = "w_katana"
+	switch_weapon("katana", true)
+	hero_e["maxhp"] = 400.0
+	hero_e["hp"] = 400.0
+	if not await _quest_walk_talk(Vector3(1.99, 0, -5.87)):
+		fails.append("r2_market_no_open")
+	_dlg_pick("market_hub.02")
+	_dlg_pick("market_work.01")
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("r2_cart_no_open")
+	_dlg_pick("cart_alley.02") # 开战
+	if dlg_open or quest_enemies("cart_thugs").size() != 2:
+		fails.append("r2_cart_foes=%d" % quest_enemies("cart_thugs").size())
+	_v09_click_world(Vector3(2.0, 0, -2.0)) # 真实撤退回夜市
+	var retreated: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("cart_thugs", "")) == "retreat", 9000)
+	if not retreated:
+		fails.append("r2_retreat_not_triggered")
+	var rbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "cart_combat", 900)
+	if not rbranch or _quest_ids() != ["cart_combat.02"]:
+		fails.append("r2_retreat_branch " + ",".join(_quest_ids()))
+	_dlg_pick("cart_combat.02")
+	_dlg_pick("cart_retreat.01")
+	if not dlg.flags.has("cart_attempt"):
+		fails.append("r2_attempt_flag")
+	# 撤退后回来重试并真实打赢
+	if not await _quest_walk_talk(Vector3(-21.2, 0, 0.8)):
+		fails.append("r2_cart_retry_no_open")
+	_dlg_pick("cart_alley.02")
+	if quest_enemies("cart_thugs").size() != 2:
+		fails.append("r2_foes_duplicated=%d" % quest_enemies("cart_thugs").size())
+	var won: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("cart_thugs", "")) == "win", 12000)
+	if not won:
+		fails.append("r2_win_not_triggered")
+	var wbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "cart_combat", 900)
+	if not wbranch or _quest_ids() != ["cart_combat.01"]:
+		fails.append("r2_win_branch " + ",".join(_quest_ids()))
+	_dlg_pick("cart_combat.01")
+	_dlg_pick("cart_take.01")
+	if not dlg.flags.has("cart_recovered"):
+		fails.append("r2_recovered")
+	# 废楼拾荒者战败 -> 诊所结算 -> 继续剧情不卡死
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r2_gang_no_open")
+	_dlg_pick("gang_hub.03")
+	_dlg_pick("gang_contract.01")
+	if not await _quest_walk_talk(Vector3(-34.0, 0, 19.5)):
+		fails.append("r2_liao_no_open")
+	_dlg_pick("ruin_scavs.04") # 主动开战
+	if quest_enemies("ruin_scavengers").size() != 3:
+		fails.append("r2_scav_foes=%d" % quest_enemies("ruin_scavengers").size())
+	money = 10
+	hero_e["hp"] = 26.0
+	hero_e["target"] = null
+	hero_e["manual_target"] = null
+	hero_e["state"] = "idle"
+	auto_suppress_t = 999.0
+	var lost: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("ruin_scavengers", "")) == "loss", 12000)
+	if not lost:
+		fails.append("r2_loss_not_triggered hp=%s" % str(hero_e["hp"]))
+	if medical_debt <= 0:
+		fails.append("r2_loss_no_debt")
+	auto_suppress_t = 0.0
+	var lbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "ruin_scav_fight", 900)
+	if not lbranch or _quest_ids() != ["ruin_scav_fight.03"]:
+		fails.append("r2_loss_branch " + ",".join(_quest_ids()))
+	_dlg_pick("ruin_scav_fight.03")
+	if dlg.pending_node != "defeat_clinic":
+		fails.append("r2_loss_pending=" + dlg.pending_node)
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("r2_clinic_no_open")
+	_dlg_pick("defeat_clinic.01")
+	_dlg_pick("defeat_cost.01")
+	# 战败后继续: 回废楼终端交涉清障并读终端
+	hero_e["hp"] = 400.0
+	if not await _quest_walk_talk(Vector3(-30.2, 0, 21.5)):
+		fails.append("r2_ruin_return")
+	_dlg_pick("ruin_entry.02")
+	_dlg_pick("ruin_terminal.03")
+	_p34_force_check(true, 12)
+	_dlg_pick("ruin_cleanup.02")
+	_dlg_pick("ruin_negotiate.01")
+	if not dlg.flags.has("cleanup_truce"):
+		fails.append("r2_continue_truce")
+	close_dialogue()
+	# 读档不复活剧情敌人/不重复奖励
+	save_game()
+	var foe_n := quest_enemies("cart_thugs").size() + quest_enemies("ruin_scavengers").size()
+	dlg = DialogueManager.new(self)
+	var keep34b: bool = p34_test
+	p34_test = false
+	load_save()
+	p34_test = keep34b
+	if quest_enemies("cart_thugs").size() + quest_enemies("ruin_scavengers").size() != foe_n:
+		fails.append("r2_load_foes_changed")
+	if str(encounter_results.get("cart_thugs", "")) != "win":
+		fails.append("r2_load_result")
+	print("P34A_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" connected=", dlg.connected_count(), " money=", money,
 		" debt=", medical_debt)
 	get_tree().quit()
 

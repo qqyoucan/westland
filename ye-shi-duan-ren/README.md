@@ -478,3 +478,63 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   字体 assets/font_sc.otf 更新为 4059 字子集版 (1,895,408 字节)。
   音频 63 个 ogg 此前已在仓库, 本次核对无缺失。单文件均 <=25MB。
 - 同步后 clone 可完整还原 (narrative chapter_01 此前已在仓库)。
+
+## S1 环境音 (2026-12-22, Hao ZIP 9 OGG 按 README_MUSE.md 接入)
+- 资源 assets/audio/ambience/ 7循环+2随机 (CC0, LICENSE_SOURCES.md/
+  ambience_manifest.json 随包), 增益/半径以 manifest 为起点。独立
+  Master/Ambience/SFX/Music 总线; 63战斗拟音走 SFX 不变, 不做音乐。
+- 五声场: 夜市 market(-3dB分区)+串燒/麵館 wok(半径9m, 错开起点,
+  各-7dB防叠加) / 暗巷 alley(-10dB分区)+city(-6dB全局, 夜市内压低)
+  / 酒吧 bar(-9dB半径11m) / 诊所 clinic(-9dB半径8m) / 废楼
+  ventilation(-7dB半径10m, 北排/酒吧/废楼3处)+creak随机25-70s;
+  義體維修 weld 随机20-45s, 离开区域不触发。听音原点=玩家位置
+  手动距离增益 (1-d/r)^1.4, 区域交叉淡化 tau=1s 约3秒, 局部同时
+  有声上限6, 远距停播, 只一套播放器不堆叠, 首次点击解锁。
+- 阅读对话 Ambience 额外 -6dB (约0.6s降下), 关对话1秒恢复;
+  战斗不静音。设置页环境音滑杆默认70%, 存档保存 (amb_volume),
+  设0静音, 不影响 SFX。
+- 验证 --ambtest PASS (五声场参数/渐变连续/ducking/音量保存往返/
+  63拟音) + 全回归 PASS。连续有声实机录像 export/shots-s1/
+  ambience_demo.mp4 62.5秒 (Godot write-movie 引擎实际混音, 诊所
+  对话ducking->夜市->酒吧->暗巷->废楼, 对话打码不剧透)。
+- 包 export/hosting-s1-ambience/ PCK 18029600 字节 (+1.56MB 环境音)
+  SHA256 c4127ad70664cea9771b5c8f668039684b99f6b57f7a2a8d4927784958ca889a,
+  base64四分片解码逐字节一致, 本地HTTP200。未托管未推仓库,
+  真机听感/帧率/触屏未测。
+
+## P3-4A 初始街区剧情扩充 (2026-12-22, 在125节点上再接47新节点=172)
+- 跨地点链: 夜市接差事 -> 西支路 (拒绝/说理检定失败/搜查/付钱/
+  战斗多路线) -> 回夜市回报 -> 西街口接调查 -> 西南废楼探索
+  (楼梯/拾取/笔记/终端检定/清障交涉或战斗/拾荒者交涉或战斗/
+  失踪者跨地点续接) -> 回西街口回报。原文/检定/分支不重写,
+  结算节点 (gang_ledger/gang_witness) 本轮不接, 不重写结局。
+- 真实 NPC 实体站位: 西街口/西支路两打手+老秦/废楼入口+拾荒者+
+  失踪者, 点人物走近交谈, 跨地点生成日志目标自己走过去 (禁传送)。
+  日志只显示已知信息 (接了才出现目标, 不暴露隐藏路线)。
+- 三个新战斗模板 cart_thugs(2人)/ruin_scavengers(3人)/
+  ruin_cleanup(3人强) 接现有战斗/成长/伤病/昏迷死亡尸体搜刮;
+  胜/撤/败由实战结果自动触发原文分支, 撤退/战败后可回来重试
+  (存活者回原位, 已死亡不复活), 战败诊所债务伤势保留不卡死。
+  任务敌人唯一ID持久化, 与普通街头敌人分开管理。
+- 选择真实影响: 金钱 (差事/回报/付钱路线)、关系、任务物品、
+  绷带入包、后续入口条件; 一次性奖励幂等, 存档往返不重复刷。
+- 验证 --p34atest PASS: 路线1 拒绝+检定失败后继续+非战斗全链
+  (金钱60->200, 关系/物品/目标/存档往返); 路线2 撤退重试真实
+  打赢+拾荒者战败诊所结算后继续+清障交涉, 读档敌人不重复。
+  全回归 font/bag/menu/hud/event/survival/dialogue/quest/trade/
+  growth/loot/battle/death/retarget/exit/map/v08/switch/weapon/
+  amb/p34a PASS (独立存档)。截图 export/shots-p3-4a/ (打码)。
+- 未接入: 结算/assembly、仓库/守卫、护送、招募、其余街头事件、
+  sang/zhong、start_gate (选项禁用不模拟)。
+- 包 export/hosting-p3-4a/ PCK 18041664 字节 SHA256
+  5253ea194cc2d432aa6a70b5e5f2a33186c341054084d1ca67ee61728595c647,
+  base64四分片解码逐字节一致, 本地HTTP200。含 S1 环境音。
+  未托管未推仓库, 真机帧率/触屏/听感未测。冻结美术/地图/战斗
+  数值/HUD, 无新街区/队友/城市生态。
+
+## 仓库同步 (2026-12-22, Hao 都验收 S1+P3-4A, 托管 P3-4A 含 S1, 只传文本)
+- 文本同步: scripts/main.gd/dialogue_manager.gd/README 及
+  assets/audio/ambience/ 的 .import/ambience_manifest.json/
+  LICENSE_SOURCES.md。图片与音频本轮不传: 9 个环境音 OGG
+  (7循环+2随机) 未上传仓库, clone 缺环境音音频需另行同步;
+  其余图片/字体/63拟音此前已在仓库。
