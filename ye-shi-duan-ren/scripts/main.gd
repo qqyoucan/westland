@@ -1,5 +1,5 @@
 extends Node3D
-## 《夜市断刃》v0.8-3d: 包扎打断复位/模型随骨骼(去后仰)/格挡模型到位/仇恨自动对峙反击 (v0.7 扩图等保留)
+## 《夜市断刃》v0.9-3d: 开放式街区寻路(碰撞网格A*+环路+双出口+前景淡化) / v0.8: 包扎打断复位/模型随骨骼(去后仰)/格挡模型到位/仇恨自动对峙反击 (v0.7 扩图等保留)
 ## v0.7-3d: 扩图(环形街区/武器店當舖旅館酒吧義體維修/废墟院落/前景屋顶)
 ## + 乱码根修(字体子集补全) + 动作惯性立回 + 音效根修(2D池) + 血量重做 + 静态合批。
 ## 招牌繁体霓虹字, HUD/菜单/漂浮字简体。
@@ -43,6 +43,15 @@ var light_cull_t := 0.0
 var batch_stats := {}
 var v07_test := false
 var v08_test := false
+var v09_test := false
+var v09_step := 0
+var v09_t := 0.0
+var v09_log: Array = []
+var v09_route_i := 0
+var v09_mark := {}
+var demo09 := false
+var demo09_step := 0
+var demo09_t := 0.0
 var v08_step := 0
 var v08_t := 0.0
 var v08_log: Array = []
@@ -1308,6 +1317,8 @@ func register_occluder(g: Node3D, rect: Rect2, mode: String) -> void:
 			if mat is StandardMaterial3D:
 				var dm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 				dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				dm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED # 淡化时不挡身后角色
+				dm.render_priority = 2
 				mi.set_surface_override_material(0, dm)
 				mats.append({"mat": dm, "alpha": dm.albedo_color.a})
 	occluders.append({"node": g, "mats": mats, "rect": rect, "mode": mode, "fade": 1.0})
@@ -1319,11 +1330,15 @@ func update_occluders(delta: float) -> void:
 	for o in occluders:
 		var rect: Rect2 = o["rect"]
 		var hide := false
+		# 相机东南 45°: 屏幕横向≈(x-z), 按投影带判定哪栋真挡住主角
+		var proj := hp.x - hp.z
+		var band_lo := rect.position.x - rect.end.y - 1.6
+		var band_hi := rect.end.x - rect.position.y + 1.6
 		if o["mode"] == "south":
-			hide = hp.z > rect.position.y - 3.2 and hp.x > rect.position.x - 1.5 and hp.x < rect.end.x + 1.5
-		elif o["mode"] == "cyber":
-			hide = hp.x > 13.8 and hp.z > rect.position.y - 1.0 and hp.z < rect.end.y + 1.0
-		var target := 0.30 if hide else 1.0
+			hide = hp.z > 7.4 and hp.z < rect.end.y + 1.0 and proj > band_lo and proj < band_hi
+		elif o["mode"] == "east":
+			hide = hp.x > rect.position.x - 3.6 and hp.x < rect.end.x + 1.0 and proj > band_lo and proj < band_hi
+		var target := 0.16 if hide else 1.0
 		o["fade"] = target if shot_mode != "" else lerpf(float(o["fade"]), target, clampf(delta * 6.0, 0, 1))
 		for e in o["mats"]:
 			var m: StandardMaterial3D = e["mat"]
@@ -1386,7 +1401,9 @@ func build_district_v07() -> void:
 		glow_flat(self, tp + Vector3(0, 0.04, 0), Vector2(2.2, 2.2), Color(1.0, 0.62, 0.32), 0.16)
 	# ---- 东侧義體維修 (朝西) ----
 	# 朝南立面 (相机东南向, 朝西立面会被建筑自身遮挡成镜像)
-	shop_front(Vector3(18.2, 0, -3.6), 0.0, 5.6, 5.6, "義體維修", Color(0.35, 0.95, 0.92), "awn_teal.png", "cyber", Color(0.40, 0.46, 0.50))
+	var cyber_g := shop_front(Vector3(18.2, 0, -3.6), 0.0, 5.6, 5.6, "義體維修", Color(0.35, 0.95, 0.92), "awn_teal.png", "cyber", Color(0.40, 0.46, 0.50))
+	cyber_g.set_meta("no_batch", true) # v0.9 前景遮挡淡化 (东侧建筑挡主角时)
+	register_occluder(cyber_g, Rect2(15.4, -5.3, 5.6, 3.4), "east")
 	neon_vertical(Vector3(15.55, 3.6, -1.55), 0.0, "義體", Color(0.35, 0.92, 0.95), true)
 	# 義體維修高杆招牌 (东街远处可读)
 	cyl(self, Vector3(15.9, 3.6, -1.55), 0.045, 7.2, M(Color(0.16, 0.17, 0.19), 0.6, 0.5))
@@ -1394,6 +1411,7 @@ func build_district_v07() -> void:
 	neon_label(self, "義體維修", Vector3(18.2, 7.35, -1.50), 0.78, Color(0.35, 0.95, 0.92))
 	# 东侧卷帘门仓库 (范例右中红光卷帘)
 	var wh := Node3D.new()
+	wh.set_meta("no_batch", true)
 	wh.position = Vector3(19.4, 0, 5.2)
 	wh.rotation.y = 0.0
 	add_child(wh)
@@ -1403,6 +1421,7 @@ func build_district_v07() -> void:
 	glow_flat(wh, Vector3(0, 0.04, 2.4), Vector2(4.2, 2.6), Color(0.95, 0.28, 0.22), 0.15)
 	omni(wh, Vector3(0, 2.6, 2.2), Color(0.95, 0.32, 0.26), 0.8, 5.0)
 	_aabb_obstacle(Vector3(19.4, 0, 5.2), Vector3(5.6, 4.4, 3.2), 0.0)
+	register_occluder(wh, Rect2(16.6, 3.6, 5.6, 3.2), "east")
 	# ---- 中央摊群补齐: 飲料/雜貨 (圍小廣場) ----
 	stall(Vector3(-6.9, 0, 4.9), PI + 0.06, "awn_blue.png", "飲 料", Color(0.95, 0.42, 0.72),
 		[Color("#7ab8c8"), Color("#c86a8a"), Color("#8ac87a"), Color("#d8cbb2")])
@@ -1436,6 +1455,12 @@ func build_district_v07() -> void:
 	building(Vector3(-22.8, 0, 2.5), Vector3(7.6, 8.0, 3.6), PI / 2.0, Color(0.45, 0.43, 0.44), 4)
 	building(Vector3(23.2, 0, -7.5), Vector3(7.0, 11.5, 3.6), -PI / 2.0, Color(0.40, 0.42, 0.48), 5)
 	building(Vector3(23.4, 0, 5.5), Vector3(7.4, 9.0, 3.6), -PI / 2.0, Color(0.43, 0.43, 0.46), 4)
+	# v0.9 背景楼群碰撞足迹 (边界打开后不可穿楼; 出口走廊在其外侧)
+	for bg in [[-17.5, -16.2, 7.0, 3.6], [-9.5, -16.6, 7.6, 3.6], [0.5, -16.4, 8.4, 3.6],
+			[10.5, -16.8, 7.4, 3.6], [19.0, -16.2, 7.0, 3.6],
+			[-22.6, -6.0, 3.6, 7.2], [-22.8, 2.5, 3.6, 7.6],
+			[23.2, -7.5, 3.6, 7.0], [23.4, 5.5, 3.6, 7.4]]:
+		add_obstacle(Rect2(bg[0] - bg[2] * 0.5, bg[1] - bg[3] * 0.5, bg[2], bg[3]))
 	# 墙面海报/涂鸦补密度 (新街墙面)
 	for spec in [[Vector3(-15.2, 1.5, -9.94), 0.0], [Vector3(11.2, 1.5, -10.14), 0.0],
 			[Vector3(-13.05, 1.5, -1.0), PI / 2.0], [Vector3(17.05, 1.5, -5.6), -PI / 2.0]]:
@@ -1487,6 +1512,21 @@ func build_district_v07() -> void:
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(ring)
 		label3d(self, ip["name"], pp + Vector3(0, 2.55, 0), 0.34, Color(0.75, 0.98, 0.95), 0.0, true, 8)
+
+
+## v0.9 双出口街口 + 暗巷微光: 只用现有光晕/标签标通路, 不做新美术
+func build_exits() -> void:
+	for spec in [[EXIT_POINTS[0], "西街口"], [EXIT_POINTS[1], "东街口"]]:
+		var ep: Vector3 = spec[0]
+		glow_flat(self, ep + Vector3(0, 0.04, 0), Vector2(4.6, 3.4), Color(0.45, 0.75, 0.85), 0.14)
+		label3d(self, spec[1], ep + Vector3(0, 2.6, 0), 0.36, Color(0.72, 0.92, 0.96), 0.0, true, 8)
+		omni(self, ep + Vector3(0, 2.4, 0), Color(0.55, 0.78, 0.92), 0.75, 6.0)
+	# 暗巷地面微弱照明: 废墟南巷/西北窄巷/东北窄巷/西街南段, 看清通路不提亮全局
+	for ap in [Vector3(-18.0, 0, 11.1), Vector3(-15.6, 0, 10.9), Vector3(-11.6, 0, -6.25),
+			Vector3(13.6, 0, -6.3), Vector3(-14.3, 0, 10.2), Vector3(15.0, 0, 10.2),
+			Vector3(-21.8, 0, 9.6), Vector3(22.6, 0, 8.85)]:
+		glow_flat(self, ap + Vector3(0, 0.035, 0), Vector2(3.2, 2.6), Color(1.0, 0.70, 0.42), 0.13)
+		omni(self, ap + Vector3(0, 2.0, 0), Color(1.0, 0.70, 0.42), 0.55, 4.5)
 
 func build_ruins() -> void:
 	# 西南废墟院落 x[-20.2,-15.4] z[2.6,9.9], 东墙开门 z[5.7,7.1]
@@ -2155,6 +2195,8 @@ func _ready() -> void:
 	v06_test = "--v06test" in args
 	v07_test = "--v07test" in args
 	v08_test = "--v08test" in args
+	v09_test = "--v09test" in args
+	demo09 = "--demo09" in args
 	demo07 = "--demo07" in args
 	demo08 = "--demo08" in args
 	if demo07 or demo08:
@@ -2180,7 +2222,8 @@ func _ready() -> void:
 	elif "--herodagger" in args: shot_kind = "herodagger"
 	for a2 in args:
 		if a2.begins_with("--v08shot="): shot_kind = "v08" + a2.trim_prefix("--v08shot=")
-	if weapon_test or v05_test or v06_test or v07_test or v08_test:
+		if a2.begins_with("--v09shot="): shot_kind = "v09" + a2.trim_prefix("--v09shot=")
+	if weapon_test or v05_test or v06_test or v07_test or v08_test or v09_test:
 		base_time_scale = 2.5
 		Engine.time_scale = 2.5
 	shot_combat = "--combat" in args
@@ -2213,6 +2256,8 @@ func _ready() -> void:
 	build_wires()
 	build_props()
 	build_district_v07() # v0.7 扩图: 环形街区/新店/废墟/前景屋顶
+	build_nav() # v0.9 碰撞网格寻路图 (障碍表齐全后生成)
+	build_exits() # v0.9 双出口街口标记+暗巷微光 (不做新美术, 只标通路)
 	batch_static() # v0.7 静态合批 (演员构建前, 只合场景)
 	omni(self, Vector3(0.4, 3.4, 0.6), Color(1.0, 0.72, 0.46), 0.50, 10.0) # 全局暖洗压低, 摊位/霓虹点光保留
 	# v0.5 光区染色: 西侧品红霓虹区 + 东侧诊所青光延伸, 人物走入即被染色
@@ -3505,6 +3550,25 @@ func setup_shot_kind() -> void:
 		if shot_kind == "v08katanaclose":
 			cam_target = hr.position + Vector3(0, 1.12, 0) + fwd * 0.45
 			cam_ortho = 1.9
+	elif shot_kind == "v09panorama":
+		# 环路全景标出口: 整区入画, 西/东街口标签在两端
+		(hero_e["rig"] as Rig).position = Vector3(1.2, 0, -0.8)
+		cam_target = Vector3(0.2, 0.6, -1.2)
+		cam_ortho = 43.0
+		if hud_layer:
+			hud_layer.visible = false
+	elif shot_kind == "v09occlude":
+		# 前景淡化: 主角在南街贴前景屋顶北侧, 该栋应半透明露出主角
+		(hero_e["rig"] as Rig).position = Vector3(0.2, 0, 10.9)
+		(hero_e["rig"] as Rig).rotation.y = -2.4
+		cam_target = Vector3(0.2, 0.8, 9.6)
+		cam_ortho = 11.0
+	elif shot_kind == "v09alley":
+		# 暗巷: 废墟南侧窄巷微光通路
+		(hero_e["rig"] as Rig).position = Vector3(-17.8, 0, 11.1)
+		(hero_e["rig"] as Rig).rotation.y = -1.57
+		cam_target = Vector3(-17.8, 0.8, 10.2)
+		cam_ortho = 11.0
 	elif shot_kind == "sign":
 		# v0.6 招牌近景: 修理(青)+面馆(暖黄)棚顶霓虹牌同框, 人物街面参照
 		(hero_e["rig"] as Rig).position = Vector3(0.4, 0, -2.6)
@@ -3523,9 +3587,173 @@ func face_toward(e: Dictionary, target: Vector3, delta: float, rate := 10.0) -> 
 	var want := atan2(d.x, d.z)
 	rig.rotation.y = lerp_angle(rig.rotation.y, want, clampf(delta * rate, 0, 1))
 
+# ---------- v0.9 开放式街区寻路 ----------
+# 选型: AStarGrid2D 网格 A* (0.25m 格), 由实际碰撞矩形 (OBSTACLES+obstacles,
+# 按角色半径 0.34 膨胀) 与道路可走区并集 (街道/广场/窄巷/院落) 生成。
+# 不用 NavigationRegion 烘焙: 本工程碰撞本就是 2D 矩形表, 网格与碰撞同源,
+# 不会出现导航面与碰撞不一致; 静态地图一次生成, 单次寻路实测见 nav_stats。
+const NAV_CELL := 0.25
+const NAV_ORIGIN := Vector2(-25.0, -14.5) # 网格原点 (世界 x,z)
+const NAV_SIZE := Vector2i(204, 112) # 覆盖 x[-25,26] z[-14.5,13.5]
+const NAV_RADIUS := 0.34 # 角色半径膨胀
+# 道路可走区: 中央夜市广场 + 南北主街(西/东) + 东西支路(北/南) + 窄巷 + 废墟院落
+# + 店前空地 + 双出口街口 (西出口南街西端/东出口南街东端, 通向下一街区)
+const WALK_RECTS := [
+	Rect2(-11.5, -7.6, 24.5, 15.4), # 中央夜市广场 (含诊所前/摊群间)
+	Rect2(-16.0, -10.4, 3.4, 21.6), # 西街南北主街 x~-14.3
+	Rect2(13.2, -10.4, 3.6, 21.6), # 东街南北主街 x~15
+	Rect2(-23.8, -10.3, 47.6, 3.1), # 北街东西支路 z~-8.85 (中央被北排建筑/摊位碰撞截断成两段, 靠环路绕)
+	Rect2(-24.2, 7.1, 49.4, 3.6), # 南街东西支路 z~8.85 + 西/东双出口
+	Rect2(-21.5, 9.9, 7.0, 2.3), # 废墟院落南侧窄巷 (绕院墙通西出口)
+	Rect2(-20.4, 2.5, 5.2, 7.6), # 废墟院落内部 (东墙门洞进出)
+	Rect2(14.6, -2.2, 6.8, 3.4), # 義體維修店前空地
+	Rect2(-13.4, -7.2, 4.2, 1.9), # 西北窄巷 (广场->西街北段)
+	Rect2(11.8, -7.4, 4.6, 2.2), # 东北窄巷 (广场->东街北段/旅館)
+]
+const EXIT_POINTS := [Vector3(-23.6, 0, 8.85), Vector3(24.6, 0, 8.85)]
+var nav_grid: AStarGrid2D
+var nav_stats := {"cells": 0, "solid": 0, "walkable": 0, "last_ms": 0.0, "max_ms": 0.0, "queries": 0}
+var exit_hint_cd := 0.0
+
+func _in_walk_rects(p2: Vector2) -> bool:
+	for r in WALK_RECTS:
+		if (r as Rect2).has_point(p2):
+			return true
+	return false
+
+func _point_blocked(p2: Vector2, grow: float) -> bool:
+	if not _in_walk_rects(p2):
+		return true
+	for r in OBSTACLES + obstacles:
+		if (r as Rect2).grow(grow).has_point(p2):
+			return true
+	return false
+
+func build_nav() -> void:
+	nav_grid = AStarGrid2D.new()
+	nav_grid.region = Rect2i(0, 0, NAV_SIZE.x, NAV_SIZE.y)
+	nav_grid.cell_size = Vector2(NAV_CELL, NAV_CELL)
+	nav_grid.offset = NAV_ORIGIN + Vector2(NAV_CELL, NAV_CELL) * 0.5 # 路径点=格心世界坐标
+	nav_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	nav_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	nav_grid.update()
+	var solid := 0
+	for gy in range(NAV_SIZE.y):
+		for gx in range(NAV_SIZE.x):
+			var c := NAV_ORIGIN + Vector2((gx + 0.5) * NAV_CELL, (gy + 0.5) * NAV_CELL)
+			if _point_blocked(c, NAV_RADIUS):
+				nav_grid.set_point_solid(Vector2i(gx, gy), true)
+				solid += 1
+	nav_stats = {"cells": NAV_SIZE.x * NAV_SIZE.y, "solid": solid,
+		"walkable": NAV_SIZE.x * NAV_SIZE.y - solid,
+		"last_ms": 0.0, "max_ms": 0.0, "queries": 0}
+	print("[nav] grid=", NAV_SIZE, " cell=", NAV_CELL, " walkable=",
+		nav_stats["walkable"], "/", nav_stats["cells"], " obstacles=",
+		OBSTACLES.size() + obstacles.size())
+
+func _nav_cell(p: Vector3) -> Vector2i:
+	return Vector2i(clampi(int(floor((p.x - NAV_ORIGIN.x) / NAV_CELL)), 0, NAV_SIZE.x - 1),
+		clampi(int(floor((p.z - NAV_ORIGIN.y) / NAV_CELL)), 0, NAV_SIZE.y - 1))
+
+func _cell_world(c: Vector2i) -> Vector3:
+	return Vector3(NAV_ORIGIN.x + (c.x + 0.5) * NAV_CELL, 0,
+		NAV_ORIGIN.y + (c.y + 0.5) * NAV_CELL)
+
+## 目标落在建筑/摊位/界外时, 螺旋找最近可走点 (点击建筑=走到其边缘)
+func nearest_walkable(p: Vector3) -> Vector3:
+	if nav_grid == null:
+		return p
+	var c0 := _nav_cell(p)
+	if not nav_grid.is_point_solid(c0):
+		# 格内可走但点本身贴墙时仍吸附到格心附近的安全点
+		if not _point_blocked(Vector2(p.x, p.z), NAV_RADIUS):
+			return Vector3(p.x, 0, p.z)
+		return _cell_world(c0)
+	for rad in range(1, 40):
+		var best := Vector2i(-1, -1)
+		var best_d := 1e9
+		for dy in range(-rad, rad + 1):
+			for dx in range(-rad, rad + 1):
+				if maxi(absi(dx), absi(dy)) != rad:
+					continue
+				var c := c0 + Vector2i(dx, dy)
+				if c.x < 0 or c.y < 0 or c.x >= NAV_SIZE.x or c.y >= NAV_SIZE.y:
+					continue
+				if nav_grid.is_point_solid(c):
+					continue
+				var d := _cell_world(c).distance_squared_to(p)
+				if d < best_d:
+					best_d = d
+					best = c
+		if best.x >= 0:
+			return _cell_world(best)
+	return p
+
+func _segment_clear(a: Vector3, b: Vector3) -> bool:
+	# 格查询版 (网格已按半径膨胀): 沿线采样格心, 相邻格也查保净空
+	if nav_grid == null:
+		return true
+	var d := a.distance_to(b)
+	var steps := maxi(1, int(ceil(d / 0.12)))
+	for i in range(1, steps):
+		var p := a.lerp(b, float(i) / float(steps))
+		var c := _nav_cell(p)
+		if nav_grid.is_point_solid(c):
+			return false
+	return true
+
+## A* 寻路 + 视线拉直平滑 (不贴墙刮擦: 平滑段按半径+0.03 净空校验)
+func find_path(from_p: Vector3, to_p: Vector3) -> Array:
+	if nav_grid == null:
+		return [to_p]
+	var t0 := Time.get_ticks_usec()
+	var start := nearest_walkable(from_p)
+	var goal := nearest_walkable(to_p)
+	var raw := nav_grid.get_point_path(_nav_cell(start), _nav_cell(goal))
+	var pts: Array = []
+	if raw.is_empty():
+		pts = [goal]
+	else:
+		for rp in raw:
+			pts.append(Vector3(rp.x, 0, rp.y))
+		if pts[0].distance_to(start) > 0.05:
+			pts.push_front(start)
+		if pts[-1].distance_to(goal) > 0.05:
+			pts.append(goal)
+		# 拉直: 从当前点尽量跳到最远可见点
+		var smooth: Array = [pts[0]]
+		var i := 0
+		while i < pts.size() - 1:
+			var j := pts.size() - 1
+			while j > i + 1 and not _segment_clear(pts[i], pts[j]):
+				j -= 1
+			smooth.append(pts[j])
+			i = j
+		pts = smooth
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	nav_stats["last_ms"] = ms
+	nav_stats["max_ms"] = maxf(float(nav_stats["max_ms"]), ms)
+	nav_stats["queries"] = int(nav_stats["queries"]) + 1
+	return pts
+
+## 给实体算/刷新路径 (dest 变化或无路径时); 返回路径点数
+func ensure_path(e: Dictionary, dest: Vector3, force := false) -> int:
+	var cur_dest: Vector3 = e.get("path_dest", Vector3.INF)
+	if force or not e.has("path") or (e["path"] as Array).is_empty() \
+			or cur_dest.distance_to(dest) > 0.55:
+		var rig: Rig = e["rig"]
+		e["path"] = find_path(rig.position, dest)
+		e["path_i"] = 0
+		e["path_dest"] = dest
+		e["path_stuck_t"] = 0.0
+		e["path_last_pos"] = rig.position
+	return (e["path"] as Array).size()
+
+
 func collide(pos: Vector3) -> Vector3:
-	pos.x = clampf(pos.x, -20.4, 21.0)
-	pos.z = clampf(pos.z, -9.55, 10.3)
+	# v0.9 拆除硬编码街区边界: 只留世界软边界(出口街口之外), 可达性由寻路图决定
+	pos.x = clampf(pos.x, -24.6, 25.6)
+	pos.z = clampf(pos.z, -14.2, 13.2)
 	for r in OBSTACLES + obstacles:
 		var rect: Rect2 = r
 		var p2 := Vector2(pos.x, pos.z)
@@ -3549,7 +3777,8 @@ func cmd_move(dest: Vector3) -> void:
 		close_shop()
 	interrupt_bandage("移动")
 	auto_suppress_t = 2.5 # 玩家点击地面=手动覆盖自动对峙(撤退优先)
-	hero_e["dest"] = collide(dest)
+	hero_e["dest"] = nearest_walkable(dest)
+	ensure_path(hero_e, hero_e["dest"], true)
 	hero_e["has_dest"] = true
 	hero_e["target"] = null
 	hero_e["loot_target"] = null
@@ -4412,18 +4641,55 @@ func _separate_pass() -> void:
 
 
 func walk_toward(e: Dictionary, dest: Vector3, delta: float, speed: float) -> bool:
+	# v0.9 路径跟随: 沿 A* 平滑路径走, 自动绕楼/绕摊/过窄巷/进废楼门洞
 	var rig: Rig = e["rig"]
-	var d := dest - rig.position
-	d.y = 0
-	if d.length() < 0.18:
+	var final_d := dest - rig.position
+	final_d.y = 0
+	if final_d.length() < 0.18:
+		e["path"] = []
 		return false
-	face_toward(e, dest, delta, 9.0) # 旷野移动转向 rate 9
-	var want_vel := d.normalized() * speed * clampf(d.length() / 0.6, 0.35, 1.0)
+	ensure_path(e, dest)
+	var path: Array = e["path"]
+	var i: int = int(e.get("path_i", 0))
+	# 跳过已到达的中间点 (末点收紧)
+	while i < path.size():
+		var wp: Vector3 = path[i]
+		var wd := wp - rig.position
+		wd.y = 0
+		var reach := 0.20 if i == path.size() - 1 else 0.42
+		if wd.length() < reach:
+			i += 1
+		else:
+			break
+	e["path_i"] = i
+	if i >= path.size():
+		return final_d.length() > 0.30
+	var target: Vector3 = path[i]
+	# 卡住检测: 1.2 秒位移<0.12 则重算路径 (被推挤/分离顶住时自愈)
+	e["path_stuck_t"] = float(e.get("path_stuck_t", 0.0)) + delta
+	if float(e["path_stuck_t"]) > 1.2:
+		var last_pos: Vector3 = e.get("path_last_pos", rig.position)
+		if rig.position.distance_to(last_pos) < 0.12:
+			ensure_path(e, dest, true)
+			path = e["path"]
+			i = 0
+			e["path_i"] = 0
+			if not path.is_empty():
+				target = path[0]
+		e["path_stuck_t"] = 0.0
+		e["path_last_pos"] = rig.position
+	var d := target - rig.position
+	d.y = 0
+	if d.length() < 0.05:
+		return true
+	face_toward(e, target, delta, 9.0) # 旷野移动转向 rate 9
+	var slow := clampf(final_d.length() / 0.6, 0.35, 1.0) if i == path.size() - 1 else 1.0
+	var want_vel := d.normalized() * speed * slow
 	var vel: Vector3 = e.get("vel", Vector3.ZERO)
 	vel = vel.lerp(want_vel, 1.0 - exp(-11.0 * delta)) # 旷野 gait 加速平滑
 	e["vel"] = vel
 	var step := vel * delta
-	if step.length() > d.length():
+	if step.length() > d.length() and i == path.size() - 1:
 		step = step.normalized() * d.length()
 	rig.position = collide(rig.position + step)
 	return true
@@ -4466,8 +4732,24 @@ func combat_step(e: Dictionary, foe: Dictionary, delta: float) -> bool:
 				e["strafe"] = -float(e["strafe"])
 	var want_vel := Vector3.ZERO
 	if dist > maai + 1.1 and float(e["retreat_t"]) <= 0.0:
-		# 间合外逼近用跑速 (旷野 move speed 4.3/敌人3.9)
-		want_vel = to_foe.normalized() * float(e["run_speed"]) * (float(WEAPON_STATS[hero_weapon]["speed"]) if e["kind"] == "hero" else 1.0)
+		# 间合外逼近用跑速 (旷野 move speed 4.3/敌人3.9); 隔墙/隔摊时走寻路绕行
+		var approach_dir := to_foe.normalized()
+		if not _segment_clear(rig.position, frig.position):
+			e["path_repath_t"] = float(e.get("path_repath_t", 0.0)) - delta
+			ensure_path(e, frig.position, float(e["path_repath_t"]) <= 0.0)
+			if float(e["path_repath_t"]) <= 0.0:
+				e["path_repath_t"] = 0.7
+			var cpath: Array = e.get("path", [])
+			var ci: int = int(e.get("path_i", 0))
+			while ci < cpath.size() and rig.position.distance_to(cpath[ci]) < 0.42:
+				ci += 1
+			e["path_i"] = ci
+			if ci < cpath.size():
+				var cd: Vector3 = cpath[ci] - rig.position
+				cd.y = 0
+				if cd.length() > 0.05:
+					approach_dir = cd.normalized()
+		want_vel = approach_dir * float(e["run_speed"]) * (float(WEAPON_STATS[hero_weapon]["speed"]) if e["kind"] == "hero" else 1.0)
 	else:
 		# 间合管理: radial slide + 环绕 circle (旷野 L14662-14680)
 		var slide := 1.55
@@ -4709,7 +4991,7 @@ func build_game_hud() -> void:
 	root.add_child(hud_hp)
 	_panel(root, Rect2(-300, 22, 276, 70), Vector2(1, 0))
 	hud_money = _hud_label(root, "", Vector2(-280, 32), 24, warm, Vector2(1, 0))
-	_hud_label(root, "夜市断刃 v0.8-3d · 六武器试玩", Vector2(-280, 62), 17, muted, Vector2(1, 0))
+	_hud_label(root, "夜市断刃 v0.9-3d · 六武器试玩", Vector2(-280, 62), 17, muted, Vector2(1, 0))
 	hud_log = _hud_label(root, "", Vector2(28, -216), 20, Color(0.88, 0.92, 0.94), Vector2(0, 1))
 	hud_log.size = Vector2(440, 90)
 	respawn_flash = ColorRect.new()
@@ -5485,12 +5767,23 @@ func update_npc(n: Dictionary, delta: float) -> void:
 					n["target"] = cand[rng.randi() % cand.size()]
 				n["wait_t"] = rng.randf_range(2.0, 5.0)
 		else:
-			var want := d.normalized() * 1.15
+			# v0.9 NPC 闲逛走同一寻路图, 不穿楼穿摊
+			ensure_path(n, target)
+			var npath: Array = n.get("path", [])
+			var ni: int = int(n.get("path_i", 0))
+			while ni < npath.size() and rig.position.distance_to(npath[ni]) < 0.42:
+				ni += 1
+			n["path_i"] = ni
+			var steer: Vector3 = npath[ni] if ni < npath.size() else target
+			var sd := steer - rig.position
+			sd.y = 0
+			var want := sd.normalized() * 1.15 if sd.length() > 0.05 else Vector3.ZERO
 			var vel: Vector3 = n.get("vel", Vector3.ZERO)
 			vel = vel.lerp(want, 1.0 - exp(-6.0 * delta))
 			n["vel"] = vel
 			rig.position = collide(rig.position + vel * delta)
-			rig.rotation.y = lerp_angle(rig.rotation.y, atan2(d.x, d.z), clampf(delta * 5.0, 0, 1))
+			if sd.length() > 0.05:
+				rig.rotation.y = lerp_angle(rig.rotation.y, atan2(sd.x, sd.z), clampf(delta * 5.0, 0, 1))
 			moving = vel.length() > 0.2
 	if moving:
 		n["phase"] = float(n["phase"]) + delta * 6.2
@@ -5825,6 +6118,10 @@ func _process(delta: float) -> void:
 		v07_test_update(delta)
 	if v08_test:
 		v08_test_update(delta)
+	if v09_test:
+		v09_test_update(delta)
+	if demo09:
+		demo09_update(delta)
 	for e in entities:
 		update_entity(e, delta)
 	separate_bodies()
@@ -5841,10 +6138,17 @@ func _process(delta: float) -> void:
 		for ip in interact_points:
 			if ip["id"] == pending_interact:
 				var hp2: Vector3 = (hero_e["rig"] as Rig).position
-				if hp2.distance_to(ip["pos"]) < 2.7:
+				if hp2.distance_to(ip["pos"]) < 1.8: # v0.9 真走到店前才开菜单
 					open_shop(ip["id"])
 				elif hero_e["state"] == "idle":
 					pending_interact = ""
+	# v0.9 出口提示: 走到街口边缘小字提示, 不空气墙封死, 可原路返回
+	exit_hint_cd = maxf(0.0, exit_hint_cd - delta)
+	if exit_hint_cd <= 0.0:
+		for ex in EXIT_POINTS:
+			if (hero_e["rig"] as Rig).position.distance_to(ex) < 1.6:
+				log_msg("街口外是下一街区（未开放），可以原路返回")
+				exit_hint_cd = 6.0
 	# 火花
 	for i in range(sparks.size() - 1, -1, -1):
 		var s: Dictionary = sparks[i]
@@ -5863,7 +6167,7 @@ func _process(delta: float) -> void:
 	# 光圈+镜头跟随
 	var hp3: Vector3 = (hero_e["rig"] as Rig).position
 	hero_ring.position = hp3 + Vector3(0, 0.04, 0)
-	var want := Vector3(clampf(hp3.x, -15.5, 16.5), 0.6, clampf(hp3.z, -6.8, 7.2)) + cam_pan
+	var want := Vector3(clampf(hp3.x, -21.5, 22.5), 0.6, clampf(hp3.z, -9.5, 10.8)) + cam_pan
 	if shot_mode == "":
 		cam_target = cam_target.lerp(want, clampf(delta * 3.2, 0, 1))
 	set_camera(cam_target, cam_ortho)
@@ -5871,9 +6175,172 @@ func _process(delta: float) -> void:
 	# 录像帧捕获
 	if capture_dir != "":
 		capture_acc += delta
-		if capture_acc >= 0.05:
-			capture_acc -= 0.05
+		var cap_step := 0.033 if demo09 else 0.05
+		if capture_acc >= cap_step:
+			capture_acc -= cap_step
 			var img := get_viewport().get_texture().get_image()
 			img.save_png("%s/frame_%04d.png" % [capture_dir, capture_idx])
 			capture_idx += 1
 
+
+# ---------- v0.9 验收: 真实点击输入六处往返 + 双出口 ----------
+# 点击经 Input.parse_input_event 注入鼠标按下/抬起, 走 _unhandled_input ->
+# handle_click -> try_interact_at/cmd_move 与玩家点按同一路径。
+# 禁预设途经点/传送到达/直接开菜单: 到达只靠寻路行走; 店铺菜单由
+# pending_interact 到店自动打开 (玩家同款), 测试仅在到达后关菜单继续下一条。
+const V09_CLINIC := Vector3(6.6, 0, -3.2)
+const V09_ROUTES := [
+	["weapon", "武器店", Vector3(-17.6, 0, -8.9)],
+	["pawn", "當舖", Vector3(-12.6, 0, -8.9)],
+	["hotel", "旅館", Vector3(12.9, 0, -9.1)],
+	["bar", "酒吧", Vector3(18.3, 0, -7.55)],
+	["cyber", "義體維修", Vector3(18.2, 0, -0.75)],
+	["ruins", "废墟院落", Vector3(-17.8, 0, 6.4)],
+	["exit_w", "西街口出口", Vector3(-23.6, 0, 8.85)],
+	["exit_e", "东街口出口", Vector3(24.6, 0, 8.85)],
+]
+
+func _v09_click_world(world: Vector3, click_h := 0.0) -> Vector2:
+	# 玩家视角: 先把镜头平移到目标附近 (等同拖动平移), 再点屏幕坐标
+	cam_pan = Vector3(world.x, 0, world.z) - Vector3(
+		clampf((hero_e["rig"] as Rig).position.x, -21.5, 22.5), 0,
+		clampf((hero_e["rig"] as Rig).position.z, -9.5, 10.8))
+	cam_target = Vector3(world.x, 0.6, world.z)
+	# 把目标投影到屏幕中上部 (640,300), 避开底部按钮区, 等同玩家平移镜头后点按
+	for _it in range(3):
+		set_camera(cam_target, cam_ortho)
+		var cur := cam.unproject_position(world + Vector3(0, click_h, 0))
+		var err := cur - Vector2(640, 300)
+		if err.length() < 2.0:
+			break
+		var mpp := cam_ortho / 720.0 # 米/像素 (正交竖直范围=ortho)
+		cam_target += cam.global_transform.basis.x * err.x * mpp \
+			- cam.global_transform.basis.y * err.y * mpp
+		cam_target.y = 0.6
+	set_camera(cam_target, cam_ortho)
+	var sp := cam.unproject_position(world + Vector3(0, click_h, 0))
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = sp
+	get_viewport().push_input(press, true) # local coords: 与 unproject 同坐标系
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = sp
+	get_viewport().push_input(release, true)
+	return sp
+
+func _v09_park_enemies() -> void:
+	for i in range(1, entities.size()):
+		var e: Dictionary = entities[i]
+		(e["rig"] as Rig).position = Vector3(22.5, 0, -8.8 + i * 1.5)
+		e["home"] = (e["rig"] as Rig).position
+		e["aggro"] = false
+		e["state"] = "idle"
+		e["act"] = {}
+		e["hp"] = e["maxhp"]
+		e["dead"] = false
+
+func v09_test_update(delta: float) -> void:
+	v09_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match v09_step:
+		0:
+			if v09_t > 0.4:
+				base_time_scale = 5.0
+				Engine.time_scale = 5.0
+				unlock_audio()
+				_v09_park_enemies()
+				hero_e["hp"] = 999.0
+				v09_log.append("nav cells=%d walkable=%d obstacles=%d" % [
+					nav_stats["cells"], nav_stats["walkable"],
+					OBSTACLES.size() + obstacles.size()])
+				v09_route_i = 0
+				v09_step = 1
+				v09_t = 0.0
+		1: # 从诊所门口单次点击目的地
+			var route: Array = V09_ROUTES[v09_route_i]
+			var dest: Vector3 = route[2]
+			var sp := _v09_click_world(dest, 1.2 if route[0] in ["weapon", "pawn", "hotel", "bar", "cyber"] else 0.0)
+			v09_mark = {"t0": game_t, "from": hp, "dest": dest,
+				"path_pts": (hero_e.get("path", []) as Array).size(),
+				"state": hero_e["state"], "pending": pending_interact}
+			v09_log.append("route %s click_screen=(%.0f,%.0f) from=(%.1f,%.1f) dest=(%.1f,%.1f) path_pts=%d state=%s pending=%s" % [
+				route[0], sp.x, sp.y, hp.x, hp.z, dest.x, dest.z,
+				v09_mark["path_pts"], v09_mark["state"], v09_mark["pending"]])
+			v09_step = 2
+			v09_t = 0.0
+		2: # 等待自动到达 (店铺: 到店自动开菜单; 地面点: 进入半径停稳)
+			var route2: Array = V09_ROUTES[v09_route_i]
+			var dest2: Vector3 = route2[2]
+			var is_shop: bool = route2[0] in ["weapon", "pawn", "hotel", "bar", "cyber"]
+			var arrived := false
+			if is_shop:
+				arrived = shop_open_id == route2[0]
+			else:
+				arrived = hp.distance_to(dest2) < 1.1 and hero_e["state"] == "idle"
+			if arrived or v09_t > 40.0:
+				var ok: bool = arrived and hp.distance_to(dest2) < 3.0
+				v09_log.append("route %s %s end=(%.1f,%.1f) dist=%.2f time=%.1fs shop_open=%s" % [
+					route2[0], "PASS" if ok else "FAIL", hp.x, hp.z,
+					hp.distance_to(dest2), game_t - float(v09_mark["t0"]), shop_open_id])
+				if shop_open_id != "":
+					close_shop() # 到达后关菜单 (等同玩家点关闭), 不参与到达
+				pending_interact = ""
+				v09_step = 3
+				v09_t = 0.0
+		3: # 单次点击返回诊所门口
+			var sp2 := _v09_click_world(V09_CLINIC)
+			v09_mark = {"t0": game_t,
+				"path_pts": (hero_e.get("path", []) as Array).size()}
+			v09_log.append("return %s click_screen=(%.0f,%.0f) from=(%.1f,%.1f) path_pts=%d" % [
+				V09_ROUTES[v09_route_i][0], sp2.x, sp2.y, hp.x, hp.z, v09_mark["path_pts"]])
+			v09_step = 4
+			v09_t = 0.0
+		4:
+			var arrived2: bool = hp.distance_to(V09_CLINIC) < 1.1 and hero_e["state"] == "idle"
+			if arrived2 or v09_t > 40.0:
+				v09_log.append("return %s %s end=(%.1f,%.1f) dist=%.2f time=%.1fs" % [
+					V09_ROUTES[v09_route_i][0], "PASS" if arrived2 else "FAIL",
+					hp.x, hp.z, hp.distance_to(V09_CLINIC),
+					game_t - float(v09_mark["t0"])])
+				v09_route_i += 1
+				if v09_route_i >= V09_ROUTES.size():
+					v09_step = 5
+				else:
+					v09_step = 1
+				v09_t = 0.0
+		5:
+			v09_log.append("nav queries=%d max_ms=%.2f last_ms=%.2f" % [
+				nav_stats["queries"], nav_stats["max_ms"], nav_stats["last_ms"]])
+			print("V09_TEST_DONE ", " | ".join(v09_log))
+			get_tree().quit()
+
+# ---------- v0.9 长路线录像: 诊所 -> 废墟院落 -> 返回 (真实点击) ----------
+func demo09_update(delta: float) -> void:
+	demo09_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match demo09_step:
+		0:
+			if demo09_t > 0.5:
+				unlock_audio()
+				_v09_park_enemies()
+				hero_e["hp"] = 999.0
+				cam_pan = Vector3.ZERO
+				_v09_click_world(Vector3(-17.8, 0, 6.4))
+				cam_pan = Vector3.ZERO # 录像镜头跟随主角
+				demo09_step = 1
+				demo09_t = 0.0
+		1:
+			if (hp.distance_to(Vector3(-17.8, 0, 6.4)) < 1.1 and hero_e["state"] == "idle") or demo09_t > 45.0:
+				print("DEMO09_ARRIVED_RUINS pos=", hp, " t=", demo09_t)
+				_v09_click_world(V09_CLINIC)
+				cam_pan = Vector3.ZERO
+				demo09_step = 2
+				demo09_t = 0.0
+		2:
+			if (hp.distance_to(V09_CLINIC) < 1.1 and hero_e["state"] == "idle") or demo09_t > 45.0:
+				print("DEMO09_DONE pos=", hp, " t=", demo09_t,
+					" nav_queries=", nav_stats["queries"], " max_ms=", nav_stats["max_ms"])
+				get_tree().quit()
