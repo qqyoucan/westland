@@ -1,0 +1,112 @@
+func build_actors() -> void:
+	# 主角: 诊所门口出发 (透明雨衣以深色长外套+裙片下摆近似, 左臂铬合金义体)
+	var hero := spawn_entity("hero", "YH", Vector3(6.6, 0, -3.2), 2.6, {
+		"armor": Color("#3d4a52"), "edge": Color("#9fb4b8"), "cloth": Color("#23282e"),
+		"dark": Color("#14161a"), "accent": Color("#59e6dc"), "bulk": 0.98,
+		"crest": "hood", "skirt": true, "pouch": true,
+	}, "katana", 100.0)
+	# 铬合金义体左臂: 上臂/前臂段换金属银
+	var chrome := M(Color("#c9d4da"), 0.22, 0.95)
+	var hactor: Node3D = hero["actor"]
+	hactor.segments[6].mesh.material = chrome
+	hactor.segments[7].mesh.material = chrome
+	hactor.hands[1].mesh.material = chrome
+	# 腰间刀鞘
+	tube(hero["rig"], Vector3(-0.16, 0.97, 0.10), Vector3(-0.52, 0.80, -0.34), 0.034, M(Color("#1f1c1a"), 0.7))
+	# 选中光圈跟随主角
+	hero_ring = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.50
+	tm.outer_radius = 0.57
+	tm.rings = 40
+	tm.material = M(Color("#0b2e2c"), 0.4, 0.0, Color(0.30, 0.95, 0.90), 2.2)
+	hero_ring.mesh = tm
+	hero_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(hero_ring)
+	# 爪刃混混: 红莫西干 (ridge 头型件染红), 双前臂折叠爪刃
+	spawn_entity("claw", "爪刃混混", Vector3(-1.6, 0, -0.4), 0.9, {
+		"armor": Color("#4a3a34"), "edge": Color("#c8323c"), "cloth": Color("#2c2622"),
+		"dark": Color("#1c1714"), "accent": Color("#c8543c"), "bulk": 1.12,
+		"crest": "ridge", "pouch": true,
+	}, "claw", 75.0)
+	# 电弧长矛安保: 防暴甲+面甲, 双手持矛
+	spawn_entity("spear", "长矛安保", Vector3(2.9, 0, -1.9), -0.7, {
+		"armor": Color("#39424c"), "edge": Color("#5e6c78"), "cloth": Color("#22262c"),
+		"dark": Color("#15181c"), "accent": Color("#59c8e6"), "bulk": 1.18,
+		"crest": "cap", "pauldron": 0.16, "pouch": true,
+	}, "spear", 115.0)
+	# NPC: 面馆摊主 / 路人女 / 诊所门口老人 (静态姿态+呼吸微动)
+	spawn_npc(Vector3(1.6, 0, -5.9), 0.15, {
+		"armor": Color("#6a5a44"), "edge": Color("#9a8a6e"), "cloth": Color("#4c4234"),
+		"dark": Color("#2a241e"), "accent": Color("#c8a24a"), "bulk": 1.05,
+		"crest": "cap", "apron": true}, "vendor")
+	spawn_npc(Vector3(-4.35, 0, 2.45), 1.30, {
+		"armor": Color("#7d5f6c"), "edge": Color("#8a707c"), "cloth": Color("#3c3038"),
+		"dark": Color("#241c20"), "accent": Color("#d88a9a"), "bulk": 0.84,
+		"crest": "bun", "skirt": true, "pouch": true}, "woman")
+	spawn_npc(Vector3(5.0, 0, -4.3), 2.55, {
+		"armor": Color("#6a6458"), "edge": Color("#7c766a"), "cloth": Color("#38342e"),
+		"dark": Color("#22201c"), "accent": Color("#9ab0a8"), "bulk": 0.9,
+		"crest": "hat"}, "oldman")
+
+func spawn_npc(pos: Vector3, rot_y: float, cfg: Dictionary, kind: String) -> void:
+	var p := stand_pose()
+	if kind == "vendor":
+		p.merge({"el_r": Vector3(0.36, 1.18, 0.22), "wr_r": Vector3(0.30, 1.02, 0.52),
+			"el_l": Vector3(-0.36, 1.18, 0.22), "wr_l": Vector3(-0.30, 1.02, 0.52),
+			"head_rot": Vector3(0.10, 0.15, 0)}, true)
+	elif kind == "woman":
+		p.merge({"hips": Vector3(0, 0.94, 0), "torso_rot": Vector3(0.05, 0.12, 0),
+			"el_r": Vector3(0.30, 1.14, -0.14), "wr_r": Vector3(0.27, 0.90, -0.30),
+			"el_l": Vector3(-0.30, 1.14, 0.20), "wr_l": Vector3(-0.26, 0.92, 0.36),
+			"knee_r": Vector3(0.14, 0.52, -0.26), "ank_r": Vector3(0.16, 0.16, -0.52),
+			"knee_l": Vector3(-0.14, 0.50, 0.30), "ank_l": Vector3(-0.15, 0.09, 0.50)}, true)
+	else:
+		p.merge({"torso_rot": Vector3(0.13, 0, 0), "head_rot": Vector3(0.16, -0.2, 0),
+			"el_r": Vector3(0.32, 1.12, -0.10), "wr_r": Vector3(0.10, 0.94, -0.26),
+			"el_l": Vector3(-0.32, 1.12, -0.10), "wr_l": Vector3(-0.10, 0.94, -0.26)}, true)
+	var rig := make_actor(pos, rot_y, cfg, p, "none")
+	npcs.append({"rig": rig, "pose": p, "seed": rng.randf() * 10.0})
+
+func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
+		cfg: Dictionary, weapon_kind: String, hp: float) -> Dictionary:
+	var p := pose_guard(kind)
+	var rig := make_actor(pos, rot_y, cfg, p, weapon_kind)
+	var e := {
+		"kind": kind, "name": ename, "rig": rig, "actor": rigs[-1]["actor"],
+		"hp": hp, "maxhp": hp, "state": "idle", "dest": pos, "has_dest": false,
+		"phase": 0.0, "speed": 0.0, "act": {}, "cool": rng.randf_range(0.4, 1.0),
+		"bleed": false, "dead": false, "looted": false, "aggro": false,
+		"pose": p, "flash": 0.0, "strafe": 1.0, "strafe_t": 0.0, "counter": false,
+		"range": 1.9 if kind == "spear" else 1.35,
+	}
+	# 头顶名牌+血条 (Label3D 广告牌, 只敌人红名)
+	var lab := Label3D.new()
+	lab.text = ename
+	lab.font = font
+	lab.font_size = 64
+	lab.pixel_size = 0.0038
+	lab.modulate = Color(0.72, 0.98, 0.95) if kind == "hero" else Color(1.0, 0.42, 0.38)
+	lab.outline_size = 10
+	lab.outline_modulate = Color(0, 0, 0, 0.85)
+	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab.no_depth_test = true
+	add_child(lab)
+	e["label"] = lab
+	var bar := Label3D.new()
+	bar.font = font
+	bar.font_size = 48
+	bar.pixel_size = 0.0032
+	bar.modulate = Color(0.35, 0.92, 0.72) if kind == "hero" else Color(0.92, 0.30, 0.26)
+	bar.outline_size = 8
+	bar.outline_modulate = Color(0, 0, 0, 0.85)
+	bar.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	bar.no_depth_test = true
+	add_child(bar)
+	e["bar"] = bar
+	entities.append(e)
+	if kind == "hero":
+		hero_e = e
+	apply_pose(e, p)
+	return e
+

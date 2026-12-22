@@ -1,0 +1,785 @@
+
+# ---------- 玩法层 v0.3-3d: 点击移动 / 自动交战 / 包扎 / 搜刮 ----------
+var entities: Array = []
+var npcs: Array = []
+var hero_e: Dictionary = {}
+var hero_ring: MeshInstance3D
+var stance := "防反"
+var money := 60
+var parts := 0
+var bandages := 2
+var cam_target := Vector3(2.0, 0.6, -2.0)
+var cam_ortho := 11.6
+var game_t := 0.0
+var demo := false
+var demo_step := 0
+var demo_t := 0.0
+var capture_dir := ""
+var capture_acc := 0.0
+var capture_idx := 0
+var shot_mode := ""
+var log_lines: Array = []
+var hud_hp: ColorRect
+var hud_status: Label
+var hud_log: Label
+var hud_money: Label
+var stance_btns := {}
+var sparks: Array = []
+var bandage_ring: MeshInstance3D
+var bandage_lab: Label3D
+const OBSTACLES := [
+	Rect2(-8.2, -6.6, 3.8, 3.0), Rect2(-3.9, -7.1, 3.2, 2.3), Rect2(-0.3, -7.1, 3.5, 3.3),
+	Rect2(4.1, -7.4, 4.6, 2.2), Rect2(-9.9, -2.1, 2.2, 3.0), Rect2(-9.7, 1.9, 2.2, 3.0),
+]
+
+func P(over: Dictionary) -> Dictionary:
+	var p := stand_pose()
+	p.merge(over, true)
+	return p
+
+func pose_guard(kind: String) -> Dictionary:
+	match kind:
+		"claw":
+			return P({"hips": Vector3(0, 0.86, 0), "torso": Vector3(0, 1.03, 0.06), "head": Vector3(0, 1.50, 0.10),
+				"torso_rot": Vector3(0.22, -0.30, 0.06), "head_rot": Vector3(0.02, 0.24, 0),
+				"sh_r": Vector3(0.24, 1.40, 0.02), "el_r": Vector3(0.42, 1.10, -0.08), "wr_r": Vector3(0.34, 0.94, 0.24),
+				"sh_l": Vector3(-0.24, 1.40, 0.04), "el_l": Vector3(-0.40, 1.14, 0.24), "wr_l": Vector3(-0.20, 1.06, 0.46),
+				"hip_r": Vector3(0.11, 0.84, -0.02), "knee_r": Vector3(0.25, 0.44, -0.24), "ank_r": Vector3(0.37, 0.09, -0.42),
+				"hip_l": Vector3(-0.11, 0.84, 0.03), "knee_l": Vector3(-0.17, 0.48, 0.30), "ank_l": Vector3(-0.15, 0.09, 0.48),
+				"grip": Vector3(0.34, 0.94, 0.24), "blade_dir": Vector3(0.15, -0.30, 0.94),
+				"grip2": Vector3(-0.20, 1.06, 0.46), "blade_dir2": Vector3(-0.10, -0.20, 0.97)})
+		"spear":
+			return P({"hips": Vector3(0, 0.90, 0), "torso": Vector3(0, 1.07, 0.03), "head": Vector3(0, 1.54, 0.06),
+				"torso_rot": Vector3(0.12, -0.42, 0.02), "head_rot": Vector3(0.03, 0.34, 0),
+				"sh_r": Vector3(0.25, 1.44, 0), "el_r": Vector3(0.40, 1.16, -0.14), "wr_r": Vector3(0.26, 1.02, 0.10),
+				"sh_l": Vector3(-0.25, 1.44, 0.03), "el_l": Vector3(-0.34, 1.20, 0.30), "wr_l": Vector3(-0.02, 1.16, 0.58),
+				"hip_r": Vector3(0.12, 0.88, -0.02), "knee_r": Vector3(0.24, 0.46, -0.20), "ank_r": Vector3(0.33, 0.09, -0.46),
+				"hip_l": Vector3(-0.12, 0.88, 0.03), "knee_l": Vector3(-0.18, 0.50, 0.28), "ank_l": Vector3(-0.17, 0.09, 0.44),
+				"grip": Vector3(0.26, 1.02, 0.10), "blade_dir": Vector3(-0.10, 0.16, 0.98)})
+		_:
+			return P({"hips": Vector3(0, 0.88, 0), "torso": Vector3(0, 1.05, 0.03), "head": Vector3(0, 1.52, 0.07),
+				"torso_rot": Vector3(0.14, -0.38, 0.05), "head_rot": Vector3(0.04, 0.32, 0),
+				"sh_r": Vector3(0.24, 1.42, 0.0), "el_r": Vector3(0.44, 1.22, 0.18), "wr_r": Vector3(0.22, 1.24, 0.44),
+				"sh_l": Vector3(-0.24, 1.42, 0.03), "el_l": Vector3(-0.38, 1.18, 0.16), "wr_l": Vector3(0.30, 1.13, 0.34),
+				"hip_r": Vector3(0.11, 0.86, -0.02), "knee_r": Vector3(0.23, 0.47, -0.17), "ank_r": Vector3(0.31, 0.09, -0.44),
+				"hip_l": Vector3(-0.11, 0.86, 0.03), "knee_l": Vector3(-0.17, 0.50, 0.27), "ank_l": Vector3(-0.16, 0.09, 0.40),
+				"grip": Vector3(0.22, 1.24, 0.44), "blade_dir": Vector3(-0.52, 0.58, 0.60)})
+
+func pose_walk(kind: String, phase: float, run: bool) -> Dictionary:
+	var s := sin(phase)
+	var c := cos(phase)
+	var amp := 0.52 if run else 0.36
+	var lift := 0.20 if run else 0.11
+	var bob := absf(c) * (0.055 if run else 0.03)
+	var p := pose_guard(kind)
+	# 双腿交替: 一脚前摆落地, 另一脚后蹬离地, 膝随摆动弯曲
+	p["hips"] = Vector3(0, (0.90 if run else 0.93) + bob, 0)
+	p["torso"] = Vector3(0, 1.08 + bob, 0.05 if run else 0.02)
+	p["head"] = Vector3(0, 1.55 + bob, 0.07)
+	p["hip_r"] = Vector3(0.11, 0.90 + bob, 0)
+	p["hip_l"] = Vector3(-0.11, 0.90 + bob, 0)
+	p["knee_r"] = Vector3(0.13, 0.50 + maxf(0.0, -c) * 0.10, s * amp * 0.62)
+	p["ank_r"] = Vector3(0.15, 0.09 + maxf(0.0, c) * lift, s * amp)
+	p["knee_l"] = Vector3(-0.13, 0.50 + maxf(0.0, c) * 0.10, -s * amp * 0.62)
+	p["ank_l"] = Vector3(-0.15, 0.09 + maxf(0.0, -c) * lift, -s * amp)
+	p["foot_rot_r"] = Vector3(clampf(-c, -1, 1) * 0.35, 0, 0)
+	p["foot_rot_l"] = Vector3(clampf(c, -1, 1) * 0.35, 0, 0)
+	if kind == "hero":
+		# 持刀低位戒备随步伐微晃, 双手不离柄
+		var sway := s * 0.03
+		p["wr_r"] = Vector3(0.24, 1.12 + bob, 0.40)
+		p["wr_l"] = Vector3(0.31, 1.03 + bob, 0.31)
+		p["el_r"] = Vector3(0.42, 1.12, 0.12 + sway)
+		p["el_l"] = Vector3(-0.36, 1.10, 0.14 - sway)
+		p["grip"] = p["wr_r"]
+		p["blade_dir"] = Vector3(-0.30, 0.42, 0.85)
+	return p
+
+func hero_moves() -> Array:
+	var g := pose_guard("hero")
+	return [
+		{"name": "横斩", "dmg": 16.0, "dur": 0.62,
+			"wind": P({"torso_rot": Vector3(0.10, -0.85, 0.08), "head_rot": Vector3(0.02, 0.65, 0),
+				"el_r": Vector3(0.55, 1.34, -0.10), "wr_r": Vector3(0.52, 1.38, 0.16), "wr_l": Vector3(0.58, 1.28, 0.05),
+				"el_l": Vector3(0.05, 1.20, 0.28), "grip": Vector3(0.52, 1.38, 0.16), "blade_dir": Vector3(0.85, 0.28, 0.30)}),
+			"strike": P({"torso_rot": Vector3(0.16, 0.55, -0.10), "head_rot": Vector3(0.02, -0.42, 0),
+				"el_r": Vector3(0.10, 1.22, 0.42), "wr_r": Vector3(-0.34, 1.30, 0.52), "wr_l": Vector3(-0.26, 1.20, 0.40),
+				"el_l": Vector3(-0.42, 1.18, 0.14), "grip": Vector3(-0.34, 1.30, 0.52), "blade_dir": Vector3(-0.92, 0.10, 0.38)})},
+		{"name": "袈裟斩", "dmg": 20.0, "dur": 0.72,
+			"wind": P({"hips": Vector3(0, 0.94, 0), "torso_rot": Vector3(-0.08, -0.45, 0.10),
+				"el_r": Vector3(0.46, 1.62, -0.16), "wr_r": Vector3(0.30, 1.94, -0.05), "wr_l": Vector3(0.38, 1.82, -0.14),
+				"el_l": Vector3(-0.10, 1.50, 0.10), "grip": Vector3(0.30, 1.94, -0.05), "blade_dir": Vector3(0.25, 0.85, -0.45)}),
+			"strike": P({"hips": Vector3(0, 0.82, 0.06), "torso_rot": Vector3(0.38, 0.30, -0.14),
+				"el_r": Vector3(0.28, 1.02, 0.40), "wr_r": Vector3(-0.05, 0.82, 0.62), "wr_l": Vector3(0.03, 0.74, 0.52),
+				"el_l": Vector3(-0.34, 1.02, 0.26), "grip": Vector3(-0.05, 0.82, 0.62), "blade_dir": Vector3(-0.35, -0.55, 0.75)})},
+		{"name": "突刺", "dmg": 15.0, "dur": 0.55,
+			"wind": P({"torso_rot": Vector3(0.08, -0.60, 0.04),
+				"el_r": Vector3(0.48, 1.24, -0.22), "wr_r": Vector3(0.38, 1.28, -0.02), "wr_l": Vector3(0.44, 1.18, -0.12),
+				"el_l": Vector3(-0.05, 1.16, 0.16), "grip": Vector3(0.38, 1.28, -0.02), "blade_dir": Vector3(-0.05, 0.10, 0.99)}),
+			"strike": P({"hips": Vector3(0, 0.84, 0.14), "torso_rot": Vector3(0.30, -0.15, 0.02),
+				"knee_l": Vector3(-0.17, 0.46, 0.48), "ank_l": Vector3(-0.16, 0.09, 0.66),
+				"el_r": Vector3(0.30, 1.26, 0.34), "wr_r": Vector3(0.16, 1.30, 0.78), "wr_l": Vector3(0.24, 1.20, 0.66),
+				"el_l": Vector3(-0.28, 1.14, 0.30), "grip": Vector3(0.16, 1.30, 0.78), "blade_dir": Vector3(0.0, 0.04, 1.0)})},
+		{"name": "挑斩", "dmg": 17.0, "dur": 0.66,
+			"wind": P({"hips": Vector3(0, 0.80, 0), "torso_rot": Vector3(0.34, -0.55, 0.12),
+				"el_r": Vector3(0.44, 0.94, 0.02), "wr_r": Vector3(0.40, 0.72, 0.30), "wr_l": Vector3(0.46, 0.64, 0.20),
+				"el_l": Vector3(-0.02, 0.98, 0.24), "grip": Vector3(0.40, 0.72, 0.30), "blade_dir": Vector3(0.30, -0.55, 0.78)}),
+			"strike": P({"hips": Vector3(0, 0.96, 0), "torso_rot": Vector3(-0.10, 0.35, -0.12),
+				"el_r": Vector3(0.30, 1.52, 0.30), "wr_r": Vector3(-0.12, 1.86, 0.42), "wr_l": Vector3(-0.04, 1.74, 0.32),
+				"el_l": Vector3(-0.36, 1.34, 0.18), "grip": Vector3(-0.12, 1.86, 0.42), "blade_dir": Vector3(-0.30, 0.85, 0.42)})},
+		{"name": "居合", "dmg": 24.0, "dur": 0.80,
+			"wind": P({"hips": Vector3(0, 0.78, -0.04), "torso_rot": Vector3(0.30, 0.55, -0.06),
+				"el_r": Vector3(-0.05, 1.02, 0.10), "wr_r": Vector3(-0.30, 0.96, 0.18), "wr_l": Vector3(-0.38, 0.90, 0.08),
+				"el_l": Vector3(-0.44, 1.08, -0.02), "grip": Vector3(-0.30, 0.96, 0.18), "blade_dir": Vector3(-0.75, 0.12, -0.62)}),
+			"strike": P({"hips": Vector3(0, 0.86, 0.10), "torso_rot": Vector3(0.22, -0.65, 0.10),
+				"knee_l": Vector3(-0.17, 0.48, 0.52), "ank_l": Vector3(-0.16, 0.09, 0.72),
+				"el_r": Vector3(0.52, 1.28, 0.30), "wr_r": Vector3(0.58, 1.36, 0.55), "wr_l": Vector3(0.64, 1.26, 0.44),
+				"el_l": Vector3(0.12, 1.20, 0.36), "grip": Vector3(0.58, 1.36, 0.55), "blade_dir": Vector3(0.88, 0.18, 0.42)})},
+		{"name": "回旋斩", "dmg": 19.0, "dur": 0.78, "spin": true,
+			"wind": P({"torso_rot": Vector3(0.12, -0.90, 0.06),
+				"el_r": Vector3(0.54, 1.30, -0.14), "wr_r": Vector3(0.50, 1.34, 0.10), "wr_l": Vector3(0.56, 1.24, 0.0),
+				"el_l": Vector3(0.02, 1.18, 0.24), "grip": Vector3(0.50, 1.34, 0.10), "blade_dir": Vector3(0.95, 0.05, 0.20)}),
+			"strike": P({"torso_rot": Vector3(0.14, 0.70, -0.08),
+				"el_r": Vector3(0.08, 1.26, 0.44), "wr_r": Vector3(-0.40, 1.34, 0.50), "wr_l": Vector3(-0.32, 1.24, 0.38),
+				"el_l": Vector3(-0.44, 1.20, 0.12), "grip": Vector3(-0.40, 1.34, 0.50), "blade_dir": Vector3(-0.95, 0.02, 0.30)})},
+	]
+
+func enemy_moves(kind: String) -> Array:
+	if kind == "claw":
+		return [
+			{"name": "爪击", "dmg": 11.0, "dur": 0.58,
+				"wind": P({"torso_rot": Vector3(0.18, -0.75, 0.10), "el_r": Vector3(0.52, 1.42, -0.24),
+					"wr_r": Vector3(0.48, 1.72, -0.30), "grip": Vector3(0.48, 1.72, -0.30), "blade_dir": Vector3(0.3, 0.5, 0.8),
+					"grip2": Vector3(-0.20, 1.06, 0.46), "blade_dir2": Vector3(-0.10, -0.20, 0.97)}),
+				"strike": P({"torso_rot": Vector3(0.30, 0.45, -0.12), "el_r": Vector3(0.20, 1.18, 0.44),
+					"wr_r": Vector3(-0.28, 1.02, 0.72), "grip": Vector3(-0.28, 1.02, 0.72), "blade_dir": Vector3(-0.4, -0.45, 0.8),
+					"grip2": Vector3(-0.20, 1.06, 0.46), "blade_dir2": Vector3(-0.10, -0.20, 0.97)})},
+			{"name": "双爪撕裂", "dmg": 14.0, "dur": 0.70,
+				"wind": P({"hips": Vector3(0, 0.80, 0), "torso_rot": Vector3(0.36, 0, 0),
+					"el_r": Vector3(0.55, 1.10, -0.20), "wr_r": Vector3(0.52, 1.30, -0.34),
+					"el_l": Vector3(-0.55, 1.10, -0.20), "wr_l": Vector3(-0.52, 1.30, -0.34),
+					"grip": Vector3(0.52, 1.30, -0.34), "blade_dir": Vector3(0.5, 0.3, 0.8),
+					"grip2": Vector3(-0.52, 1.30, -0.34), "blade_dir2": Vector3(-0.5, 0.3, 0.8)}),
+				"strike": P({"hips": Vector3(0, 0.86, 0.12), "torso_rot": Vector3(0.42, 0, 0),
+					"el_r": Vector3(0.34, 1.06, 0.36), "wr_r": Vector3(0.10, 0.96, 0.78),
+					"el_l": Vector3(-0.34, 1.06, 0.36), "wr_l": Vector3(-0.10, 0.96, 0.78),
+					"grip": Vector3(0.10, 0.96, 0.78), "blade_dir": Vector3(0.1, -0.4, 0.9),
+					"grip2": Vector3(-0.10, 0.96, 0.78), "blade_dir2": Vector3(-0.1, -0.4, 0.9)})},
+		]
+	return [
+		{"name": "电弧突刺", "dmg": 15.0, "dur": 0.68,
+			"wind": P({"torso_rot": Vector3(0.10, -0.62, 0.04), "el_r": Vector3(0.46, 1.18, -0.30),
+				"wr_r": Vector3(0.34, 1.08, -0.12), "wr_l": Vector3(0.10, 1.20, 0.34),
+				"grip": Vector3(0.34, 1.08, -0.12), "blade_dir": Vector3(-0.08, 0.12, 0.99)}),
+			"strike": P({"hips": Vector3(0, 0.84, 0.16), "torso_rot": Vector3(0.32, -0.18, 0.02),
+				"knee_l": Vector3(-0.18, 0.46, 0.52), "ank_l": Vector3(-0.17, 0.09, 0.72),
+				"el_r": Vector3(0.32, 1.20, 0.30), "wr_r": Vector3(0.20, 1.14, 0.72), "wr_l": Vector3(0.02, 1.22, 1.05),
+				"el_l": Vector3(-0.26, 1.18, 0.62), "grip": Vector3(0.20, 1.14, 0.72), "blade_dir": Vector3(-0.04, 0.02, 1.0)})},
+		{"name": "横扫", "dmg": 13.0, "dur": 0.74,
+			"wind": P({"torso_rot": Vector3(0.12, -0.85, 0.08), "wr_r": Vector3(0.48, 1.10, -0.05),
+				"wr_l": Vector3(0.30, 1.24, 0.30), "grip": Vector3(0.48, 1.10, -0.05), "blade_dir": Vector3(0.75, 0.10, 0.65)}),
+			"strike": P({"torso_rot": Vector3(0.18, 0.65, -0.10), "wr_r": Vector3(-0.30, 1.12, 0.55),
+				"wr_l": Vector3(-0.48, 1.26, 0.30), "el_l": Vector3(-0.50, 1.20, 0.05),
+				"grip": Vector3(-0.30, 1.12, 0.55), "blade_dir": Vector3(-0.85, 0.05, 0.52)})},
+	]
+
+func pose_parry() -> Dictionary:
+	return P({"hips": Vector3(0, 0.86, -0.02), "torso_rot": Vector3(0.16, -0.20, 0.04),
+		"el_r": Vector3(0.40, 1.26, 0.30), "wr_r": Vector3(0.14, 1.34, 0.52), "wr_l": Vector3(0.22, 1.24, 0.42),
+		"el_l": Vector3(-0.30, 1.20, 0.26), "grip": Vector3(0.14, 1.34, 0.52), "blade_dir": Vector3(-0.12, 0.92, 0.38)})
+
+func pose_hit(kind: String) -> Dictionary:
+	var p := pose_guard(kind)
+	p["torso_rot"] = Vector3(-0.22, 0.35, 0.18)
+	p["head_rot"] = Vector3(-0.28, -0.3, 0.1)
+	p["hips"] = Vector3(0, 0.84, -0.08)
+	return p
+
+func pose_bandage() -> Dictionary:
+	return P({"hips": Vector3(0, 0.62, 0), "torso": Vector3(0, 0.86, 0.10), "head": Vector3(0, 1.28, 0.14),
+		"torso_rot": Vector3(0.42, -0.15, 0.05), "head_rot": Vector3(0.30, 0.1, 0),
+		"knee_r": Vector3(0.24, 0.34, 0.30), "ank_r": Vector3(0.28, 0.09, -0.05),
+		"knee_l": Vector3(-0.20, 0.30, -0.28), "ank_l": Vector3(-0.24, 0.09, -0.55),
+		"el_r": Vector3(0.36, 0.92, 0.34), "wr_r": Vector3(0.10, 0.78, 0.52),
+		"el_l": Vector3(-0.34, 0.94, 0.30), "wr_l": Vector3(-0.08, 0.84, 0.48),
+		"grip": Vector3(0.30, 0.55, 0.10), "blade_dir": Vector3(0.55, -0.25, 0.80)})
+
+func blend_pose(a: Dictionary, b: Dictionary, k: float) -> Dictionary:
+	var out := {}
+	for key in b.keys():
+		if a.has(key) and a[key] is Vector3 and b[key] is Vector3:
+			out[key] = (a[key] as Vector3).lerp(b[key], k)
+		else:
+			out[key] = b[key]
+	for key in a.keys():
+		if not out.has(key):
+			out[key] = a[key]
+	return out
+
+func apply_pose(e: Dictionary, p: Dictionary) -> void:
+	e["pose"] = p
+	var rig: Rig = e["rig"]
+	rig.hips.position = p["hips"]
+	rig.torso.position = p["torso"]
+	rig.torso.rotation = p.get("torso_rot", Vector3.ZERO)
+	rig.head.position = p["head"]
+	rig.head.rotation = p.get("head_rot", Vector3.ZERO)
+	rig.arm_r.position = p["sh_r"]; rig.fore_r.position = p["el_r"]; rig.hand_r.position = p["wr_r"]
+	rig.arm_l.position = p["sh_l"]; rig.fore_l.position = p["el_l"]; rig.hand_l.position = p["wr_l"]
+	rig.leg_r.position = p["hip_r"]; rig.shin_r.position = p["knee_r"]; rig.foot_r.position = p["ank_r"]
+	rig.foot_r.rotation = p.get("foot_rot_r", Vector3.ZERO)
+	rig.leg_l.position = p["hip_l"]; rig.shin_l.position = p["knee_l"]; rig.foot_l.position = p["ank_l"]
+	rig.foot_l.rotation = p.get("foot_rot_l", Vector3.ZERO)
+	if rig.sword and p.has("grip"):
+		set_weapon(rig.sword, p["grip"], p["blade_dir"])
+	if rig.dagger2 and p.has("grip2"):
+		set_weapon(rig.dagger2, p["grip2"], p["blade_dir2"])
+	(e["actor"] as Node3D).pose_actor(rig)
+
+func set_weapon(sw: Node3D, grip: Vector3, dir: Vector3) -> void:
+	sw.position = grip
+	var y := dir.normalized()
+	var x := Vector3.UP.cross(y)
+	if x.length() < 0.01:
+		x = Vector3.RIGHT
+	x = x.normalized()
+	var z := x.cross(y).normalized()
+	sw.basis = Basis(x, y, z)
+
+func log_msg(s: String) -> void:
+	log_lines.append(s)
+	if log_lines.size() > 3:
+		log_lines.pop_front()
+	if hud_log:
+		hud_log.text = "\n".join(log_lines)
+
+func face_toward(e: Dictionary, target: Vector3, delta: float, rate := 10.0) -> void:
+	var rig: Rig = e["rig"]
+	var d := target - rig.position
+	d.y = 0
+	if d.length() < 0.05:
+		return
+	var want := atan2(d.x, d.z)
+	rig.rotation.y = lerp_angle(rig.rotation.y, want, clampf(delta * rate, 0, 1))
+
+func collide(pos: Vector3) -> Vector3:
+	pos.x = clampf(pos.x, -9.6, 10.2)
+	pos.z = clampf(pos.z, -4.3, 5.8)
+	for r in OBSTACLES:
+		var rect: Rect2 = r
+		var p2 := Vector2(pos.x, pos.z)
+		if rect.grow(0.32).has_point(p2):
+			var left := absf(p2.x - (rect.position.x - 0.32))
+			var right := absf(p2.x - (rect.end.x + 0.32))
+			var top := absf(p2.y - (rect.position.y - 0.32))
+			var bot := absf(p2.y - (rect.end.y + 0.32))
+			var m := minf(minf(left, right), minf(top, bot))
+			if m == left: pos.x = rect.position.x - 0.32
+			elif m == right: pos.x = rect.end.x + 0.32
+			elif m == top: pos.z = rect.position.y - 0.32
+			else: pos.z = rect.end.y + 0.32
+	return pos
+
+func cmd_move(dest: Vector3) -> void:
+	if hero_e["dead"]:
+		return
+	hero_e["dest"] = collide(dest)
+	hero_e["has_dest"] = true
+	hero_e["target"] = null
+	hero_e["loot_target"] = null
+	hero_e["state"] = "move"
+	hero_e["act"] = {}
+
+func cmd_attack(e: Dictionary) -> void:
+	if hero_e["dead"] or e["dead"]:
+		return
+	hero_e["target"] = e
+	hero_e["loot_target"] = null
+	hero_e["has_dest"] = false
+	hero_e["state"] = "combat"
+	e["aggro"] = true
+	log_msg("锁定「%s」" % e["name"])
+
+func cmd_loot(e: Dictionary) -> void:
+	hero_e["loot_target"] = e
+	hero_e["target"] = null
+	hero_e["state"] = "loot"
+
+func cmd_bandage() -> void:
+	if hero_e["dead"] or bandages <= 0:
+		log_msg("没有绷带了")
+		return
+	if hero_e["state"] == "bandage":
+		return
+	hero_e["state"] = "bandage"
+	hero_e["act"] = {"type": "bandage", "t": 0.0, "dur": 3.2}
+	hero_e["target"] = null
+	log_msg("包扎中…别被打断")
+
+func spawn_sparks(pos: Vector3, c: Color) -> void:
+	for i in range(10):
+		var s := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.03, 0.03, 0.14)
+		bm.material = M(Color(0.2, 0.15, 0.05), 0.4, 0.0, c, 3.2)
+		s.mesh = bm
+		s.position = pos
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(s)
+		sparks.append({"node": s, "vel": Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(0.6, 2.4), rng.randf_range(-1.6, 1.6)), "t": 0.0})
+
+func hurt(e: Dictionary, dmg: float, from_pos: Vector3) -> void:
+	if e["dead"]:
+		return
+	e["hp"] = maxf(0.0, float(e["hp"]) - dmg)
+	e["flash"] = 0.18
+	e["aggro"] = true
+	if e["kind"] == "hero":
+		if rng.randf() < 0.55 and not e["bleed"]:
+			e["bleed"] = true
+			log_msg("出血了！撤回诊所包扎")
+		if e["state"] == "bandage":
+			e["state"] = "idle"
+			e["act"] = {}
+			log_msg("包扎被打断")
+	else:
+		if rng.randf() < 0.4:
+			e["bleed"] = true
+	if float(e["hp"]) <= 0.0:
+		e["dead"] = true
+		e["state"] = "dead"
+		e["act"] = {}
+		var rig: Rig = e["rig"]
+		rig.rotation.x = -PI / 2.0 + 0.12
+		rig.position.y = 0.16
+		apply_pose(e, pose_guard(e["kind"]))
+		log_msg("「%s」倒下了，点尸体搜刮" % e["name"] if e["kind"] != "hero" else "你倒在了夜市街上…")
+	else:
+		e["act"] = {"type": "hit", "t": 0.0, "dur": 0.32}
+
+func start_attack(e: Dictionary, foe: Dictionary) -> void:
+	var moves: Array = hero_moves() if e["kind"] == "hero" else enemy_moves(e["kind"])
+	var mv: Dictionary = moves[rng.randi() % moves.size()]
+	if e["kind"] == "hero" and e["counter"]:
+		mv = moves[2] # 反击=突刺
+		e["counter"] = false
+		log_msg("格挡反击！")
+	e["act"] = {"type": "attack", "t": 0.0, "dur": float(mv["dur"]), "move": mv,
+		"foe": foe, "hit_done": false, "base_rot": (e["rig"] as Rig).rotation.y}
+	if e["kind"] == "hero":
+		log_msg(mv["name"])
+
+func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
+	var arig: Rig = att["rig"]
+	var frig: Rig = foe["rig"]
+	var dist := arig.position.distance_to(frig.position)
+	if dist > float(att["range"]) + 0.55 or foe["dead"]:
+		return
+	var mid := (arig.position + frig.position) * 0.5 + Vector3(0, 1.25, 0)
+	if foe["kind"] == "hero":
+		var parry_p := 0.15
+		if stance == "防反": parry_p = 0.58
+		elif stance == "死守": parry_p = 0.38
+		if rng.randf() < parry_p:
+			foe["act"] = {"type": "parry", "t": 0.0, "dur": 0.42}
+			foe["counter"] = stance == "防反"
+			spawn_sparks(mid, Color(1.0, 0.78, 0.35))
+			log_msg("格挡！")
+			return
+		if rng.randf() < 0.16:
+			foe["act"] = {"type": "dodge", "t": 0.0, "dur": 0.38,
+				"dir": (frig.position - arig.position).normalized().cross(Vector3.UP) * (1.0 if rng.randf() < 0.5 else -1.0)}
+			log_msg("闪身避开")
+			return
+		var dmg := float(mv["dmg"]) * (0.45 if stance == "死守" else 1.0)
+		spawn_sparks(mid, Color(0.95, 0.30, 0.25))
+		hurt(foe, dmg, arig.position)
+	else:
+		# 敌人格挡/闪身小概率
+		if rng.randf() < 0.14:
+			foe["act"] = {"type": "hit", "t": 0.0, "dur": 0.30}
+			spawn_sparks(mid, Color(1.0, 0.78, 0.35))
+			log_msg("被「%s」挡下" % foe["name"])
+			return
+		var dmg2 := float(mv["dmg"]) * (1.18 if stance == "进攻" else 1.0)
+		spawn_sparks(mid, Color(0.55, 0.95, 0.92))
+		hurt(foe, dmg2, arig.position)
+
+func update_entity(e: Dictionary, delta: float) -> void:
+	var rig: Rig = e["rig"]
+	# 名牌跟随
+	var lab: Label3D = e["label"]
+	var bar: Label3D = e["bar"]
+	lab.position = rig.position + Vector3(0, 2.06, 0)
+	bar.position = rig.position + Vector3(0, 1.88, 0)
+	var frac := clampf(float(e["hp"]) / float(e["maxhp"]), 0, 1)
+	bar.text = "█".repeat(int(round(frac * 8.0))) + "░".repeat(8 - int(round(frac * 8.0)))
+	lab.visible = not e["dead"]
+	bar.visible = not e["dead"] and (e["kind"] == "hero" or e["aggro"])
+	if e["dead"]:
+		return
+	if e["bleed"]:
+		e["hp"] = maxf(1.0, float(e["hp"]) - delta * (1.1 if e["kind"] == "hero" else 0.8))
+	e["cool"] = maxf(0.0, float(e["cool"]) - delta)
+	# 动作中: 姿态插值
+	var act: Dictionary = e["act"]
+	if not act.is_empty():
+		act["t"] = float(act["t"]) + delta
+		var t := float(act["t"])
+		var dur := float(act["dur"])
+		match str(act["type"]):
+			"attack":
+				var mv: Dictionary = act["move"]
+				var foe: Dictionary = act["foe"]
+				if is_instance_valid(foe.get("rig")):
+					face_toward(e, (foe["rig"] as Rig).position, delta, 14.0)
+				var k := t / dur
+				var pose: Dictionary
+				if k < 0.42:
+					pose = blend_pose(pose_guard(e["kind"]), mv["wind"], smoothstep(0.0, 1.0, k / 0.42))
+				elif k < 0.62:
+					pose = blend_pose(mv["wind"], mv["strike"], smoothstep(0.0, 1.0, (k - 0.42) / 0.20))
+					if not act["hit_done"] and k > 0.52:
+						act["hit_done"] = true
+						resolve_hit(e, foe, mv)
+				else:
+					pose = blend_pose(mv["strike"], pose_guard(e["kind"]), smoothstep(0.0, 1.0, (k - 0.62) / 0.38))
+				if mv.get("spin", false) and k >= 0.42 and k < 0.78:
+					rig.rotation.y = float(act["base_rot"]) + (k - 0.42) / 0.36 * TAU
+				apply_pose(e, pose)
+			"parry":
+				apply_pose(e, blend_pose(pose_guard(e["kind"]), pose_parry(), sin(clampf(t / dur, 0, 1) * PI)))
+			"dodge":
+				rig.position = collide(rig.position + (act["dir"] as Vector3) * delta * 3.4)
+				var dp := pose_guard(e["kind"])
+				dp["hips"] = Vector3(0, 0.72, 0)
+				dp["torso_rot"] = Vector3(0.30, 0.4, 0.25)
+				apply_pose(e, dp)
+			"hit":
+				apply_pose(e, blend_pose(pose_guard(e["kind"]), pose_hit(e["kind"]), sin(clampf(t / dur, 0, 1) * PI)))
+			"bandage":
+				var bp := pose_bandage()
+				bp["wr_r"] = Vector3(0.10 + sin(t * 7.0) * 0.07, 0.78, 0.52 + cos(t * 7.0) * 0.05)
+				apply_pose(e, blend_pose(e["pose"], bp, clampf(delta * 8.0, 0, 1)))
+				update_bandage_ring(e, t / dur)
+				if t >= dur:
+					bandages -= 1
+					e["bleed"] = false
+					e["hp"] = minf(float(e["maxhp"]), float(e["hp"]) + 22.0)
+					e["state"] = "idle"
+					log_msg("包扎完成，止血了")
+		if t >= dur:
+			e["act"] = {}
+			if e["kind"] == "hero":
+				e["cool"] = {"进攻": 0.55, "防反": 1.0, "死守": 1.35}[stance]
+			else:
+				e["cool"] = rng.randf_range(0.9, 1.6)
+		return
+	# 无动作: 按状态移动/交战
+	var moving := false
+	var run := false
+	if e["kind"] == "hero":
+		match str(e["state"]):
+			"move":
+				moving = move_toward(e, e["dest"], delta, 3.6)
+				run = true
+				if not moving:
+					e["state"] = "idle"
+			"combat":
+				var foe2: Dictionary = e.get("target", {})
+				if foe2.is_empty() or foe2["dead"]:
+					e["state"] = "idle"
+				else:
+					moving = combat_step(e, foe2, delta)
+			"loot":
+				var corpse: Dictionary = e.get("loot_target", {})
+				if corpse.is_empty() or corpse["looted"]:
+					e["state"] = "idle"
+				else:
+					var cp: Vector3 = (corpse["rig"] as Rig).position
+					if rig.position.distance_to(cp) > 1.1:
+						moving = move_toward(e, cp, delta, 3.2)
+						run = true
+					else:
+						corpse["looted"] = true
+						parts += rng.randi_range(1, 3)
+						var gain := rng.randi_range(25, 60)
+						money += gain
+						log_msg("搜刮：零件+%d，金钱+%d" % [parts, gain])
+						e["state"] = "idle"
+	else:
+		var dist_h := rig.position.distance_to((hero_e["rig"] as Rig).position)
+		if (e["aggro"] or dist_h < 4.6) and not hero_e["dead"]:
+			e["aggro"] = true
+			moving = combat_step(e, hero_e, delta)
+		else:
+			apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]), clampf(delta * 4.0, 0, 1)))
+	if moving:
+		e["phase"] = float(e["phase"]) + delta * (11.0 if run else 8.0)
+		apply_pose(e, pose_walk(e["kind"], float(e["phase"]), run))
+	elif e["act"].is_empty() and e["state"] != "bandage":
+		var idle := pose_guard(e["kind"])
+		idle["hips"] = (idle["hips"] as Vector3) + Vector3(0, sin(game_t * 1.8 + float(e["phase"])) * 0.012, 0)
+		apply_pose(e, blend_pose(e["pose"], idle, clampf(delta * 6.0, 0, 1)))
+
+func move_toward(e: Dictionary, dest: Vector3, delta: float, speed: float) -> bool:
+	var rig: Rig = e["rig"]
+	var d := dest - rig.position
+	d.y = 0
+	if d.length() < 0.18:
+		return false
+	face_toward(e, dest, delta, 12.0)
+	rig.position = collide(rig.position + d.normalized() * minf(speed * delta, d.length()))
+	return true
+
+func combat_step(e: Dictionary, foe: Dictionary, delta: float) -> bool:
+	var rig: Rig = e["rig"]
+	var frig: Rig = foe["rig"]
+	face_toward(e, frig.position, delta, 12.0)
+	var dist := rig.position.distance_to(frig.position)
+	var want := float(e["range"])
+	if dist > want + 0.12:
+		rig.position = collide(rig.position + (frig.position - rig.position).normalized() * delta * 3.1)
+		return true
+	# 绕圈对峙
+	e["strafe_t"] = float(e["strafe_t"]) - delta
+	if float(e["strafe_t"]) <= 0.0:
+		e["strafe_t"] = rng.randf_range(1.2, 2.6)
+		e["strafe"] = -float(e["strafe"])
+	var side := (frig.position - rig.position).normalized().cross(Vector3.UP) * float(e["strafe"])
+	rig.position = collide(rig.position + side * delta * 0.85)
+	if float(e["cool"]) <= 0.0 and e["act"].is_empty():
+		start_attack(e, foe)
+	return true
+
+func update_bandage_ring(e: Dictionary, frac: float) -> void:
+	if bandage_ring == null:
+		bandage_ring = MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.20
+		tm.outer_radius = 0.26
+		tm.rings = 32
+		tm.material = M(Color("#0d2a24"), 0.4, 0.0, Color(0.35, 0.95, 0.72), 2.4)
+		bandage_ring.mesh = tm
+		bandage_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(bandage_ring)
+		bandage_lab = Label3D.new()
+		bandage_lab.font = font
+		bandage_lab.font_size = 56
+		bandage_lab.pixel_size = 0.0036
+		bandage_lab.modulate = Color(0.75, 1.0, 0.88)
+		bandage_lab.outline_size = 10
+		bandage_lab.outline_modulate = Color(0, 0, 0, 0.85)
+		bandage_lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		bandage_lab.no_depth_test = true
+		add_child(bandage_lab)
+	var rig: Rig = e["rig"]
+	bandage_ring.visible = true
+	bandage_lab.visible = true
+	bandage_ring.position = rig.position + Vector3(0, 2.15, 0)
+	bandage_ring.rotation.x = PI / 2.0
+	var s := 0.4 + frac * 0.9
+	bandage_ring.scale = Vector3(s, s, s)
+	bandage_lab.position = rig.position + Vector3(0, 2.15, 0)
+	bandage_lab.text = "%d%%" % int(frac * 100.0)
+
+func _unhandled_input(event: InputEvent) -> void:
+	var pressed := false
+	var at := Vector2.ZERO
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		pressed = true
+		at = event.position
+	elif event is InputEventScreenTouch and event.pressed:
+		pressed = true
+		at = event.position
+	if not pressed or demo:
+		return
+	handle_click(at)
+
+func handle_click(at: Vector2) -> void:
+	# 先点敌人/尸体 (屏幕距离)
+	for e in entities:
+		if e["kind"] == "hero":
+			continue
+		var sp := cam.unproject_position((e["rig"] as Rig).position + Vector3(0, 1.0, 0))
+		if sp.distance_to(at) < 85.0:
+			if e["dead"] and not e["looted"]:
+				cmd_loot(e)
+			elif not e["dead"]:
+				cmd_attack(e)
+			return
+	# 点地面
+	var from := cam.project_ray_origin(at)
+	var dir := cam.project_ray_normal(at)
+	if absf(dir.y) > 0.001:
+		var t := -from.y / dir.y
+		if t > 0.0:
+			cmd_move(from + dir * t)
+
+func build_game_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(root)
+	var cyan := Color(0.45, 0.95, 0.90)
+	var warm := Color(0.98, 0.82, 0.55)
+	var muted := Color(0.72, 0.78, 0.84)
+	_panel(root, Rect2(24, 22, 330, 96))
+	_hud_label(root, "下城区 · 夜市街", Vector2(44, 30), 29, Color(0.94, 0.97, 0.98))
+	hud_status = _hud_label(root, "太刀 · 防反", Vector2(44, 66), 20, cyan)
+	# 生命条
+	var bg := ColorRect.new()
+	bg.color = Color(0.04, 0.05, 0.06, 0.85)
+	bg.position = Vector2(44, 94)
+	bg.size = Vector2(286, 12)
+	root.add_child(bg)
+	hud_hp = ColorRect.new()
+	hud_hp.color = Color(0.35, 0.92, 0.72)
+	hud_hp.position = Vector2(44, 94)
+	hud_hp.size = Vector2(286, 12)
+	root.add_child(hud_hp)
+	_panel(root, Rect2(-300, 22, 276, 70), Vector2(1, 0))
+	hud_money = _hud_label(root, "", Vector2(-280, 32), 24, warm, Vector2(1, 0))
+	_hud_label(root, "夜市断刃 v0.3-3d · 3D样板", Vector2(-280, 62), 17, muted, Vector2(1, 0))
+	hud_log = _hud_label(root, "", Vector2(28, -118), 20, Color(0.88, 0.92, 0.94), Vector2(0, 1))
+	hud_log.size = Vector2(560, 90)
+	# 底部打法按钮
+	var names := ["进攻", "防反", "死守", "包扎"]
+	for i in range(names.size()):
+		var b := Button.new()
+		b.text = names[i]
+		b.add_theme_font_override("font", font)
+		b.add_theme_font_size_override("font_size", 24)
+		b.anchor_left = 0.5; b.anchor_right = 0.5; b.anchor_top = 1.0; b.anchor_bottom = 1.0
+		b.position = Vector2(-216 + i * 112, -76)
+		b.size = Vector2(100, 54)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.08, 0.10, 0.82)
+		sb.border_color = Color(0.35, 0.85, 0.85, 0.45)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(6)
+		b.add_theme_stylebox_override("normal", sb)
+		var sb2 := sb.duplicate() as StyleBoxFlat
+		sb2.bg_color = Color(0.10, 0.28, 0.28, 0.92)
+		b.add_theme_stylebox_override("hover", sb2)
+		b.add_theme_stylebox_override("pressed", sb2)
+		b.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+		root.add_child(b)
+		stance_btns[names[i]] = b
+		var nm: String = names[i]
+		b.pressed.connect(func() -> void:
+			if nm == "包扎":
+				cmd_bandage()
+			else:
+				stance = nm
+				log_msg("打法：" + nm))
+	log_msg("点地面移动 · 点敌人自动交战")
+	log_msg("心脏是租来的，今晚先活下去")
+
+func refresh_hud() -> void:
+	if hud_hp == null:
+		return
+	var frac := clampf(float(hero_e["hp"]) / float(hero_e["maxhp"]), 0, 1)
+	hud_hp.size.x = 286.0 * frac
+	hud_hp.color = Color(0.92, 0.32, 0.26) if hero_e["bleed"] else Color(0.35, 0.92, 0.72)
+	hud_status.text = "太刀 · %s%s" % [stance, " · 出血！" if hero_e["bleed"] else ""]
+	hud_money.text = "¥%d · 零件%d · 绷带%d" % [money, parts, bandages]
+	for nm in stance_btns.keys():
+		var b: Button = stance_btns[nm]
+		b.modulate = Color(1.25, 1.25, 1.25) if nm == stance else Color(0.82, 0.82, 0.82)
+
+func demo_update(delta: float) -> void:
+	# 正常玩家指令序列 (与点击同一入口), 不传送不改状态
+	demo_t += delta
+	match demo_step:
+		0:
+			if demo_t > 0.6:
+				cmd_move(Vector3(2.2, 0, -0.6))
+				demo_step = 1
+		1:
+			if hero_e["state"] == "idle" or demo_t > 4.2:
+				cmd_attack(entities[1]) # 爪刃混混
+				demo_step = 2
+				demo_t = 0.0
+		2:
+			if demo_t > 2.2 and stance != "进攻":
+				stance = "进攻"
+				log_msg("打法：进攻")
+			if entities[1]["dead"] or demo_t > 9.0:
+				demo_step = 3
+				demo_t = 0.0
+				if entities[1]["dead"]:
+					cmd_loot(entities[1])
+				else:
+					cmd_move(Vector3(6.4, 0, -3.0))
+		3:
+			if hero_e["state"] == "idle" or demo_t > 4.5:
+				cmd_move(Vector3(6.4, 0, -3.0)) # 撤回诊所门口
+				demo_step = 4
+				demo_t = 0.0
+		4:
+			if hero_e["state"] == "idle" or demo_t > 5.0:
+				cmd_bandage()
+				demo_step = 5
+				demo_t = 0.0
+		5:
+			if demo_t > 4.2:
+				print("DEMO_DONE hp=", hero_e["hp"], " money=", money, " parts=", parts,
+					" claw_dead=", entities[1]["dead"], " bleed=", hero_e["bleed"])
+				get_tree().quit()
+
+func _process(delta: float) -> void:
+	game_t += delta
+	if demo:
+		demo_update(delta)
+	for e in entities:
+		update_entity(e, delta)
+	for n in npcs:
+		var p: Dictionary = (n["pose"] as Dictionary).duplicate()
+		p["hips"] = (p["hips"] as Vector3) + Vector3(0, sin(game_t * 1.6 + float(n["seed"])) * 0.012, 0)
+		var rig: Rig = n["rig"]
+		rig.hips.position = p["hips"]
+		rig.torso.position = p["torso"]
+		rig.torso.rotation = p.get("torso_rot", Vector3.ZERO)
+		rig.head.position = p["head"]
+		rig.head.rotation = p.get("head_rot", Vector3.ZERO)
+		rig.arm_r.position = p["sh_r"]; rig.fore_r.position = p["el_r"]; rig.hand_r.position = p["wr_r"]
+		rig.arm_l.position = p["sh_l"]; rig.fore_l.position = p["el_l"]; rig.hand_l.position = p["wr_l"]
+		rig.leg_r.position = p["hip_r"]; rig.shin_r.position = p["knee_r"]; rig.foot_r.position = p["ank_r"]
+		rig.leg_l.position = p["hip_l"]; rig.shin_l.position = p["knee_l"]; rig.foot_l.position = p["ank_l"]
+		for r in rigs:
+			if r["rig"] == rig:
+				(r["actor"] as Node3D).pose_actor(rig)
+	# 火花
+	for i in range(sparks.size() - 1, -1, -1):
+		var s: Dictionary = sparks[i]
+		s["t"] = float(s["t"]) + delta
+		var node: MeshInstance3D = s["node"]
+		s["vel"] = (s["vel"] as Vector3) + Vector3(0, -6.5, 0) * delta
+		node.position += (s["vel"] as Vector3) * delta
+		node.look_at(node.position + (s["vel"] as Vector3), Vector3.UP)
+		if float(s["t"]) > 0.45:
+			node.queue_free()
+			sparks.remove_at(i)
+	# 包扎环显隐
+	if bandage_ring and hero_e["state"] != "bandage":
+		bandage_ring.visible = false
+		bandage_lab.visible = false
+	# 光圈+镜头跟随
+	var hp3: Vector3 = (hero_e["rig"] as Rig).position
+	hero_ring.position = hp3 + Vector3(0, 0.04, 0)
+	var want := Vector3(clampf(hp3.x, -3.5, 5.5), 0.6, clampf(hp3.z, -3.2, 2.6))
+	cam_target = cam_target.lerp(want, clampf(delta * 3.2, 0, 1))
+	set_camera(cam_target, cam_ortho)
+	refresh_hud()
+	# 录像帧捕获
+	if capture_dir != "":
+		capture_acc += delta
+		if capture_acc >= 0.05:
+			capture_acc = 0.0
+			var img := get_viewport().get_texture().get_image()
+			img.save_png("%s/frame_%04d.png" % [capture_dir, capture_idx])
+			capture_idx += 1
+
