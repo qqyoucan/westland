@@ -3489,6 +3489,13 @@ var street_next_t := 90.0 # 世界时间补充检查点(秒)
 var street_heat := 0.0 # 街区治安热度: 倒地事件累积, 随时间衰减
 var street_last_down_t := -9999.0
 var story_states := {} # story_id -> unconscious/critical/dead/fled/cleaned, 剧情敌人不复活
+# P3-3 剧情战斗: encounter_results 实际战斗结果(win/retreat/loss)持久化,
+# result: 条件只认它; quest_battle 进行中任务战斗 {encounter,result_node,arena}
+var encounter_results := {}
+var quest_battle := {}
+var alley_hint_cd := 0.0
+const ALLEY_ARENA := Vector3(-21.0, 0, -10.5) # 武器店前广场(模板11x11)
+const ALLEY_RETREAT_R := 18.0 # 脱离广场此距离=撤退
 var loot_panel: PanelContainer
 var loot_title: Label
 var loot_body: Label
@@ -4093,11 +4100,11 @@ func try_interact_at(at: Vector2) -> bool:
 	# P3-2 对话 NPC 实体: 点人物走近交谈, 禁远程对话
 	for n in npcs:
 		var trig := str(n.get("dlg_trigger", ""))
-		if trig == "":
+		if trig == "" or not (n["rig"] as Rig).visible:
 			continue
 		var np: Vector3 = (n["rig"] as Rig).position
 		var nsp := cam.unproject_position(np + Vector3(0, 1.2, 0))
-		if nsp.distance_to(at) < 95.0:
+		if nsp.distance_to(at) < float(n.get("click_r", 95.0)):
 			var hp0: Vector3 = (hero_e["rig"] as Rig).position
 			if hp0.distance_to(np) < 3.6:
 				open_dialogue(trig)
@@ -4266,6 +4273,24 @@ func build_actors() -> void:
 		"dark": Color("#22262c"), "accent": Color("#8ad8ff"), "bulk": 0.9,
 		"skin": Color("#d8b090"), "hair": Color("#16141c"), "style": "vendor"}, "vendor")
 	npcs[-1]["dlg_trigger"] = "npc:musician"
+	# P3-3 武器店前广场争端两人 (真实地点引出冲突, 点人物走近交谈;
+	# 开战后隐藏由唯一任务敌人接替, 解决/绕行后离场不再出现)
+	spawn_npc(Vector3(-22.1, 0, -9.4), 2.36, {
+		"armor": Color("#6e4a3a"), "edge": Color("#c88a5a"), "cloth": Color("#46322a"),
+		"dark": Color("#2a201c"), "accent": Color("#e0a060"), "bulk": 1.04,
+		"skin": Color("#c89878"), "hair": Color("#1c1410"), "style": "civilian_m",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "region:alley_brawl"
+	npcs[-1]["alley"] = true
+	npcs[-1]["click_r"] = 52.0 # 广场点地面移动不被争端NPC截胡, 点本人交谈
+	spawn_npc(Vector3(-19.9, 0, -11.6), -0.79, {
+		"armor": Color("#3e5a66"), "edge": Color("#7ab8c8"), "cloth": Color("#2c3e46"),
+		"dark": Color("#1e282e"), "accent": Color("#59c8e6"), "bulk": 0.94,
+		"skin": Color("#a8744e"), "hair": Color("#14100e"), "style": "civilian_m2",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "region:alley_brawl"
+	npcs[-1]["alley"] = true
+	npcs[-1]["click_r"] = 52.0 # 广场点地面移动不被争端NPC截胡, 点本人交谈
 	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
 	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
 		"armor": Color("#3e5a52"), "edge": Color("#59e6dc"), "cloth": Color("#2c3a36"),
@@ -4389,12 +4414,33 @@ func spawn_npc(pos: Vector3, rot_y: float, cfg: Dictionary, kind: String) -> voi
 		"kind": kind, "home": pos, "wander": false, "target": pos, "wait_t": rng.randf_range(0.5, 2.5),
 		"phase": rng.randf() * 6.0, "vel": Vector3.ZERO})
 
+# 路人皮肤升级: 10套配色/发型/肤色组合 (夹克/内搭/长裤/鞋分色),
+# 按位置确定性分配不随机漂移; 数量不变, 材质共享缓存不爆 draw call
+const CIVILIAN_LOOKS := [
+	["civilian_m", "#4a4258", "#7a7288", "#2e2c38", "#201e26", "#e8c0a0", "#1c1410"],
+	["civilian_f", "#42525e", "#72828c", "#28323c", "#1c2228", "#d8a888", "#241418"],
+	["oldman", "#5a5042", "#867a66", "#38322a", "#28241e", "#c09070", "#b8b4ac"],
+	["woman", "#5e4048", "#8a6872", "#3a2a30", "#281e22", "#e0b090", "#2a1c22"],
+	["civilian_m2", "#3c4e44", "#64786c", "#26322c", "#1c2420", "#a8744e", "#14100e"],
+	["civilian_f", "#4a3e52", "#6e6078", "#302838", "#221c28", "#e8c8a8", "#3a2418"],
+	["vendor", "#5e4e34", "#887452", "#3c3224", "#2a241a", "#c89878", "#221a14"],
+	["civilian_m", "#364c54", "#5c747c", "#24343a", "#1a2428", "#b57e56", "#101418"],
+	["woman", "#664c3a", "#94745c", "#403026", "#2c2018", "#d8b090", "#4a2c1c"],
+	["civilian_m2", "#503c32", "#786052", "#342822", "#241a16", "#8a5c3c", "#0e0c0a"],
+]
+
 func spawn_wander_npc(pos: Vector3, kind: String, cloth: Color, accent: Color) -> void:
+	var li := int(absf(pos.x * 3.0 + pos.z * 7.0)) % CIVILIAN_LOOKS.size()
+	var look: Array = CIVILIAN_LOOKS[li]
+	var style := str(look[0])
 	spawn_npc(pos, rng.randf_range(0, TAU), {
-		"armor": cloth.lightened(0.15), "edge": accent, "cloth": cloth,
-		"dark": Color("#26222a"), "accent": accent, "bulk": rng.randf_range(0.86, 1.05),
-		"skin": Color("#d0a07c"), "hair": Color("#201a16"),
-		"style": kind, "skirt": kind == "woman", "pouch": true}, kind)
+		"armor": Color(str(look[1])), "edge": accent, "cloth": Color(str(look[2])),
+		"pants": Color(str(look[3])), "shoes": Color(str(look[4])),
+		"dark": Color(str(look[4])), "accent": accent,
+		"bulk": rng.randf_range(0.86, 1.05),
+		"skin": Color(str(look[5])), "hair": Color(str(look[6])),
+		"style": style, "skirt": style in ["woman", "civilian_f"],
+		"pouch": true}, kind)
 	npcs[-1]["wander"] = true
 
 func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
@@ -4569,6 +4615,7 @@ func _ready() -> void:
 	growth_test = "--growthtest" in args
 	trade_test = "--tradetest" in args
 	loot_test = "--loottest" in args
+	battle_test = "--battletest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	for a4 in args:
 		if a4.begins_with("--") and a4.ends_with("test"):
@@ -4891,6 +4938,50 @@ func _ready() -> void:
 				sync_story_objectives()
 				seed_hud_demo_events()
 				open_menu("quest")
+			"battle_spawn", "battle_combat", "battle_branch":
+				dlg_mask_text = true # 截图打码不泄露剧情
+				(hero_e["rig"] as Rig).position = Vector3(-21.0, 0, -6.8)
+				cam_target = Vector3(-21.3, 0.6, -10.6)
+				cam_ortho = 7.2
+				start_quest_battle("alley_brawl", "alley_fight")
+				if hud_shot == "battle_combat":
+					var qf := quest_enemies()
+					apply_pose(hero_e, hero_moves()[0]["strike"])
+					if qf.size() > 1:
+						apply_pose(qf[0], pose_parry("claw"))
+						apply_pose(qf[1], enemy_moves("claw")[0]["strike"])
+					spawn_float(hero_e, "面", Color(1, 1, 1))
+				elif hud_shot == "battle_branch":
+					for qe in quest_enemies():
+						qe["hp"] = 0.0
+						qe["dead"] = true
+						qe["state"] = "dead"
+						qe["down_state"] = "unconscious"
+						qe["wake_t"] = 9999.0
+						qe["aggro"] = false
+						start_death(qe, (hero_e["rig"] as Rig).position, {"move": "面"})
+						update_death(qe, 10.0)
+					finish_quest_battle("win")
+					update_quest_battle() # 自动打开结果分支(打码)
+			"civ_close", "civ_pano":
+				# 路人群像: 闲逛路人排广场近景 / 全景自然站位
+				var row_i := 0
+				for n in npcs:
+					if bool(n.get("wander", false)):
+						if hud_shot == "civ_close":
+							n["wander"] = false
+							(n["rig"] as Rig).position = Vector3(-4.5 + row_i * 1.8, 0, 1.5 - (row_i % 2) * 1.6)
+							(n["rig"] as Rig).rotation.y = 0.75
+						row_i += 1
+				if hud_shot == "civ_close":
+					for ei in range(1, entities.size()):
+						entities[ei]["parked"] = true
+						(entities[ei]["rig"] as Rig).visible = false
+						(entities[ei]["label"] as Label3D).visible = false
+						(entities[ei]["bar"] as Label3D).visible = false
+				(hero_e["rig"] as Rig).position = Vector3(3.2, 0, 2.6)
+				cam_target = Vector3(0, 0.6, 0.6) if hud_shot == "civ_close" else Vector3(-2, 0.6, -2)
+				cam_ortho = 7.5 if hud_shot == "civ_close" else 17.0
 			"loot_panel", "loot_states", "loot_wake":
 				seed_rpg_demo()
 				medical_debt = 0
@@ -4973,6 +5064,8 @@ func _ready() -> void:
 		trade_audit()
 	if loot_test:
 		loot_audit()
+	if battle_test:
+		await battle_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -7182,8 +7275,10 @@ func auto_engage(victim: Dictionary, attacker: Dictionary, reason: String) -> vo
 		print("[auto-engage] manual target kept: ", manual["name"],
 			" attacker=", attacker["name"])
 		return
-	if auto_suppress_t > 0.0 and victim["state"] in ["move", "loot"]:
-		# 抑制只覆盖玩家正在执行的移动/搜刮指令; 已到达站定被打立刻对峙
+	if victim["state"] in ["move", "loot"] \
+			and (auto_suppress_t > 0.0 or bool(victim.get("has_dest", false))):
+		# P3-3 撤退真实: 玩家移动指令未到达前自动对峙不抢回(点地面撤退优先);
+		# 已到达站定被打立刻对峙
 		print("[auto-engage] suppressed t=", snappedf(auto_suppress_t, 0.01), " reason=", reason)
 		return
 	var already: bool = victim["state"] == "combat" and victim.get("target", {}) == attacker
@@ -7777,14 +7872,37 @@ func wake_enemy(e: Dictionary, reason: String) -> void:
 	spawn_float(e, "苏醒撤退", Color(0.98, 0.82, 0.45))
 	save_dirty = true
 
+func count_scene_nodes(n: Node) -> int:
+	var c := 1
+	for ch in n.get_children():
+		c += count_scene_nodes(ch)
+	return c
+
 func cleanup_body(e: Dictionary) -> void:
+	# P3-3: 清理后真正释放模型节点(rig/名牌/血条), 只留轻量状态字典;
+	# 普通街头尸体不再进存档, 剧情尸体靠 story_states/结果记录不复活,
+	# 长期游戏节点数不只增不减
 	if loot_open_target == e:
 		close_loot_panel()
 	e["parked"] = true
 	e["state"] = "cleaned"
-	(e["rig"] as Rig).visible = false
-	(e["label"] as Label3D).visible = false
-	(e["bar"] as Label3D).visible = false
+	e["aggro"] = false
+	e["target"] = null
+	if is_instance_valid(e.get("rig")):
+		e["clean_pos"] = (e["rig"] as Rig).position
+		for i in range(rigs.size() - 1, -1, -1):
+			if rigs[i]["rig"] == e["rig"]:
+				rigs.remove_at(i)
+		(e["rig"] as Rig).queue_free()
+	if is_instance_valid(e.get("label")):
+		(e["label"] as Label3D).queue_free()
+	if is_instance_valid(e.get("bar")):
+		(e["bar"] as Label3D).queue_free()
+	e["rig"] = null
+	e["label"] = null
+	e["bar"] = null
+	e["actor"] = null
+	e["freed"] = true
 	if str(e.get("story_id", "")) != "":
 		story_states[str(e["story_id"])] = "cleaned"
 	log_msg("街区清理了「%s」的尸体" % e["name"])
@@ -8335,7 +8453,7 @@ func guard_hold(e: Dictionary) -> bool:
 
 
 func update_entity(e: Dictionary, delta: float) -> void:
-	if e.get("parked", false):
+	if e.get("parked", false) or bool(e.get("freed", false)):
 		return
 	var rig: Rig = e["rig"]
 	var lab: Label3D = e["label"]
@@ -8829,6 +8947,151 @@ func respawn_hero() -> void:
 		"，欠费 €%d" % debt_added if debt_added > 0 else ""])
 	save_dirty = true
 	refresh_hud()
+	# P3-3: 任务战斗中战败 -> 诊所结算(债务/伤势已保留)后自动触发败北分支
+	if not quest_battle.is_empty():
+		finish_quest_battle("loss")
+
+# ---------- P3-3 剧情驱动实际战斗 (alley_brawl 武器店前广场) ----------
+# 模板: 两名争端成年人弱护甲非致命分隔; 唯一ID alley_brawl:a/b 剧情持久,
+# 与普通街头敌人分开管理 (street=false 不参与补充, 清理不影响补充池)。
+func alley_cfg(which: String) -> Dictionary:
+	if which == "a":
+		return {"armor": Color("#6e4a3a"), "edge": Color("#c88a5a"),
+			"cloth": Color("#46322a"), "dark": Color("#2a201c"),
+			"accent": Color("#e0a060"), "bulk": 1.04, "skin": Color("#c89878"),
+			"hair": Color("#1c1410"), "style": "civilian_m", "pouch": true}
+	return {"armor": Color("#3e5a66"), "edge": Color("#7ab8c8"),
+		"cloth": Color("#2c3e46"), "dark": Color("#1e282e"),
+		"accent": Color("#59c8e6"), "bulk": 0.94, "skin": Color("#a8744e"),
+		"hair": Color("#14100e"), "style": "civilian_m2", "pouch": true}
+
+func quest_enemies() -> Array:
+	var out: Array = []
+	for e in entities:
+		if str(e.get("quest_encounter", "")) == "alley_brawl":
+			out.append(e)
+	return out
+
+func sync_alley_npcs() -> void:
+	# 争端 NPC 显隐: 未解决且未开战时在场; 解决/绕行/开战后离场;
+	# 结果分支未选完(pending alley_fight)时回来续接, 防卡死
+	var show := true
+	if dlg != null and (dlg.flags.has("alley_resolved") \
+			or dlg.flags.has("alley_skipped")):
+		show = false
+	if not quest_battle.is_empty() and str(quest_battle.get("pending_result", "")) == "":
+		show = false
+	if encounter_results.has("alley_brawl") and dlg != null \
+			and dlg.pending_node != "alley_fight":
+		show = false
+	for n in npcs:
+		if bool(n.get("alley", false)):
+			(n["rig"] as Rig).visible = show
+
+func start_quest_battle(encounter: String, result_node: String) -> bool:
+	if encounter != "alley_brawl":
+		return false
+	if encounter_results.has(encounter):
+		log_msg("这场争端已经结束")
+		return false
+	quest_battle = {"encounter": encounter, "result_node": result_node,
+		"arena": [ALLEY_ARENA.x, ALLEY_ARENA.z], "pending_result": ""}
+	var existing := quest_enemies()
+	if existing.is_empty():
+		# 在两名争端 NPC 原位生成唯一任务敌人 (弱护甲, 非致命分隔目标)
+		var spots := [["a", Vector3(-22.1, 0, -9.4), 2.36, "争端者甲"],
+			["b", Vector3(-19.9, 0, -11.6), -0.79, "争端者乙"]]
+		for s in spots:
+			var e := spawn_entity("claw", str(s[3]), s[1], float(s[2]),
+				alley_cfg(str(s[0])), "claw", 115.0)
+			e["story_id"] = "alley_brawl:" + str(s[0])
+			e["quest_encounter"] = "alley_brawl"
+			e["street"] = false
+			e["armor"] = 0.02
+			e["home"] = s[1]
+			e["carry"] = {"money": 10 if str(s[0]) == "a" else 14,
+				"items": {"bandage": 1} if str(s[0]) == "b" else {}}
+			sync_looted(e)
+			existing.append(e)
+	for e in existing:
+		if not e["dead"] and not e.get("parked", false):
+			e["aggro"] = true
+			e["target"] = hero_e
+			e["state"] = "combat"
+	sync_alley_npcs()
+	add_event("quest", "武器店前广场冲突开始", "alley_start", 1.0)
+	log_msg("冲突开始：制止两人即可，不必下死手（离开广场即撤退）")
+	if not existing.is_empty() and not existing[0]["dead"]:
+		cmd_attack(existing[0])
+	save_dirty = true
+	return true
+
+func finish_quest_battle(outcome: String) -> void:
+	if quest_battle.is_empty():
+		return
+	var encounter := str(quest_battle.get("encounter", "alley_brawl"))
+	encounter_results[encounter] = outcome # 实际结果持久化, 分支只认它
+	quest_battle["pending_result"] = outcome
+	if outcome == "retreat":
+		for e in quest_enemies():
+			if not e["dead"] and not e.get("parked", false):
+				e["aggro"] = false
+				e["target"] = null
+				e["act"] = {}
+				e["state"] = "flee"
+				var best: Vector3 = EXIT_POINTS[0]
+				var bd := 1e9
+				for ex in EXIT_POINTS:
+					var d := (e["rig"] as Rig).position.distance_to(ex)
+					if d < bd:
+						bd = d
+						best = ex
+				e["flee_dest"] = best
+				e["home"] = best
+				record_story_state(e)
+	if outcome == "win":
+		for e in quest_enemies():
+			e["aggro"] = false
+			e["target"] = null
+	add_event("quest", "广场冲突结果：" + {"win": "制止", "retreat": "撤退",
+		"loss": "战败"}[outcome], "alley_result", 1.0)
+	save_dirty = true
+	sync_alley_npcs()
+
+func update_quest_battle() -> void:
+	if quest_battle.is_empty():
+		return
+	var pending := str(quest_battle.get("pending_result", ""))
+	if pending != "":
+		# 结果分支自动打开 (只显示实际结果对应原文选项, 不能点选结果)
+		if dlg_panel != null and not dlg_open and shop_open_id == "":
+			var node_id := str(quest_battle.get("result_node", "alley_fight"))
+			quest_battle = {}
+			dlg.start(node_id, "region:alley_brawl")
+			dlg_open = true
+			dlg_panel.visible = true
+			if dlg_shop_btn:
+				dlg_shop_btn.visible = false
+			refresh_dialogue()
+			sync_alley_npcs()
+		return
+	if hero_e.is_empty() or hero_e["dead"]:
+		return # 战败由 respawn_hero 结算后触发 loss
+	var foes := quest_enemies()
+	if foes.is_empty():
+		return
+	var all_down := true
+	for e in foes:
+		if not e["dead"] and str(e.get("state", "")) not in ["flee", "gone", "cleaned"] \
+				and not e.get("parked", false):
+			all_down = false
+	if all_down:
+		finish_quest_battle("win") # 两人均昏迷/重伤/死亡/逃离=制止成功
+		return
+	var arena_arr: Array = quest_battle.get("arena", [ALLEY_ARENA.x, ALLEY_ARENA.z])
+	var arena := Vector3(float(arena_arr[0]), 0, float(arena_arr[1]))
+	if (hero_e["rig"] as Rig).position.distance_to(arena) > ALLEY_RETREAT_R:
+		finish_quest_battle("retreat") # 脱离广场区域=撤退, 对方停手离场
 
 func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
 	var rig: Rig = e["rig"]
@@ -8895,7 +9158,8 @@ func _separate_pass() -> void:
 		for j in range(i + 1, entities.size()):
 			var a: Dictionary = entities[i]
 			var b: Dictionary = entities[j]
-			if a.get("parked", false) or b.get("parked", false):
+			if a.get("parked", false) or b.get("parked", false) \
+					or bool(a.get("freed", false)) or bool(b.get("freed", false)):
 				continue
 			var arig: Rig = a["rig"]
 			var brig: Rig = b["rig"]
@@ -9326,8 +9590,8 @@ func start_3v3() -> void:
 	var allies: Array = []
 	var foes: Array = []
 	for e in entities:
-		if e["kind"] == "hero":
-			continue
+		if e["kind"] == "hero" or bool(e.get("freed", false)):
+			continue # 已清理释放模型的实体不参与编成
 		if int(e.get("team", 1)) == 0:
 			allies.append(e)
 		else:
@@ -9972,12 +10236,17 @@ func save_game() -> void:
 	var foes: Array = []
 	for e in entities:
 		if int(e.get("team", 1)) == 1:
-			var ep: Vector3 = (e["rig"] as Rig).position
+			if bool(e.get("freed", false)) and str(e.get("story_id", "")) == "":
+				continue # P3-3 普通尸体清理释放后不入档, 读档不复活
+			var ep: Vector3 = e.get("clean_pos", Vector3.ZERO) \
+				if bool(e.get("freed", false)) else (e["rig"] as Rig).position
 			var home: Vector3 = e.get("home", ep)
 			var fd: Vector3 = e.get("flee_dest", Vector3.ZERO)
 			foes.append({"uid": int(e.get("uid", 0)), "kind": e["kind"],
 				"name": str(e["name"]), "x": ep.x, "z": ep.z,
-				"home_x": home.x, "home_z": home.z, "rot_y": (e["rig"] as Rig).rotation.y,
+				"home_x": home.x, "home_z": home.z,
+				"rot_y": 0.0 if bool(e.get("freed", false)) else (e["rig"] as Rig).rotation.y,
+				"quest_encounter": str(e.get("quest_encounter", "")),
 				"hp": float(e["hp"]), "maxhp": float(e["maxhp"]),
 				"aggro": bool(e["aggro"]), "dead": bool(e["dead"]),
 				"bleed": bool(e["bleed"]), "looted": bool(e.get("looted", false)),
@@ -10001,6 +10270,8 @@ func save_game() -> void:
 		"entity_seq": entity_seq, "street_next_t": street_next_t,
 		"street_heat": street_heat, "street_last_down_t": street_last_down_t,
 		"story_states": story_states.duplicate(true),
+		"encounter_results": encounter_results.duplicate(true),
+		"quest_battle": quest_battle.duplicate(true),
 		"pos": [hp3.x, hp3.z], "game_t": game_t, "cyber_heat": cyber_heat,
 		"medical_debt": medical_debt, "stance": stance,
 		"hero_dead": bool(hero_e.get("dead", false)), "enemies": foes,
@@ -10113,6 +10384,8 @@ func load_save() -> void:
 		street_heat = clampf(float(parsed.get("street_heat", 0.0)), 0.0, 4.0)
 		street_last_down_t = float(parsed.get("street_last_down_t", -9999.0))
 		story_states = (parsed.get("story_states", {}) as Dictionary).duplicate(true)
+		encounter_results = (parsed.get("encounter_results", {}) as Dictionary).duplicate(true)
+		quest_battle = (parsed.get("quest_battle", {}) as Dictionary).duplicate(true)
 		close_loot_panel()
 		var foe_data: Array = parsed.get("enemies", [])
 		var by_uid := {}
@@ -10122,6 +10395,8 @@ func load_save() -> void:
 		for fd_v in foe_data:
 			var fd: Dictionary = fd_v
 			var e: Dictionary = by_uid.get(int(fd.get("uid", -1)), {})
+			if not e.is_empty() and bool(e.get("freed", false)):
+				continue # 已清理释放模型: 状态在 story_states, 不重建不复活
 			if e.is_empty() and not fd.has("uid"):
 				# 旧档: 顺序对应初始非parked敌对
 				while legacy_i < entities.size() and (int(entities[legacy_i].get("team", 1)) != 1 \
@@ -10134,9 +10409,14 @@ func load_save() -> void:
 				var kind := str(fd.get("kind", "claw"))
 				if kind not in ["claw", "spear"]:
 					continue
+				if str(fd.get("state", "")) == "cleaned":
+					continue # P3-3 已清理剧情尸体不重建模型, 状态在 story_states
 				var pos := Vector3(float(fd.get("x", 0.0)), 0, float(fd.get("z", 0.0)))
+				var sid0 := str(fd.get("story_id", ""))
+				var cfg0: Dictionary = alley_cfg(sid0.trim_prefix("alley_brawl:")) \
+					if sid0.begins_with("alley_brawl:") else enemy_cfg(kind)
 				e = spawn_entity(kind, str(fd.get("name", "长矛安保" if kind == "spear" else "爪刃混混")),
-					pos, float(fd.get("rot_y", 0.0)), enemy_cfg(kind), kind,
+					pos, float(fd.get("rot_y", 0.0)), cfg0, kind,
 					float(fd.get("maxhp", 230.0 if kind == "spear" else 180.0)))
 				if fd.has("uid"):
 					e["uid"] = int(fd["uid"])
@@ -10163,6 +10443,7 @@ func load_save() -> void:
 			e["bleed_down_t"] = float(fd.get("bleed_down_t", 0.0))
 			e["street"] = bool(fd.get("street", false))
 			e["story_id"] = str(fd.get("story_id", e.get("story_id", "")))
+			e["quest_encounter"] = str(fd.get("quest_encounter", e.get("quest_encounter", "")))
 			e["counted_down"] = bool(fd.get("counted_down", bool(e["dead"])))
 			e["growth_def_gain"] = float(fd.get("growth_def_gain", 0.0))
 			e["growth_def_n"] = int(fd.get("growth_def_n", 0))
@@ -10217,6 +10498,7 @@ func load_save() -> void:
 		if bool(parsed.get("hero_dead", false)):
 			hero_e["dead"] = true # 存档时已战败: 读档直接诊所结算, 不免费逃费
 			respawn_hero()
+	sync_alley_npcs()
 	update_hero_prof()
 
 func reset_save() -> void:
@@ -10233,6 +10515,22 @@ func reset_save() -> void:
 	street_heat = 0.0
 	street_last_down_t = -9999.0
 	story_states = {}
+	encounter_results = {}
+	quest_battle = {}
+	for i in range(entities.size() - 1, -1, -1):
+		if str(entities[i].get("quest_encounter", "")) != "":
+			var qe: Dictionary = entities[i]
+			if is_instance_valid(qe.get("rig")):
+				for j in range(rigs.size() - 1, -1, -1):
+					if rigs[j]["rig"] == qe["rig"]:
+						rigs.remove_at(j)
+				(qe["rig"] as Rig).queue_free()
+			if is_instance_valid(qe.get("label")):
+				(qe["label"] as Label3D).queue_free()
+			if is_instance_valid(qe.get("bar")):
+				(qe["bar"] as Label3D).queue_free()
+			entities.remove_at(i)
+	sync_alley_npcs()
 	close_loot_panel()
 	if not hero_e.is_empty():
 		hero_e["maxhp"] = 240.0
@@ -10516,6 +10814,7 @@ var quest_test := false
 var growth_test := false
 var trade_test := false
 var loot_test := false
+var battle_test := false # P3-3 剧情战斗验收
 
 func item_def(id: String) -> Dictionary:
 	return ITEM_DEFS.get(id, {})
@@ -10914,7 +11213,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3
 
@@ -11459,8 +11758,7 @@ func loot_audit() -> void:
 	(spear["rig"] as Rig).position = Vector3.ZERO
 	claw["parked"] = false
 	claw["state"] = "idle"
-	story["parked"] = false
-	story["state"] = "idle"
+	# P3-3: story 尸体清理已释放模型(freed), 同会话读档不重建不复活
 	money = 1
 	var keep_loot_test := loot_test
 	loot_test = false
@@ -11474,7 +11772,8 @@ func loot_audit() -> void:
 	if money != money_snap: fails.append("save_money_dup %d/%d" % [money, money_snap])
 	if not bool(claw.get("parked", false)) or str(claw["state"]) != "gone":
 		fails.append("fled_revived_on_load")
-	if not bool(story.get("parked", false)) or str(story_states.get("test_foe3", "")) != "cleaned":
+	if not bool(story.get("parked", false)) or not bool(story.get("freed", false)) \
+			or str(story_states.get("test_foe3", "")) != "cleaned":
 		fails.append("story_revived_on_load")
 	# 街头补充: 世界时间到点从远街口走入新人(非尸体复活), 上限2, 热度拉长间隔
 	var n0 := entities.size()
@@ -14250,6 +14549,16 @@ func _process(delta: float) -> void:
 			open_dialogue(trig2)
 		elif hero_e["state"] == "idle":
 			pending_npc_trigger = ""
+	update_quest_battle() # P3-3 胜/撤自动判定 + 结果分支自动打开
+	# P3-3 武器店前广场争端提示: 靠近未解决时提醒点人物交谈(不自动打断)
+	alley_hint_cd = maxf(0.0, alley_hint_cd - delta)
+	if alley_hint_cd <= 0.0 and dlg != null and not dlg_open \
+			and quest_battle.is_empty() and not encounter_results.has("alley_brawl") \
+			and not dlg.flags.has("alley_resolved") \
+			and not dlg.flags.has("alley_skipped") \
+			and (hero_e["rig"] as Rig).position.distance_to(ALLEY_ARENA) < 7.0:
+		log_msg("武器店前有人争执，点他们可以介入，也可以绕开")
+		alley_hint_cd = 25.0
 	# v0.9 出口提示: 走到街口边缘小字提示, 不空气墙封死, 可原路返回
 	exit_hint_cd = maxf(0.0, exit_hint_cd - delta)
 	if exit_hint_cd <= 0.0:
@@ -14939,7 +15248,7 @@ const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
 	"npc:liquor": "酒水摊", "npc:supply": "補給摊", "npc:pawn": "當舖",
 	"npc:repair": "修理摊／義體維修", "npc:weapon": "武器店",
 	"npc:hotel": "旅館", "npc:bar": "酒吧", "npc:ling": "酒吧侧桌",
-	"npc:musician": "酒吧电子琴"}
+	"npc:musician": "酒吧电子琴", "region:alley_brawl": "武器店前广场"}
 const TRIGGER_SHOP := {"npc:doctor": "clinic", "npc:pawn": "pawn",
 	"npc:weapon": "weapon", "npc:hotel": "hotel", "npc:bar": "bar",
 	"npc:repair": "cyber", "npc:grocery": "grocery"}
@@ -14997,6 +15306,10 @@ func sync_story_objectives() -> void:
 		add_objective("errand_filter", "前往修理摊／義體維修取件", "npc:repair")
 	if not paid and dlg.flags.has("filter"):
 		add_objective("errand_return", "返回夜诊所结算差事", "npc:doctor")
+
+func dlg_result(encounter: String, outcome: String) -> bool:
+	# P3-3: 只认实际战斗记录的结果, 无记录/不匹配一律 false
+	return str(encounter_results.get(encounter, "")) == outcome
 
 func dlg_money() -> int:
 	return money
@@ -15291,7 +15604,13 @@ func dialogue_choose(choice: Dictionary) -> void:
 			"check", 1.0)
 	save_dirty = true
 	sync_story_objectives()
-	if str(res.get("cross", "")) != "":
+	if str(res.get("encounter", "")) != "":
+		# P3-3 选择开战: 关闭对话界面, 生成唯一任务敌人进入实际战斗
+		dlg_open = false
+		if dlg_panel:
+			dlg_panel.visible = false
+		start_quest_battle(str(res["encounter"]), str(res.get("to", "alley_fight")))
+	elif str(res.get("cross", "")) != "":
 		# 跨地点: 生成日志目标, 玩家自己走过去续接 (禁传送/远程对话)
 		var trig := str(res["cross"])
 		add_objective("go:" + trig + ":" + str(res.get("to", "")),
@@ -15310,6 +15629,7 @@ func dialogue_choose(choice: Dictionary) -> void:
 		var sid := dlg_open_shop_after
 		dlg_open_shop_after = ""
 		open_shop(sid)
+	sync_alley_npcs() # 绕行/调解/结果选完后争端 NPC 离场
 	refresh_hud()
 
 ## P3-1 验收: 两种走向/条件失败/检定失败/拒绝重谈/付费治疗/读档连续/尸体looted
@@ -15706,6 +16026,243 @@ func quest_audit() -> void:
 	print("QUEST_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" connected=", dlg.connected_count(), " money=", money,
 		" objectives=", objectives.size())
+	get_tree().quit()
+
+## P3-3 验收: 同一任务绕行/调解/胜/撤/败三实战路线, 分支自动触发,
+## 读档不复活不重复奖励, 普通尸体清理释放节点计数下降
+func _battle_reset() -> void:
+	reset_save()
+	dlg_open = false
+	if dlg_panel:
+		dlg_panel.visible = false
+	pending_interact = ""
+	pending_npc_trigger = ""
+	close_shop()
+	close_loot_panel()
+	base_time_scale = 5.0
+	Engine.time_scale = 5.0
+	unlock_audio()
+	for i in range(1, entities.size()):
+		var e: Dictionary = entities[i]
+		if bool(e.get("freed", false)):
+			continue
+		e["parked"] = true
+		e["aggro"] = false
+		e["target"] = null
+		e["state"] = "idle"
+		(e["rig"] as Rig).visible = false
+		(e["label"] as Label3D).visible = false
+		(e["bar"] as Label3D).visible = false
+	hero_e["maxhp"] = 240.0
+	hero_e["hp"] = 240.0
+	hero_e["dead"] = false
+	hero_e["bleed"] = false
+	hero_e["state"] = "idle"
+	hero_e["act"] = {}
+	hero_e["target"] = null
+	(hero_e["rig"] as Rig).position = Vector3(-21.0, 0, -6.2)
+	cam_pan = Vector3.ZERO
+	sync_alley_npcs()
+
+func _battle_wait(cond: Callable, max_frames: int) -> bool:
+	for _i in range(max_frames):
+		if cond.call():
+			return true
+		await get_tree().process_frame
+	return cond.call()
+
+func battle_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	# ---- 绕行: 真实点击走近交谈 -> 绕开, 无战斗无奖励 NPC离场 ----
+	_battle_reset()
+	if not await _quest_walk_talk(Vector3(-22.1, 0, -9.4)):
+		fails.append("bypass_no_open")
+	if dlg.current_id != "alley_incident":
+		fails.append("bypass_entry=" + dlg.current_id)
+	_dlg_pick("alley_incident.03")
+	if not dlg.flags.has("alley_skipped") or not quest_enemies().is_empty() \
+			or encounter_results.has("alley_brawl"):
+		fails.append("bypass_state")
+	for n in npcs:
+		if bool(n.get("alley", false)) and (n["rig"] as Rig).visible:
+			fails.append("bypass_npc_still_there")
+	# ---- 调解: 交谈检定成功 -> 和解, 关系一次性 ----
+	_battle_reset()
+	if not await _quest_walk_talk(Vector3(-22.1, 0, -9.4)):
+		fails.append("truce_no_open")
+	_dlg_pick("alley_incident.01")
+	dlg.rng.seed = 3
+	var probe := RandomNumberGenerator.new()
+	probe.seed = 3
+	var guard := 0
+	while probe.randi_range(1, 12) + 1 < 11 and guard < 50:
+		guard += 1
+	dlg.rng.seed = 3
+	for i in range(guard):
+		dlg.rng.randi_range(1, 12)
+	_dlg_pick("alley_talk.01")
+	if dlg.current_id != "alley_truce":
+		fails.append("truce_node=" + dlg.current_id)
+	_dlg_pick("alley_truce.01")
+	if not dlg.flags.has("alley_resolved") \
+			or int(dlg.relationships.get("market", 0)) != 1 \
+			or not quest_enemies().is_empty():
+		fails.append("truce_state")
+	# ---- 胜利: 真实战斗打倒两人 -> 自动胜分支(仅胜选项可见) ----
+	_battle_reset()
+	bag["w_katana"] = 1
+	equip["main"] = "w_katana"
+	switch_weapon("katana", true)
+	hero_e["maxhp"] = 400.0
+	hero_e["hp"] = 400.0
+	if not await _quest_walk_talk(Vector3(-22.1, 0, -9.4)):
+		fails.append("win_no_open")
+	_dlg_pick("alley_incident.02")
+	if dlg_open:
+		fails.append("win_dialogue_not_closed")
+	var foes := quest_enemies()
+	if foes.size() != 2:
+		fails.append("win_foes=%d" % foes.size())
+	else:
+		var sids := [str(foes[0]["story_id"]), str(foes[1]["story_id"])]
+		if sids[0] == sids[1] or bool(foes[0]["street"]) or bool(foes[1]["street"]):
+			fails.append("win_ids_street")
+	var won: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("alley_brawl", "")) == "win", 9000)
+	if not won:
+		fails.append("win_not_triggered hp=%s/%s" % [
+			str(foes[0]["hp"]) if foes.size() > 0 else "?",
+			str(foes[1]["hp"]) if foes.size() > 1 else "?"])
+	var branch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "alley_fight", 600)
+	if not branch:
+		fails.append("win_branch_not_open")
+	var wids := _quest_ids()
+	if wids != ["alley_fight.01"]:
+		fails.append("win_choices=" + ",".join(wids))
+	_dlg_pick("alley_fight.01")
+	if not dlg.flags.has("alley_resolved"):
+		fails.append("win_flag")
+	# 搜刮任务敌人随身财物 (真实搜刮栏)
+	var money_w := money
+	if foes.size() > 0 and is_downed(foes[0]):
+		open_loot_panel(foes[0])
+		loot_take_all()
+		close_loot_panel()
+	if money <= money_w:
+		fails.append("win_loot money=%d" % money)
+	# 读档: 不复活剧情敌人/不重复奖励/结果保留
+	save_game()
+	var money_saved := money
+	dlg = DialogueManager.new(self)
+	encounter_results = {}
+	var keep_b: bool = battle_test
+	battle_test = false
+	load_save()
+	battle_test = keep_b
+	if str(encounter_results.get("alley_brawl", "")) != "win":
+		fails.append("reload_result_lost")
+	if money != money_saved or not dlg.flags.has("alley_resolved"):
+		fails.append("reload_reward money=%d" % money)
+	for e in quest_enemies():
+		if not e["dead"] and not e.get("parked", false):
+			fails.append("reload_revived")
+	# ---- 撤退: 开战后真实走离广场 -> 自动撤分支 ----
+	_battle_reset()
+	if not await _quest_walk_talk(Vector3(-22.1, 0, -9.4)):
+		fails.append("retreat_no_open")
+	_dlg_pick("alley_incident.02")
+	await _battle_wait(func() -> bool: return quest_enemies().size() == 2, 300)
+	cmd_move(Vector3(2.0, 0, 4.0)) # 玩家点击撤离广场
+	var retreated: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("alley_brawl", "")) == "retreat", 9000)
+	if not retreated:
+		fails.append("retreat_not_triggered pos=%s" % str((hero_e["rig"] as Rig).position))
+	var rbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "alley_fight", 600)
+	if not rbranch:
+		fails.append("retreat_branch_not_open")
+	if _quest_ids() != ["alley_fight.02"]:
+		fails.append("retreat_choices=" + ",".join(_quest_ids()))
+	_dlg_pick("alley_fight.02")
+	if not dlg.flags.has("alley_skipped"):
+		fails.append("retreat_flag")
+	for e in quest_enemies():
+		if bool(e["aggro"]):
+			fails.append("retreat_still_aggro")
+	# ---- 战败: 真实被打倒 -> 诊所结算债务伤势保留 -> 自动败分支不卡死 ----
+	_battle_reset()
+	money = 10
+	wounds["torso"] = 40.0
+	if not await _quest_walk_talk(Vector3(-22.1, 0, -9.4)):
+		fails.append("loss_no_open")
+	_dlg_pick("alley_incident.02")
+	hero_e["hp"] = 26.0
+	hero_e["target"] = null
+	hero_e["manual_target"] = null
+	hero_e["state"] = "idle"
+	auto_suppress_t = 999.0 # 玩家不还手, 真实挨打倒地
+	var lost: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("alley_brawl", "")) == "loss", 9000)
+	if not lost:
+		fails.append("loss_not_triggered hp=%s" % str(hero_e["hp"]))
+	if medical_debt <= 0:
+		fails.append("loss_no_debt")
+	if float(wounds["torso"]) <= 0.0:
+		fails.append("loss_wounds_cleared")
+	if (hero_e["rig"] as Rig).position.distance_to(Vector3(6.8, 0, -2.6)) > 1.5:
+		fails.append("loss_not_clinic")
+	var lbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "alley_fight", 600)
+	if not lbranch:
+		fails.append("loss_branch_not_open")
+	if _quest_ids() != ["alley_fight.03"]:
+		fails.append("loss_choices=" + ",".join(_quest_ids()))
+	_dlg_pick("alley_fight.03") # 跨地点续接诊所, 生成目标不传送
+	if dlg.pending_node != "defeat_clinic":
+		fails.append("loss_pending=" + dlg.pending_node)
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("loss_clinic_no_open")
+	if dlg.current_id != "defeat_clinic":
+		fails.append("loss_clinic_node=" + dlg.current_id)
+	_dlg_pick("defeat_clinic.01")
+	_dlg_pick("defeat_cost.01")
+	if dlg_open:
+		fails.append("loss_not_end")
+	# 不卡死: 之后仍可正常与诊所交谈
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("loss_softlock")
+	else:
+		close_dialogue()
+	# ---- 普通尸体清理释放节点: 计数下降 + 存档不复活 ----
+	_battle_reset()
+	var street_corpse: Dictionary = entities[1]
+	street_corpse["parked"] = false
+	street_corpse["dead"] = true
+	street_corpse["down_state"] = "dead"
+	street_corpse["state"] = "dead"
+	street_corpse["corpse_t"] = 901.0
+	(street_corpse["rig"] as Rig).visible = true
+	var nodes_before := count_scene_nodes(self)
+	update_down(street_corpse, 0.1) # 硬上限到时清理
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var nodes_after := count_scene_nodes(self)
+	if not bool(street_corpse.get("freed", false)) or nodes_after >= nodes_before - 20:
+		fails.append("cleanup_nodes %d->%d" % [nodes_before, nodes_after])
+	save_game()
+	var sf := FileAccess.open(save_path, FileAccess.READ)
+	var saved: Variant = JSON.parse_string(sf.get_as_text()) if sf else {}
+	if sf:
+		sf.close()
+	for fd in (saved.get("enemies", []) if saved is Dictionary else []):
+		if int(fd.get("uid", -1)) == int(street_corpse["uid"]):
+			fails.append("cleanup_in_save")
+	print("BATTLE_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" connected=", dlg.connected_count(), " nodes=", nodes_before, "->", nodes_after,
+		" debt=", medical_debt)
 	get_tree().quit()
 
 func _dlg_pick(choice_id: String) -> void:

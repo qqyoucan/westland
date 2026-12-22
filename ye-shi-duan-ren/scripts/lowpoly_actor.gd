@@ -44,25 +44,32 @@ var hip_cover_m: MeshInstance3D # 裤装髋盖: 腹部前移时盖住双腿上�
 var waist_bridge_m: MeshInstance3D # 腰腹桥: 连接骨盆与腹部, 前倾不露缝
 var jacket_parts: Array[MeshInstance3D] = [] # 主角夹克: 领/拉链/口袋/肩盖/袖口/靴筒
 var is_hero := false
+var detailed := false # 主角样板级比例/哑光材质 (主角+路人/NPC)
+var civ_parts: Array[MeshInstance3D] = [] # 路人夹克件: 立领/胸袋/袖口
+static var _mat_cache := {} # 材质共享缓存: 同色同参共用
 var parts: Array = []
 
 func _mat(c: Color, metallic := 0.0, emis := 0.0) -> StandardMaterial3D:
+	var key := "%s|%.2f|%.2f|%s" % [c.to_html(), metallic, emis, detailed]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = c
 	m.metallic = metallic
-	if is_hero and metallic < 0.5: # 主角样板: 布料哑光, 去塑料反光
+	if detailed and metallic < 0.5: # 样板级: 布料哑光, 去塑料反光
 		m.roughness = 0.90
 		m.metallic_specular = 0.22
 	else:
 		m.roughness = 0.30 if metallic > 0.0 else 0.56
 		m.metallic_specular = 0.90
 	m.rim_enabled = true
-	m.rim = 0.40 if is_hero else 0.62 # 主角 rim 克制, 保留环境光染色
+	m.rim = 0.40 if detailed else 0.62 # rim 克制, 保留环境光染色
 	m.rim_tint = 0.75
 	if emis > 0.0:
 		m.emission_enabled = true
 		m.emission = c
 		m.emission_energy_multiplier = emis
+	_mat_cache[key] = m
 	return m
 
 func _add(n: MeshInstance3D) -> MeshInstance3D:
@@ -172,6 +179,8 @@ func make_actor(c: Dictionary) -> void:
 	bulk = float(c.get("bulk", 1.0))
 	var style := str(c.get("style", ""))
 	is_hero = style == "hero"
+	detailed = is_hero or style in ["vendor", "woman", "oldman",
+		"civilian_m", "civilian_m2", "civilian_f"]
 	var armor := _mat(c.get("armor", Color("#5d7a71")))
 	var edge := _mat(c.get("edge", Color("#afb4a9")), 0.55)
 	var dark := _mat(c.get("dark", Color("#303b3c")))
@@ -187,6 +196,10 @@ func make_actor(c: Dictionary) -> void:
 	abdomen_m = _sph(Vector3(.27 * b, .30, .20), cloth)
 	pelvis_m = _sph(Vector3(.31 * b, .24, .23), cloth)
 	hip_cover_m = _cone(0.70, 1.0, cloth) # 短裤/裤腰筒盖髋关节
+	if detailed and not is_hero:
+		torso_m.mesh.material = cloth # 内搭, 夹克色在袖/领/口袋, 不像制服甲
+		pelvis_m.mesh.material = _mat(c.get("pants", (c.get("cloth", Color("#39423f")) as Color).darkened(0.35)))
+		hip_cover_m.mesh.material = pelvis_m.mesh.material
 	waist_bridge_m = _sph(Vector3(.30 * b, .30, .22), cloth)
 	belt_m = _cone(1.0, 1.04, dark)
 	belt_m.scale = Vector3(.32 * b, .075, .24)
@@ -202,8 +215,10 @@ func make_actor(c: Dictionary) -> void:
 		_mat(Color("#00e63c"), 0.2, 1.8) if is_hero else accent)
 	# 头部两侧耳朵部件全部删除(Hao: 若两边是耳朵的话, 删除), 全员
 	# 肢体锥形段: 大腿粗->膝细, 小腿肌腹->踝细; 上臂粗->肘细, 前臂->腕细
-	var sleeve: Material = skin if style == "claw" else (armor if style == "security" else cloth)
-	var leg_mat: Material = cloth
+	var sleeve: Material = skin if style == "claw" else (armor if style in ["security", "vendor", "woman", "oldman", "civilian_m", "civilian_m2", "civilian_f"] else cloth)
+	var pants := _mat(c.get("pants", (c.get("cloth", Color("#39423f")) as Color).darkened(0.35)))
+	var shoes := _mat(c.get("shoes", c.get("dark", Color("#303b3c"))))
+	var leg_mat: Material = pants if detailed and not is_hero else cloth
 	var seg_mats := [leg_mat, leg_mat, leg_mat, leg_mat, sleeve, sleeve, sleeve, sleeve]
 	# [top_d, bot_d] top=+Y端=远端关节方向 (limb a->b, +Y 朝 b)
 	var tapers := [[0.62, 1.0], [0.52, 0.86], [0.62, 1.0], [0.52, 0.86],
@@ -233,8 +248,8 @@ func make_actor(c: Dictionary) -> void:
 		fingers.append(fset[0])
 	# 靴子: 脚椭球+鞋头+鞋底
 	for i in range(2):
-		boots.append(_sph(Vector3(.115, .095, .26), dark))
-		toes.append(_sph(Vector3(.105, .07, .12), dark))
+		boots.append(_sph(Vector3(.115, .095, .26), shoes))
+		toes.append(_sph(Vector3(.105, .07, .12), shoes))
 	# 发型/头型按 style 区分
 	match style:
 		"hero": # 乱发: 多束锥发斜插 + 后发片
@@ -269,6 +284,15 @@ func make_actor(c: Dictionary) -> void:
 			var cap_top := _sph(Vector3(.20, .13, .21), hair)
 			cap_top.set_meta("hair_i", 20)
 			hair_parts.append(cap_top)
+		"civilian_m": # 短发: 发盖+后发垂颈
+			crest_m = _sph(Vector3(.20, .16, .10), hair)
+			crest2_m = _sph(Vector3(.205, .09, .215), hair)
+		"civilian_m2": # 板寸+短须
+			crest_m = _sph(Vector3(.20, .07, .21), hair)
+			crest2_m = _sph(Vector3(.15, .09, .06), hair)
+		"civilian_f": # 长发垂背
+			crest_m = _cap(0.095, 0.52, hair)
+			crest2_m = _sph(Vector3(.205, .12, .215), hair)
 		"oldman": # 宽檐帽+白发
 			var grey := _mat(Color("#b8b4ac"))
 			crest_m = _disc(0.185, 0.02, cloth)
@@ -320,6 +344,12 @@ func make_actor(c: Dictionary) -> void:
 		var glow := _mat(Color("#59e6dc"), 0.3, 1.6)
 		for k in range(5):
 			cyber_rings.append(_disc(0.062, 0.028, glow if k == 2 else chrome))
+	if detailed and not is_hero: # 路人夹克连续剪影: 立领+双胸袋+双袖口
+		civ_parts.append(_cone(0.82, 1.05, armor))
+		civ_parts.append(_sph(Vector3(.11, .09, .035), armor))
+		civ_parts.append(_sph(Vector3(.11, .09, .035), armor))
+		civ_parts.append(_disc(0.062, 0.07, armor))
+		civ_parts.append(_disc(0.062, 0.07, armor))
 	if is_hero: # 夹克连续轮廓件: 立领/拉链/胸袋/肩盖/袖口/靴筒/腰带扣
 		var collar := _cone(0.82, 1.05, cloth); jacket_parts.append(collar) # 0 立领
 		var zipper := _sph(Vector3(.045, .46, .03), dark)
@@ -341,7 +371,7 @@ func make_actor(c: Dictionary) -> void:
 ## 锥形段拉伸对齐两关节: a=近端(粗) b=远端(细), w=近端直径
 func limb(n: MeshInstance3D, a: Vector3, b: Vector3, w: float, d: float, ext_override := -1.0) -> void:
 	var dir := (b - a).normalized() if a.distance_to(b) > .001 else Vector3.DOWN
-	var ext := ext_override if ext_override >= 0.0 else (.085 if is_hero else .055) # 袖管/裤管盖过关节, 进攻前倾不露关节球
+	var ext := ext_override if ext_override >= 0.0 else (.085 if detailed else .055) # 袖管/裤管盖过关节, 进攻前倾不露关节球
 	var a2 := a - dir * ext
 	var b2 := b + dir * ext
 	n.position = (a2 + b2) * .5
@@ -353,7 +383,7 @@ func _bulge(i: int, a: Vector3, b: Vector3, w: float, at: float, hfrac := 0.55) 
 	var dir := (b - a).normalized() if a.distance_to(b) > .001 else Vector3.DOWN
 	var n := bulges[i]
 	n.position = a.lerp(b, at)
-	var ww := w * (0.80 if is_hero else 0.90) * muscle
+	var ww := w * (0.80 if detailed else 0.90) * muscle
 	n.scale = Vector3(ww, a.distance_to(b) * hfrac, ww)
 	n.quaternion = Quaternion(Vector3.UP, dir)
 
@@ -371,8 +401,8 @@ func ik_two(start: Vector3, target: Vector3, l1: float, l2: float, pole: Vector3
 
 func apply_arm(i: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3, direction: Vector3, holding: bool) -> void:
 	var muscle := float(get_meta("muscle", 1.0))
-	var uw := (.158 if is_hero else .125) * (0.78 + 0.22 * bulk) * muscle # 主角上臂加粗(夹克袖)
-	var fw := (.126 if is_hero else .098) * muscle
+	var uw := (.158 if detailed else .125) * (0.78 + 0.22 * bulk) * muscle # 主角上臂加粗(夹克袖)
+	var fw := (.126 if detailed else .098) * muscle
 	limb(segments[4 + i * 2], shoulder, elbow, uw, uw)
 	limb(segments[5 + i * 2], elbow, wrist, fw, fw)
 	_bulge(4 + i * 2, shoulder, elbow, uw, 0.38)
@@ -393,13 +423,13 @@ func apply_arm(i: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3, direct
 		var cap := shoulder_caps[i]
 		cap.position = shoulder + arm_dir * .015
 		cap.quaternion = Quaternion(Vector3.UP, arm_dir)
-		var cap_d := uw * 1.34
-		cap.scale = Vector3(cap_d, .26 if is_hero else .23, cap_d)
+		var cap_d := uw * (1.12 if detailed and not is_hero else 1.34)
+		cap.scale = Vector3(cap_d, .20 if detailed and not is_hero else (.26 if detailed else .23), cap_d)
 	var hb := Basis.looking_at(direction.normalized(), Vector3.UP, true) \
 		if direction.length() > .001 and absf(direction.normalized().dot(Vector3.UP)) < 0.95 else Basis.IDENTITY
 	hands[i].position = wrist
 	hands[i].basis = hb
-	hands[i].scale = Vector3(.10, .13, .062) if is_hero else Vector3(.088, .115, .05)
+	hands[i].scale = Vector3(.10, .13, .062) if detailed else Vector3(.088, .115, .05)
 	# 指节: 持械时四指绕握柄轴(-Z=刃向)包握, 空手自然微蜷
 	var fset: Array = finger_sets[i]
 	for fi in range(4):
@@ -454,27 +484,27 @@ func pose_actor(f: Node3D) -> void:
 	# 骨盆+裙片+腰带竖直不动, 与躯干脱节呈后仰
 	var te := torso_basis.get_euler()
 	pelvis_m.basis = Basis.from_euler(Vector3(te.x * .45, te.y * .45, te.z * .45))
-	pelvis_m.scale = Vector3((.38 if is_hero else .33) * (0.78 + 0.22 * bulk), .30 if is_hero else .27, .27 if is_hero else .24)
+	pelvis_m.scale = Vector3((.38 if detailed else .33) * (0.78 + 0.22 * bulk), .30 if detailed else .27, .27 if detailed else .24)
 	belt_m.position = hip + pelvis_m.basis * Vector3(0, .085, 0)
 	belt_m.basis = pelvis_m.basis
-	belt_m.scale = Vector3((.375 if is_hero else .32) * (0.78 + 0.22 * bulk), .085 if is_hero else .075, .27 if is_hero else .24)
+	belt_m.scale = Vector3((.375 if detailed else .32) * (0.78 + 0.22 * bulk), .085 if detailed else .075, .27 if detailed else .24)
 	abdomen_m.position = hip.lerp(chest_pos, .46)
 	abdomen_m.basis = torso_basis
-	abdomen_m.scale = Vector3((.35 if is_hero else .29) * (0.78 + 0.22 * bulk), .40 if is_hero else .35, .25 if is_hero else .21)
+	abdomen_m.scale = Vector3((.35 if detailed else .29) * (0.78 + 0.22 * bulk), .40 if detailed else .35, .25 if detailed else .21)
 	# 腰腹桥+髋盖: 腹部前移时骨盆到大腿上端全程有裤装覆盖, 无关节露出
 	waist_bridge_m.position = hip.lerp(chest_pos, .20) + Vector3(0, -.02, 0)
 	waist_bridge_m.basis = Basis(Quaternion(pelvis_m.basis.orthonormalized()).slerp(Quaternion(torso_basis.orthonormalized()), .5))
-	waist_bridge_m.scale = Vector3((.36 if is_hero else .31) * (0.78 + 0.22 * bulk), .32, .26 if is_hero else .23)
+	waist_bridge_m.scale = Vector3((.36 if detailed else .31) * (0.78 + 0.22 * bulk), .32, .26 if detailed else .23)
 	hip_cover_m.position = hip + pelvis_m.basis * Vector3(0, -.15, 0)
 	hip_cover_m.basis = pelvis_m.basis
-	hip_cover_m.scale = Vector3((.44 if is_hero else .39) * (0.78 + 0.22 * bulk), .30, .35 if is_hero else .31)
+	hip_cover_m.scale = Vector3((.44 if detailed else .39) * (0.78 + 0.22 * bulk), .30, .35 if detailed else .31)
 	torso_m.position = chest_pos
 	torso_m.basis = torso_basis
-	torso_m.scale = Vector3((.465 if is_hero else .37) * (0.78 + 0.22 * bulk), .39 if is_hero else .37, .285 if is_hero else .25) # 主角肩加宽, 胸椭球压扁顶不埋头
+	torso_m.scale = Vector3((.465 if detailed else .37) * (0.78 + 0.22 * bulk), .39 if detailed else .37, .285 if detailed else .25) # 主角肩加宽, 胸椭球压扁顶不埋头
 	chest_m.position = chest_pos + torso_basis * Vector3(0, .05, .105)
 	chest_m.basis = torso_basis
-	chest_m.scale = Vector3((.36 if is_hero else .29) * (0.78 + 0.22 * bulk), .30 if is_hero else .21, .07 if is_hero else .065)
-	chest_m.visible = not is_hero # 主角胸椭球+胸甲片叠成胸前圆饼(Hao问), 删之留夹克门襟/胸袋
+	chest_m.scale = Vector3((.36 if detailed else .29) * (0.78 + 0.22 * bulk), .30 if detailed else .21, .07 if detailed else .065)
+	chest_m.visible = not detailed # 主角胸椭球+胸甲片叠成胸前圆饼(Hao问), 删之留夹克门襟/胸袋
 	# 脖子按真实端点连接胸顶与下颌底 (Hao: 头部透明颈部暴露):
 	# 旧版固定长0.27等径柱+无斜方肌, 侧后看整根颈柱悬在头与衣领间。
 	# 现轴线对齐两端点、长度=端距+两端重叠藏入头/肩颈承托, 只露
@@ -485,14 +515,14 @@ func pose_actor(f: Node3D) -> void:
 	neck_m.position = chest_top.lerp(jaw_under, .5)
 	neck_m.quaternion = Quaternion(Vector3.UP, neck_dir.normalized()) \
 		if neck_dir.length() > .001 else Quaternion.IDENTITY
-	var neck_d := .122 if is_hero else .112
+	var neck_d := .122 if detailed else .112
 	neck_m.scale = Vector3(neck_d, neck_dir.length() + .12, neck_d * .94)
 	neck_yoke_m.position = chest_pos + torso_basis * Vector3(0, .108, -.02) # 顶在颏下留前颈, 不埋下巴
 	neck_yoke_m.basis = torso_basis
-	neck_yoke_m.scale = Vector3((.40 if is_hero else .36) * (0.78 + 0.22 * bulk), .17, .27)
+	neck_yoke_m.scale = Vector3((.40 if detailed else .36) * (0.78 + 0.22 * bulk), .17, .27)
 	head_m.position = head_pos
 	head_m.basis = head_basis
-	head_m.scale = Vector3.ONE if is_hero else Vector3(1.06, 1.09, 1.07) # 网格为米制主角尺寸, 非主角略放大
+	head_m.scale = Vector3.ONE if detailed else Vector3(1.06, 1.09, 1.07) # 网格为米制主角尺寸, 非主角略放大
 	nose_m.position = head_pos + head_basis * Vector3(0, -.015, .105)
 	nose_m.basis = head_basis
 	nose_m.scale = Vector3(.035, .055, .045)
@@ -573,6 +603,27 @@ func pose_actor(f: Node3D) -> void:
 				if crest2_m:
 					crest2_m.position = head_pos + head_basis * Vector3(0, -.14, -.115)
 					crest2_m.basis = head_basis * Basis.from_euler(Vector3(0.12, 0, 0))
+			"civilian_m":
+				crest_m.position = head_pos + head_basis * Vector3(0, .005, -.070)
+				crest_m.scale = Vector3(.215, .26, .115)
+				if crest2_m:
+					crest2_m.position = head_pos + head_basis * Vector3(0, .10, -.01)
+					crest2_m.basis = head_basis
+					crest2_m.scale = Vector3(.215, .10, .215)
+			"civilian_m2":
+				crest_m.position = head_pos + head_basis * Vector3(0, .085, -.01)
+				crest_m.scale = Vector3(.21, .09, .22)
+				if crest2_m:
+					crest2_m.position = head_pos + head_basis * Vector3(0, -.115, .075)
+					crest2_m.basis = head_basis
+					crest2_m.scale = Vector3(.15, .10, .06)
+			"civilian_f":
+				crest_m.position = head_pos + head_basis * Vector3(0, -.16, -.115)
+				crest_m.basis = head_basis * Basis.from_euler(Vector3(0.10, 0, 0))
+				if crest2_m:
+					crest2_m.position = head_pos + head_basis * Vector3(0, .09, -.01)
+					crest2_m.basis = head_basis
+					crest2_m.scale = Vector3(.215, .12, .215)
 			"oldman":
 				crest_m.position = head_pos + head_basis * Vector3(0, .095, 0)
 				crest_m.basis = head_basis
@@ -656,8 +707,8 @@ func pose_actor(f: Node3D) -> void:
 		var h := _lp(inv, legs[i][0])
 		var knee := _lp(inv, legs[i][1])
 		var ankle := _lp(inv, legs[i][2])
-		var tw := (.218 if is_hero else .185) * (0.78 + 0.22 * bulk) * muscle # 主角大腿加粗(长裤)
-		var sw := (.168 if is_hero else .14) * muscle
+		var tw := (.218 if detailed else .185) * (0.78 + 0.22 * bulk) * muscle # 主角大腿加粗(长裤)
+		var sw := (.168 if detailed else .14) * muscle
 		# 腿段过膝延伸缩短(Hao: 站立小腿上端穿模): 旧延伸0.085使小腿
 		# 筒上口穿出大腿前侧/大腿筒下口穿出小腿, 膝部横带穿模
 		limb(segments[i * 2], h, knee, tw, tw, .045)
@@ -669,17 +720,17 @@ func pose_actor(f: Node3D) -> void:
 		joints[i * 6 + 5].position = ankle
 		# 髋膝踝压扁藏进裤管/靴筒 (全员, 髋球加大填满裤筒上口;
 		# 膝球直径小于大腿筒膝端/小腿筒上口, 不再横带凸出穿模)
-		joints[i * 6 + 3].scale = Vector3(.23, .19, .22) if is_hero else Vector3(.20, .17, .19)
-		joints[i * 6 + 4].scale = Vector3(.13, .115, .13) if is_hero else Vector3(.12, .105, .12)
+		joints[i * 6 + 3].scale = Vector3(.23, .19, .22) if detailed else Vector3(.20, .17, .19)
+		joints[i * 6 + 4].scale = Vector3(.13, .115, .13) if detailed else Vector3(.12, .105, .12)
 		joints[i * 6 + 5].scale = Vector3(.11, .10, .11)
 		var foot_basis := _lb(inv, legs[i][2])
 		var boot := ankle + foot_basis * Vector3(0, -.035, .045)
 		boots[i].position = boot
 		boots[i].basis = foot_basis
-		boots[i].scale = Vector3(.145, .125, .33) if is_hero else Vector3(.13, .11, .30)
+		boots[i].scale = Vector3(.145, .125, .33) if detailed else Vector3(.13, .11, .30)
 		toes[i].position = boot + foot_basis * Vector3(0, -.015, .13)
 		toes[i].basis = foot_basis
-		toes[i].scale = Vector3(.135, .09, .15) if is_hero else Vector3(.12, .08, .14)
+		toes[i].scale = Vector3(.135, .09, .15) if detailed else Vector3(.12, .08, .14)
 		for p in plate_parts:
 			if p.has_meta("thigh") and int(p.get_meta("thigh")) == i:
 				var mid := h.lerp(knee, 0.42)
@@ -727,3 +778,20 @@ func pose_actor(f: Node3D) -> void:
 			shaft.position = knee2.lerp(ank2, 0.82)
 			var ax3 := (ank2 - knee2).normalized() if ank2.distance_to(knee2) > .001 else Vector3.DOWN
 			shaft.quaternion = Quaternion(Vector3.UP, ax3)
+	if civ_parts.size() >= 5: # 路人夹克件定位
+		civ_parts[0].position = chest_pos + torso_basis * Vector3(0, .15, -.01)
+		civ_parts[0].basis = torso_basis
+		civ_parts[0].scale = Vector3(.24, .09, .22)
+		civ_parts[1].position = chest_pos + torso_basis * Vector3(-.115, .02, .135)
+		civ_parts[1].basis = torso_basis
+		civ_parts[1].scale = Vector3(.11, .09, .035)
+		civ_parts[2].position = chest_pos + torso_basis * Vector3(.115, .02, .135)
+		civ_parts[2].basis = torso_basis
+		civ_parts[2].scale = Vector3(.11, .09, .035)
+		for i3 in range(2):
+			var el3 := _lp(inv, arms[i3][1])
+			var wr3 := _lp(inv, arms[i3][2])
+			var cuff3 := civ_parts[3 + i3]
+			cuff3.position = el3.lerp(wr3, 0.88)
+			var ax4 := (wr3 - el3).normalized() if wr3.distance_to(el3) > .001 else Vector3.DOWN
+			cuff3.quaternion = Quaternion(Vector3.UP, ax4)

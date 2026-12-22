@@ -11,9 +11,12 @@ const BASE := "res://narrative/chapter_01/"
 const FILES := ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
 	"06_factions", "07_exploration", "08_street_events", "09_resolution"]
 # P3-2 已接子集: 诊所/集市摊位/商铺/旅館/酒吧非战斗非招募节点。
-# 未接: 势力/探索/街头事件/结算/护送/招募/手推车战斗链 (选项禁用不泄露)
+# P3-3 追加: alley_ 武器店前广场争端战斗任务 + defeat_ 战败诊所续接。
+# 未接: 势力/探索/其余街头事件/结算/护送/招募/其余战斗模板 (选项禁用不泄露)
 const CONNECTED_PREFIXES := ["clinic_", "market_", "stall_", "pawn_", "repair_",
-	"weapon_", "hotel_", "bar_", "ling_", "musician_"]
+	"weapon_", "hotel_", "bar_", "ling_", "musician_", "alley_", "defeat_"]
+# P3-3 已接入的战斗模板 (其余 encounter 选项仍禁用未开放, 不伪造结果)
+const CONNECTED_ENCOUNTERS := ["alley_brawl"]
 const CONNECTED_EXCLUDE := ["bar_recruit", "musician_recruit", "musician_join",
 	"escort_brief", "salvage_brief"]
 # 节点归属 NPC trigger (跨地点判定: 目标归属 != 当前会话 NPC 即跨地点)
@@ -25,6 +28,7 @@ const OWNER_RULES := [
 	["pawn_", "npc:pawn"], ["repair_", "npc:repair"],
 	["weapon_", "npc:weapon"], ["hotel_", "npc:hotel"],
 	["ling_", "npc:ling"], ["musician_", "npc:musician"],
+	["alley_", "region:alley_brawl"], ["defeat_", "npc:doctor"],
 	["bar_", "npc:bar"]]
 # 可重复执行的白名单动作 (交易/治疗/饮食类, README: 显式可重做)
 const REPEATABLE_ACTIONS := ["clinic_heal", "clinic_credit", "pay_clinic_debt",
@@ -134,7 +138,12 @@ func eval_condition(cond: String) -> bool:
 	if cond.begins_with("can:"):
 		return host != null and host.dlg_can(cond.trim_prefix("can:"))
 	if cond.begins_with("result:"):
-		return false # 战斗结果入口本轮未接, 不伪造
+		# P3-3: result:<encounter>:<win|retreat|loss> 只认 host 记录的
+		# 实际战斗结果, 玩家不能点选结果 (不匹配的分支直接隐藏)
+		var parts := cond.split(":")
+		if parts.size() == 3 and host != null and host.has_method("dlg_result"):
+			return host.dlg_result(parts[1], parts[2])
+		return false
 	return false
 
 func conditions_met(choice: Dictionary) -> bool:
@@ -158,7 +167,8 @@ func choice_state(choice: Dictionary) -> Dictionary:
 			if not (act in REPEATABLE_ACTIONS):
 				return {"visible": true, "enabled": false, "reason": "（未开放）"}
 		if es.begins_with("encounter:"):
-			return {"visible": true, "enabled": false, "reason": "（未开放）"}
+			if not (es.trim_prefix("encounter:") in CONNECTED_ENCOUNTERS):
+				return {"visible": true, "enabled": false, "reason": "（未开放）"}
 	if choice.has("check"):
 		var cid := str(choice.get("id", ""))
 		var rec: Dictionary = checked_choices.get(cid, {})
@@ -343,6 +353,17 @@ func choose(choice: Dictionary) -> Dictionary:
 				relationships[npc] = clampi(
 					int(relationships.get(npc, 0)) + int(parts[2]), -10, 10)
 	applied_choices[cid] = true
+	# P3-3 开战: encounter 效果不进结果节点, 交 host 关对话生成任务敌人;
+	# 结果节点 (to) 由实际战斗胜/撤/败自动触发时再打开
+	for e2 in choice.get("effects", []):
+		var es2 := str(e2)
+		if es2.begins_with("encounter:"):
+			current_id = ""
+			current_trigger = ""
+			pending_node = ""
+			pending_trigger = ""
+			return {"ok": true, "to": to, "check": {},
+				"encounter": es2.trim_prefix("encounter:")}
 	if to == "END":
 		current_id = ""
 		current_trigger = ""

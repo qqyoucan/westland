@@ -439,3 +439,42 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   hud/event/survival/dialogue/quest/death/retarget/exit/map/v05/v08/
   switch/weapon PASS。截图 export/shots-b-loot/。未托管未推仓库,
   P3-3未开始。仓库仍缺47张PNG+.import与新字体, clone不能完整还原。
+
+## P3-3 剧情驱动实际战斗 + 路人皮肤升级 (未托管未推仓库, 待 Hao 验收)
+- 接入一个初期单人战斗任务 alley_brawl (武器店前广场, 模板两名争端
+  成年人弱护甲非致命分隔): 两名 NPC 真实地点引出, 点人物走近交谈;
+  交谈调解(检定)/直接开战/绕行离开均原文分支不重写。开战关对话,
+  NPC 原位生成唯一任务敌人 alley_brawl:a/b (story_id 持久, street=false
+  不参与街头补充), 现有战斗/成长/伤病/昏迷死亡尸体搜刮全接。
+- 胜/撤/败由实际战斗自动触发原文结果分支 (result: 条件只认
+  encounter_results 实际记录, 结果节点只显示对应一项, 不能点选结果):
+  两人昏迷/重伤/死亡/逃离=胜; 玩家脱离广场18m=撤(对方停手离场);
+  玩家倒地诊所结算=败(医疗债务/伤势保留, 续接诊所对话不卡死)。
+  点地面移动指令未到达前自动对峙不抢回, 撤退真实可执行。
+- 任务敌人状态/结果/一次性奖励持久化, 读档不复活不重复发; 进行中
+  战斗与待选结果分支进存档。普通/剧情尸体清理真正释放模型节点
+  (rig/名牌/血条 queue_free, 只留轻量状态), 普通清理尸体不入存档,
+  节点数验证 4607->4304。
+- 路人皮肤升级: 路人/店员/剧情 NPC 升主角样板级比例与哑光材质
+  (去塑料感/立方感, 关节袖筒裤管覆盖, 头颈连续衔接), 夹克立领/
+  胸袋/袖口+内搭/长裤/鞋分色, 10套配色发型肤色组合(短发/板寸短须/
+  长发/发髻/软帽围裙/宽檐帽), 店员围裙制服色保留。路人数量不变,
+  材质共享缓存同色共用, 每人仅+5夹克件。
+- 验证 --battletest PASS (绕行/调解/胜/撤/败三实战路线+分支自动+
+  搜刮+读档+节点释放) + 全回归 font/bag/menu/hud/event/survival/
+  dialogue/quest/trade/growth/loot/death/retarget/exit/map/v08/switch/
+  weapon PASS (独立存档)。截图 export/shots-p3-3/ (对话打码)。
+- 包 export/hosting-p3-3/ PCK 16468300 字节 SHA256
+  3772f35201bd6ef11c94381847cc21743b0c59148bb12228dee3dafbc75ad975,
+  base64四分片[5489432,5489432,5489432,5489440]切点对齐4解码逐字节
+  一致, 本地HTTP200。未托管未推仓库, 真机帧率/触屏/出声未测,
+  仍26招子集非48全量。
+
+## 仓库同步 (2026-12-22, Hao 验收通过 P3-3+路人皮肤, 托管, 文本+图片)
+- 文本同步: scripts/main.gd/dialogue_manager.gd/lowpoly_actor.gd/README
+  及 47 张 PNG 对应 .import (含 cc0_asphalt.jpg.import 更新)。
+- 图片同步: 此前未传的 47 张 PNG 全部补齐 (assets/nightmarket/ 45 张
+  decals/signs/tex + assets/tex/cc0_asphalt_normal.png/cc0_asphalt_rough.png),
+  字体 assets/font_sc.otf 更新为 4059 字子集版 (1,895,408 字节)。
+  音频 63 个 ogg 此前已在仓库, 本次核对无缺失。单文件均 <=25MB。
+- 同步后 clone 可完整还原 (narrative chapter_01 此前已在仓库)。
