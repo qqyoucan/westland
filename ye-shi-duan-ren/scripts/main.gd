@@ -1,5 +1,5 @@
 extends Node3D
-## 《夜市断刃》v0.9-3d: 开放式街区寻路(碰撞网格A*+环路+双出口+前景淡化) / v0.8: 包扎打断复位/模型随骨骼(去后仰)/格挡模型到位/仇恨自动对峙反击 (v0.7 扩图等保留)
+## 《夜市断刃》v0.10-3d 灰盒: 70x45m宽街重布(主街7m/支路4.5-5m/三处10m+空地/全前景淡化/3对3) / v0.9寻路环路双出口 / v0.8包扎骨骼格挡仇恨
 ## v0.7-3d: 扩图(环形街区/武器店當舖旅館酒吧義體維修/废墟院落/前景屋顶)
 ## + 乱码根修(字体子集补全) + 动作惯性立回 + 音效根修(2D池) + 血量重做 + 静态合批。
 ## 招牌繁体霓虹字, HUD/菜单/漂浮字简体。
@@ -50,6 +50,19 @@ var v09_log: Array = []
 var v09_route_i := 0
 var v09_mark := {}
 var demo09 := false
+var v10_test := false
+var v10_step := 0
+var v10_t := 0.0
+var v10_log: Array = []
+var v10_leg := 0
+var v10_mark := {}
+var demo10 := false
+var demo10_step := 0
+var demo10_t := 0.0
+var demo3v3 := false
+var demo3v3_t := 0.0
+var demo3v3_step := 0
+var team3_active := false
 var demo09_step := 0
 var demo09_t := 0.0
 var v08_step := 0
@@ -814,9 +827,10 @@ func neon_vertical(pos: Vector3, rot_y: float, text: String, c: Color,
 ## 夜诊所门面 + 门前路面 (art3: 只做这一角)
 ## 门面做店面凸窗进深: 半透脏橱窗后隐约货架/诊疗椅/半拉帘/时钟,
 ## 门凹进门框带半开卷帘; 门前大砖整片换破沥青 (不规则破损边缘) + 窄路沿。
-func build_clinic() -> void:
+func build_clinic(pos := Vector3(6.4, 0, -6.9), rot_y := 0.0) -> Node3D:
 	var c := Node3D.new()
-	c.position = Vector3(6.4, 0, -6.9)
+	c.position = pos
+	c.rotation.y = rot_y
 	add_child(c)
 	# ---- 门前路面: 破沥青整片替换大砖 (底层网格消失, 边缘破损过渡) ----
 	var asph := M(Color(1.14, 1.03, 0.86), 0.97, 0.0, Color(0, 0, 0), 0.0,
@@ -964,6 +978,7 @@ func build_clinic() -> void:
 	omni(c, Vector3(0, 2.4, 1.5), Color(0.45, 0.95, 0.88), 1.35, 6.2)
 	box(c, Vector3(0, 3.02, 0.62), Vector3(3.5, 0.055, 0.04), M(Color("#062a28"), 0.4, 0.0, cyan, 2.0), Vector3.ZERO, false)
 	glow_flat(c, Vector3(0.4, 0.045, 1.55), Vector2(4.4, 2.9), Color(0.35, 0.92, 0.86), 0.13)
+	return c
 
 func build_stalls_and_signs() -> void:
 	# 北侧三家摊 (左侧): 高低/进深/前后错位 + 不同高台座, 不一字同高
@@ -1327,19 +1342,22 @@ func update_occluders(delta: float) -> void:
 	if hero_e.is_empty():
 		return
 	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	# 相机在东南45°: 深度轴 d=x+z (越大越靠相机), 横向带 b=x-z。
+	# 任一建筑只要位于主角东南侧(d更大)且横向带与主角重叠, 就会挡住主角
+	# (正交投影与距离无关), 故全部前景楼体统一判定, 不只南排/东侧。
+	var hero_d := hp.x + hp.z
+	var hero_b := hp.x - hp.z
 	for o in occluders:
 		var rect: Rect2 = o["rect"]
-		var hide := false
-		# 相机东南 45°: 屏幕横向≈(x-z), 按投影带判定哪栋真挡住主角
-		var proj := hp.x - hp.z
-		var band_lo := rect.position.x - rect.end.y - 1.6
-		var band_hi := rect.end.x - rect.position.y + 1.6
-		if o["mode"] == "south":
-			hide = hp.z > 7.4 and hp.z < rect.end.y + 1.0 and proj > band_lo and proj < band_hi
-		elif o["mode"] == "east":
-			hide = hp.x > rect.position.x - 3.6 and hp.x < rect.end.x + 1.0 and proj > band_lo and proj < band_hi
-		var target := 0.16 if hide else 1.0
-		o["fade"] = target if shot_mode != "" else lerpf(float(o["fade"]), target, clampf(delta * 6.0, 0, 1))
+		var d_lo := rect.position.x + rect.position.y
+		var d_hi := rect.end.x + rect.end.y
+		var b_lo := rect.position.x - rect.end.y
+		var b_hi := rect.end.x - rect.position.y
+		var hide: bool = d_hi > hero_d + 0.4 and d_lo < hero_d + 26.0 \
+			and hero_b > b_lo - 1.1 and hero_b < b_hi + 1.1 \
+			and not rect.grow(0.2).has_point(Vector2(hp.x, hp.z))
+		var target := 0.13 if hide else 1.0
+		o["fade"] = target if shot_mode != "" else lerpf(float(o["fade"]), target, clampf(delta * 7.0, 0, 1))
 		for e in o["mats"]:
 			var m: StandardMaterial3D = e["mat"]
 			m.albedo_color.a = float(e["alpha"]) * float(o["fade"])
@@ -1601,6 +1619,307 @@ func build_ruins() -> void:
 	omni(self, Vector3(-17.8, 2.6, 7.2), Color(1.0, 0.66, 0.36), 1.5, 7.0)
 	glow_flat(self, Vector3(-17.8, 0.05, 7.2), Vector2(5.0, 5.0), Color(1.0, 0.62, 0.32), 0.16)
 	label3d(self, "废墟院落", Vector3(-17.8, 2.7, 6.4), 0.36, Color(0.92, 0.82, 0.66), 0.0, true, 8)
+
+# ---------- v0.10 灰盒重布: 70x45m 宽街街区 ----------
+# 平面: 外环主街净宽7 (北/南/西/东), 内支路净宽4.5-5 (中央十字+东西南北内环),
+# 中央广场14x12 + 西北/东南/东北广场11x11 + 西南废墟院落11x11。
+# 建筑/摊位复用现有美术件重新布置, 杂物贴边不占通路净宽, 店铺入口面通路。
+func _foot_rect(pos: Vector3, w: float, d: float, rot_y: float) -> Rect2:
+	var sx := w
+	var sz := d
+	if absf(sin(rot_y)) > 0.7:
+		sx = d
+		sz = w
+	return Rect2(pos.x - sx * 0.5, pos.z - sz * 0.5, sx, sz)
+
+func _mark_occluder(g: Node3D, rect: Rect2) -> void:
+	g.set_meta("no_batch", true)
+	register_occluder(g, rect, "any")
+
+## 灰盒楼体: 体块+屋顶+女儿墙+窗光带 (少网格, 前景可整栋淡化)
+func greybox_block(pos: Vector3, rot_y: float, w: float, d: float, h: float,
+		tint: Color, occluder := true) -> Node3D:
+	var g := Node3D.new()
+	g.position = pos
+	g.rotation.y = rot_y
+	add_child(g)
+	var wall := M(Color(tint.r * 0.90, tint.g * 0.90, tint.b * 0.94), 0.94, 0.0,
+		Color(0, 0, 0), 0.0, "cc0_wall.jpg", Vector2(w / 3.4, h / 3.4))
+	box(g, Vector3(0, h * 0.5, 0), Vector3(w, h, d), wall)
+	box(g, Vector3(0, h + 0.05, 0), Vector3(w - 0.2, 0.1, d - 0.2),
+		M(Color(0.32, 0.33, 0.38), 0.95, 0.0, Color(0, 0, 0), 0.0, "cc0_roof.jpg", Vector2(w / 2.4, d / 2.4)), Vector3.ZERO, false)
+	var par := M(tint.darkened(0.55), 0.96)
+	box(g, Vector3(0, h + 0.24, d * 0.5 - 0.09), Vector3(w, 0.48, 0.18), par)
+	box(g, Vector3(0, h + 0.24, -d * 0.5 + 0.09), Vector3(w, 0.48, 0.18), par)
+	box(g, Vector3(-w * 0.5 + 0.09, h + 0.24, 0), Vector3(0.18, 0.48, d), par)
+	box(g, Vector3(w * 0.5 - 0.09, h + 0.24, 0), Vector3(0.18, 0.48, d), par)
+	box(g, Vector3(-w * 0.28, h + 0.38, -d * 0.2), Vector3(0.85, 0.65, 0.85), M(Color("#4c4e4a"), 0.8, 0.3))
+	cyl(g, Vector3(w * 0.30, h + 0.55, d * 0.15), 0.5, 1.1, M(Color("#45423e"), 0.85, 0.3))
+	# 窗光带: 每层一条暖光带+竖框分隔 (灰盒密度, 不逐窗建模)
+	var fy := 2.0
+	while fy < h - 0.6:
+		var warm := rng.randf() < 0.72
+		var wm := M(Color("#3a2812"), 0.4, 0.0, Color(1.0, 0.60, 0.28), rng.randf_range(0.45, 0.9)) if warm \
+			else M(Color("#131a22"), 0.4, 0.25)
+		box(g, Vector3(0, fy, d * 0.5 + 0.04), Vector3(w - 1.1, 0.92, 0.06), wm, Vector3.ZERO, false)
+		box(g, Vector3(0, fy, d * 0.5 + 0.075), Vector3(w - 1.1, 0.07, 0.03),
+			M(Color("#24221f"), 0.85), Vector3.ZERO, false)
+		fy += 1.85
+	# 一层门面暗带+门洞 (入口面通路)
+	box(g, Vector3(0, 1.05, d * 0.5 + 0.03), Vector3(w - 0.8, 2.1, 0.06),
+		M(Color("#2c2620"), 0.7, 0.0, Color(1.0, 0.66, 0.34), 0.35), Vector3.ZERO, false)
+	box(g, Vector3(w * 0.30, 1.05, d * 0.5 + 0.07), Vector3(0.95, 2.1, 0.05),
+		M(Color("#17130f"), 0.85), Vector3.ZERO, false)
+	var rect := _foot_rect(pos, w, d, rot_y)
+	add_obstacle(rect)
+	if occluder:
+		_mark_occluder(g, rect)
+	return g
+
+func shop_at(pos: Vector3, rot_y: float, w: float, h: float, sign_text: String,
+		sign_c: Color, awn_tex: String, kind: String, tint: Color) -> Node3D:
+	var g := shop_front(pos, rot_y, w, h, sign_text, sign_c, awn_tex, kind, tint)
+	_mark_occluder(g, _foot_rect(pos, w, 3.4, rot_y))
+	return g
+
+func stall_at(pos: Vector3, rot_y: float, awn_tex: String, sign_text: String,
+		sign_c: Color, goods_c: Array) -> Node3D:
+	var g := stall(pos, rot_y, awn_tex, sign_text, sign_c, goods_c)
+	var rect := _foot_rect(pos, 3.3, 2.3, rot_y)
+	add_obstacle(rect)
+	if pos.z > 0.5 or pos.x > 0.5:
+		_mark_occluder(g, rect)
+	return g
+
+func build_ruins_v10() -> void:
+	# 西南废墟院落 x[-28,-17] z[3,14], 四面宽门洞3-4m (巷战可进可退)
+	var conc := M(Color(0.72, 0.69, 0.64), 0.97, 0.0, Color(0, 0, 0), 0.0, "cc0_concrete.jpg", Vector2(2.2, 1))
+	var conc_d := M(Color(0.56, 0.54, 0.50), 0.97, 0.0, Color(0, 0, 0), 0.0, "cc0_concrete.jpg", Vector2(1.6, 1))
+	box(self, Vector3(-22.5, 0.02, 8.5), Vector3(11.0, 0.04, 11.0),
+		M(Color(0.60, 0.57, 0.52), 0.98, 0.0, Color(0, 0, 0), 0.0, "cc0_concrete.jpg", Vector2(4, 4)), Vector3.ZERO, false)
+	var walls := [
+		[Vector3(-26.0, 0.55, 3.15), Vector3(4.0, 1.1, 0.3)], # 北墙西段 (门洞-24..-20)
+		[Vector3(-18.5, 0.5, 3.15), Vector3(3.0, 1.0, 0.3)],
+		[Vector3(-26.0, 0.5, 13.85), Vector3(4.0, 1.0, 0.3)], # 南墙 (门洞-24..-20)
+		[Vector3(-18.5, 0.55, 13.85), Vector3(3.0, 1.1, 0.3)],
+		[Vector3(-27.85, 0.6, 5.0), Vector3(0.3, 1.2, 4.0)], # 西墙 (门洞7..10)
+		[Vector3(-27.85, 0.55, 12.0), Vector3(0.3, 1.1, 4.0)],
+		[Vector3(-17.15, 0.55, 5.0), Vector3(0.3, 1.1, 4.0)], # 东墙 (门洞7..10)
+		[Vector3(-17.15, 0.5, 12.0), Vector3(0.3, 1.0, 4.0)],
+	]
+	for wspec in walls:
+		box(self, wspec[0], wspec[1], conc)
+		add_obstacle(Rect2(wspec[0].x - wspec[1].x * 0.5, wspec[0].z - wspec[1].z * 0.5, wspec[1].x, wspec[1].z))
+	for gp in [Vector3(-24.0, 0.85, 3.15), Vector3(-20.0, 0.85, 3.15), Vector3(-17.15, 0.85, 7.0), Vector3(-17.15, 0.85, 10.0)]:
+		box(self, gp, Vector3(0.36, 1.7, 0.36), conc_d)
+	# 院内残楼 (西北角, 残墙围合留双口) + 瓦砾贴边
+	var rb := Node3D.new()
+	rb.position = Vector3(-25.2, 0, 5.6)
+	add_child(rb)
+	box(rb, Vector3(0, 1.55, -1.6), Vector3(3.4, 3.1, 0.3), conc)
+	box(rb, Vector3(-1.6, 1.35, 0), Vector3(0.3, 2.7, 3.4), conc)
+	box(rb, Vector3(1.6, 0.95, -0.8), Vector3(0.3, 1.9, 1.8), conc_d)
+	box(rb, Vector3(-0.9, 1.15, 1.6), Vector3(1.6, 2.3, 0.3), conc)
+	box(rb, Vector3(0.65, 1.85, -1.43), Vector3(0.72, 0.95, 0.06),
+		M(Color("#3a2812"), 0.5, 0.0, Color(1.0, 0.62, 0.30), 0.9), Vector3.ZERO, false)
+	for i in range(4):
+		tube(rb, Vector3(-1.5 + i * 0.95, 3.15, -1.6), Vector3(-1.35 + i * 0.95, 2.45, 1.5), 0.055, M(Color("#3a332c"), 0.9))
+	omni(rb, Vector3(0.2, 1.5, 0.3), Color(1.0, 0.64, 0.34), 0.85, 4.5)
+	add_obstacle(Rect2(-27.0, 3.85, 3.6, 0.35))
+	add_obstacle(Rect2(-27.0, 4.0, 0.35, 3.4))
+	add_obstacle(Rect2(-23.75, 4.7, 0.35, 1.9))
+	add_obstacle(Rect2(-26.9, 7.05, 1.7, 0.35))
+	_mark_occluder(rb, Rect2(-27.0, 3.85, 3.6, 3.55))
+	for i in range(18):
+		var rp := Vector3(rng.randf_range(-27.4, -17.6), 0.07, rng.randf_range(3.6, 13.4))
+		if rp.x > -24.5 and rp.x < -20.5 and rp.z > 6.0 and rp.z < 11.0:
+			continue # 中央空地不堆瓦砾
+		box(self, rp, Vector3(rng.randf_range(0.2, 0.55), rng.randf_range(0.08, 0.24), rng.randf_range(0.2, 0.5)),
+			conc_d, Vector3(0, rng.randf_range(0, PI), 0), false)
+	crate_stack(Vector3(-18.2, 0, 12.9), 0.4, 3)
+	add_obstacle(Rect2(-18.9, 12.2, 1.4, 1.4))
+	barrel(Vector3(-26.9, 0, 12.8), Color(0.5, 0.45, 0.4))
+	add_obstacle(Rect2(-27.3, 12.4, 0.8, 0.8))
+	omni(self, Vector3(-22.5, 2.6, 8.5), Color(1.0, 0.66, 0.36), 1.5, 8.0)
+	glow_flat(self, Vector3(-22.5, 0.05, 8.5), Vector2(6.0, 6.0), Color(1.0, 0.62, 0.32), 0.14)
+	label3d(self, "废墟院落", Vector3(-22.5, 2.7, 8.5), 0.38, Color(0.92, 0.82, 0.66), 0.0, true, 8)
+
+func build_district_v10() -> void:
+	# ---- 地面: 外圈暗地 + 道路/广场面 (与 WALK_RECTS 同源) ----
+	var base := MeshInstance3D.new()
+	var bpm := PlaneMesh.new()
+	bpm.size = Vector2(96, 68)
+	bpm.material = M(Color(0.30, 0.30, 0.33), 0.97, 0.0, Color(0, 0, 0), 0.0, "cc0_asphalt.jpg", Vector2(18, 12))
+	base.mesh = bpm
+	base.position = Vector3(0, -0.04, 0)
+	add_child(base)
+	var road_m := M(Color(0.66, 0.63, 0.60), 0.92, 0.02, Color(0.42, 0.38, 0.32), 0.16, "cc0_asphalt.jpg", Vector2(12, 3))
+	var plaza_m := M(Color(0.70, 0.66, 0.60), 0.94, 0.0, Color(0.44, 0.38, 0.30), 0.15, "slabs.png", Vector2(7, 6))
+	var branch_m := M(Color(0.62, 0.59, 0.56), 0.94, 0.0, Color(0.40, 0.36, 0.30), 0.16, "embers_asphalt.jpg", Vector2(9, 2))
+	for i in range(WALK_RECTS.size()):
+		var r: Rect2 = WALK_RECTS[i]
+		var mat: Material = plaza_m if i >= 10 else (road_m if i < 4 else branch_m)
+		box(self, Vector3(r.get_center().x, 0.008 + i * 0.0012, r.get_center().y),
+			Vector3(r.size.x, 0.018, r.size.y), mat, Vector3.ZERO, false)
+	# 主街中央虚线 + 支路边线 (灰盒读路)
+	var line_m := M(Color(0.74, 0.69, 0.52), 0.9)
+	for i in range(15):
+		box(self, Vector3(-32.2 + i * 4.6, 0.035, -19.0), Vector3(1.6, 0.012, 0.16), line_m, Vector3.ZERO, false)
+		box(self, Vector3(-32.2 + i * 4.6, 0.035, 19.0), Vector3(1.6, 0.012, 0.16), line_m, Vector3.ZERO, false)
+	for i in range(9):
+		box(self, Vector3(-31.5, 0.035, -18.4 + i * 4.6), Vector3(0.16, 0.012, 1.6), line_m, Vector3.ZERO, false)
+		box(self, Vector3(31.5, 0.035, -18.4 + i * 4.6), Vector3(0.16, 0.012, 1.6), line_m, Vector3.ZERO, false)
+	var iron := M(Color("#26282c"), 0.6, 0.5)
+	for mp in [Vector3(-31.5, 0, -8.0), Vector3(31.5, 0, 6.0), Vector3(-14.0, 0, 19.0),
+			Vector3(16.0, 0, -19.0), Vector3(0.0, 0, 0.0), Vector3(-22.5, 0, -8.5)]:
+		cyl(self, mp + Vector3(0, 0.03, 0), 0.42, 0.03, iron)
+	# ---- 命名店铺 (入口面通路/广场) ----
+	shop_at(Vector3(-22.5, 0, -16.2), 0.0, 5.6, 6.4, "武器店", Color(1.0, 0.30, 0.26), "awn_red.png", "weapon", Color(0.50, 0.44, 0.42))
+	shop_at(Vector3(-7.6, 0, -13.8), PI, 5.0, 7.4, "當舖", Color(1.0, 0.78, 0.30), "awn_mustard.png", "pawn", Color(0.48, 0.46, 0.40))
+	shop_at(Vector3(7.6, 0, -13.8), PI, 5.4, 8.2, "旅館", Color(0.40, 0.92, 0.90), "awn_teal.png", "hotel", Color(0.44, 0.46, 0.52))
+	shop_at(Vector3(22.5, 0, -16.2), 0.0, 5.6, 6.8, "酒吧", Color(1.0, 0.36, 0.30), "awn_red.png", "bar", Color(0.52, 0.42, 0.38))
+	shop_at(Vector3(22.5, 0, 16.2), PI, 5.8, 5.8, "義體維修", Color(0.35, 0.95, 0.92), "awn_teal.png", "cyber", Color(0.40, 0.46, 0.50))
+	# 酒吧露天桌 (广场北缘贴边, 不占空地中心)
+	for tp in [Vector3(19.6, 0, -12.6), Vector3(25.4, 0, -12.6)]:
+		cyl(self, tp + Vector3(0, 0.74, 0), 0.55, 0.06, M(Color("#6a5138"), 0.8))
+		cyl(self, tp + Vector3(0, 0.37, 0), 0.06, 0.74, M(Color("#33302c"), 0.6, 0.5))
+		sph(self, tp + Vector3(0.1, 0.86, 0.05), 0.07, M(Color("#3a2a14"), 0.4, 0.0, Color(1.0, 0.66, 0.32), 2.2))
+		add_obstacle(Rect2(tp.x - 0.6, tp.z - 0.6, 1.2, 1.2))
+	# ---- 夜診所 (中央广场东缘, 门面朝西入广场) ----
+	var clinic := build_clinic(Vector3(10.6, 0, 0.0), -PI / 2.0)
+	add_obstacle(Rect2(9.7, -2.3, 1.9, 4.6))
+	_mark_occluder(clinic, Rect2(9.7, -2.3, 1.9, 4.6))
+	neon_vertical(Vector3(9.3, 3.4, 3.1), -PI / 2.0, "義體", Color(0.35, 0.9, 0.95))
+	# ---- 中央夜市摊群 (广场四缘, 中心留空交战) ----
+	stall_at(Vector3(-5.2, 0, -7.6), 0.04, "awn_red.png", "串 燒", Color(1.0, 0.55, 0.35),
+		[Color("#a85a3c"), Color("#c8a24a"), Color("#7a8a4e"), Color("#b8b0a0")])
+	stall_at(Vector3(0.0, 0, -7.7), -0.03, "awn_mustard.png", "麵 館", Color(1.0, 0.78, 0.42),
+		[Color("#d8cbb2"), Color("#a84e38"), Color("#7a8a4e"), Color("#c8a24a")])
+	stall_at(Vector3(5.2, 0, -7.6), 0.05, "awn_teal.png", "修 理", Color(0.45, 0.95, 0.88),
+		[Color("#5c6a72"), Color("#8a7a52"), Color("#4e5e66"), Color("#9aa0a4")])
+	stall_at(Vector3(-5.2, 0, 7.6), PI - 0.04, "awn_blue.png", "飲 料", Color(0.95, 0.42, 0.72),
+		[Color("#7ab8c8"), Color("#c86a8a"), Color("#8ac87a"), Color("#d8cbb2")])
+	stall_at(Vector3(0.0, 0, 7.7), PI + 0.03, "awn_mustard.png", "雜 貨", Color(0.55, 0.95, 0.80),
+		[Color("#8a7a52"), Color("#5e6a72"), Color("#a88a52"), Color("#6e8a6a")])
+	stall_at(Vector3(5.2, 0, 7.6), PI + 0.05, "awn_red.png", "酒 水", Color(1.0, 0.32, 0.72),
+		[Color("#4e6a52"), Color("#8a4a3a"), Color("#c8b490"), Color("#5c6a7a")])
+	stall_at(Vector3(-8.6, 0, 0.0), PI / 2.0, "awn_blue.png", "補 給", Color(1.0, 0.72, 0.30),
+		[Color("#8a6a4a"), Color("#5e6a72"), Color("#a88a52"), Color("#6e5648")])
+	# 广场中央伞桌 (单点掩体, 四周净空)
+	var um := Node3D.new()
+	um.position = Vector3(-2.6, 0, -2.4)
+	add_child(um)
+	tube(um, Vector3(0, 0, 0), Vector3(0.06, 2.25, 0), 0.028, M(Color("#3c3833"), 0.6, 0.5))
+	cyl(um, Vector3(0.07, 2.32, 0), 1.28, 0.42,
+		M(Color(0.92, 0.88, 0.82), 0.9, 0.0, Color(0, 0, 0), 0.0, "awn_red.png", Vector2(6, 1)), Vector3(0.05, 0, 0.03), 0.06)
+	cyl(um, Vector3(0, 0.72, 0), 0.52, 0.06, M(Color("#6a5138"), 0.85))
+	cyl(um, Vector3(0, 0.36, 0), 0.05, 0.72, M(Color("#3c3833"), 0.6, 0.5))
+	glow_flat(um, Vector3(0, 0.03, 0), Vector2(2.8, 2.8), Color(1.0, 0.66, 0.36), 0.15)
+	add_obstacle(Rect2(-3.2, -3.0, 1.2, 1.2))
+	# ---- 内街区楼体 (面支路/广场, 填块不堵路) ----
+	# 北内排 (面北主街, 當舖/旅館两侧)
+	greybox_block(Vector3(-12.0, 0, -13.8), PI, 3.4, 3.4, 6.2, Color(0.48, 0.44, 0.42), false)
+	greybox_block(Vector3(-3.4, 0, -13.8), PI, 3.2, 3.4, 8.6, Color(0.44, 0.46, 0.52), false)
+	greybox_block(Vector3(3.4, 0, -13.8), PI, 3.2, 3.4, 7.2, Color(0.50, 0.46, 0.42), false)
+	greybox_block(Vector3(11.9, 0, -13.8), PI, 3.0, 3.4, 9.4, Color(0.43, 0.45, 0.50), false)
+	# 中央支路北侧排 (面南入中央东西支路/广场北)
+	greybox_block(Vector3(-10.6, 0, -4.2), 0.0, 4.2, 3.4, 6.8, Color(0.49, 0.45, 0.43), false)
+	greybox_block(Vector3(10.6, 0, -4.2), 0.0, 4.2, 3.4, 7.6, Color(0.45, 0.47, 0.50), true)
+	# 中央支路南侧排 (面北)
+	greybox_block(Vector3(-10.6, 0, 4.2), PI, 4.2, 3.4, 6.4, Color(0.50, 0.46, 0.42), true)
+	greybox_block(Vector3(5.4, 0, 4.2), PI, 3.6, 3.4, 7.0, Color(0.46, 0.46, 0.50), true)
+	# 南内排 (面南主街)
+	greybox_block(Vector3(-12.0, 0, 13.8), 0.0, 3.4, 3.4, 6.6, Color(0.48, 0.45, 0.43), true)
+	greybox_block(Vector3(-7.6, 0, 13.8), 0.0, 5.0, 3.4, 7.8, Color(0.45, 0.47, 0.50), true)
+	greybox_block(Vector3(-3.4, 0, 13.8), 0.0, 3.2, 3.4, 6.0, Color(0.51, 0.47, 0.43), true)
+	greybox_block(Vector3(3.4, 0, 13.8), 0.0, 3.2, 3.4, 8.4, Color(0.44, 0.46, 0.51), true)
+	greybox_block(Vector3(7.6, 0, 13.8), 0.0, 5.0, 3.4, 6.9, Color(0.49, 0.45, 0.42), true)
+	greybox_block(Vector3(11.9, 0, 13.8), 0.0, 3.0, 3.4, 9.0, Color(0.43, 0.45, 0.49), true)
+	# 西/东内侧楼 (面西/东主街, 广场与院落之间地块)
+	greybox_block(Vector3(-26.3, 0, 0.0), -PI / 2.0, 5.2, 3.4, 6.6, Color(0.48, 0.44, 0.42), false)
+	greybox_block(Vector3(26.3, 0, 0.0), PI / 2.0, 5.2, 3.4, 7.4, Color(0.45, 0.47, 0.50), true)
+	# 东北/西北广场侧楼 (面广场)
+	greybox_block(Vector3(18.7, 0, -8.5), PI / 2.0, 8.0, 3.4, 7.8, Color(0.47, 0.45, 0.44), true)
+	greybox_block(Vector3(-18.7, 0, -8.5), -PI / 2.0, 8.0, 3.4, 7.0, Color(0.49, 0.46, 0.43), false)
+	greybox_block(Vector3(18.7, 0, 8.5), PI / 2.0, 8.0, 3.4, 6.8, Color(0.46, 0.46, 0.50), true)
+	# ---- 外围背景楼群 (环外, 不占可行走) ----
+	for i in range(7):
+		var bx := -30.0 + i * 10.0
+		var nb := building(Vector3(bx, 0, -26.2), Vector3(9.2, 9.0 + (i % 3) * 1.8, 3.8), 0.0,
+			Color(0.42, 0.43, 0.48), 5)
+		add_obstacle(_foot_rect(Vector3(bx, 0, -26.2), 9.2, 3.8, 0.0))
+		foreground_roof(Vector3(bx, 0, 26.4), 9.4, 4.4 + (i % 3) * 0.7, Color(0.47, 0.45, 0.49))
+	for i in range(4):
+		var bz := -16.5 + i * 11.0
+		building(Vector3(-38.6, 0, bz), Vector3(10.0, 8.6 + (i % 2) * 2.0, 3.8), PI / 2.0,
+			Color(0.44, 0.43, 0.46), 5)
+		add_obstacle(_foot_rect(Vector3(-38.6, 0, bz), 10.0, 3.8, PI / 2.0))
+		var eb := building(Vector3(38.6, 0, bz), Vector3(10.0, 9.4 + (i % 2) * 1.6, 3.8), -PI / 2.0,
+			Color(0.43, 0.44, 0.48), 5)
+		var er := _foot_rect(Vector3(38.6, 0, bz), 10.0, 3.8, -PI / 2.0)
+		add_obstacle(er)
+		_mark_occluder(eb, er)
+	# ---- 废墟院落 ----
+	build_ruins_v10()
+	# ---- 路灯 (环路+支路口) / 竖牌 / 电线 ----
+	for lp in [[Vector3(-27.6, 0, -15.9), 0.0], [Vector3(-14.0, 0, -15.9), 0.0],
+			[Vector3(0.0, 0, -15.9), 0.0], [Vector3(14.0, 0, -15.9), 0.0], [Vector3(27.6, 0, -15.9), 0.0],
+			[Vector3(-27.6, 0, 15.9), PI], [Vector3(-14.0, 0, 15.9), PI], [Vector3(0.0, 0, 15.9), PI],
+			[Vector3(14.0, 0, 15.9), PI], [Vector3(27.6, 0, 15.9), PI],
+			[Vector3(-28.4, 0, -8.0), PI / 2.0], [Vector3(-28.4, 0, 8.0), PI / 2.0],
+			[Vector3(28.4, 0, -8.0), -PI / 2.0], [Vector3(28.4, 0, 8.0), -PI / 2.0],
+			[Vector3(-15.0, 0, -2.9), 0.0], [Vector3(15.0, 0, 2.9), PI]]:
+		street_lamp(lp[0], lp[1])
+	neon_vertical(Vector3(-27.8, 3.4, -3.2), PI / 2.0, "夜市", Color(1.0, 0.38, 0.52), true)
+	neon_vertical(Vector3(27.8, 3.4, 3.2), -PI / 2.0, "義體", Color(0.35, 0.92, 0.95))
+	neon_vertical(Vector3(-3.2, 3.2, -15.7), 0.0, "旅館", Color(1.0, 0.55, 0.30))
+	wire(Vector3(-22.5, 5.4, -14.6), Vector3(-7.6, 5.8, -15.6), 0.7, true)
+	wire(Vector3(7.6, 5.8, -15.6), Vector3(22.5, 5.4, -14.6), 0.7, true)
+	wire(Vector3(-8.6, 4.2, -1.6), Vector3(0.0, 4.4, -6.2), 0.6, true)
+	wire(Vector3(0.0, 4.4, 6.2), Vector3(8.8, 4.2, 1.8), 0.6, true)
+	# ---- 杂物贴边 (街角/墙根, 不占净宽) ----
+	for cp in [Vector3(-27.3, 0, -14.8), Vector3(27.3, 0, -14.8), Vector3(-27.3, 0, 14.8),
+			Vector3(27.3, 0, 14.8), Vector3(-12.1, 0, -10.9), Vector3(12.1, 0, 10.9)]:
+		crate_stack(cp, rng.randf_range(0, 0.6), 3)
+		add_obstacle(Rect2(cp.x - 0.7, cp.z - 0.7, 1.4, 1.4))
+	for bp in [Vector3(-16.6, 0, -14.9), Vector3(16.6, 0, -14.9), Vector3(-16.6, 0, 14.9),
+			Vector3(16.6, 0, 14.9), Vector3(-27.4, 0, 0.0), Vector3(27.4, 0, -6.0)]:
+		barrel(bp, Color(0.52, 0.55, 0.58))
+		add_obstacle(Rect2(bp.x - 0.4, bp.z - 0.4, 0.8, 0.8))
+	# ---- 交互点 ----
+	interact_points = [
+		{"id": "weapon", "name": "武器店", "pos": Vector3(-22.5, 0, -13.0)},
+		{"id": "pawn", "name": "当铺", "pos": Vector3(-7.6, 0, -17.0)},
+		{"id": "hotel", "name": "旅馆", "pos": Vector3(7.6, 0, -17.0)},
+		{"id": "bar", "name": "酒吧", "pos": Vector3(22.5, 0, -13.0)},
+		{"id": "cyber", "name": "义体维修", "pos": Vector3(22.5, 0, 13.0)},
+	]
+	for ip in interact_points:
+		var pp: Vector3 = ip["pos"]
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.55
+		tm.outer_radius = 0.63
+		tm.rings = 36
+		tm.material = M(Color("#0b2a28"), 0.4, 0.0, Color(0.35, 0.92, 0.86), 1.8)
+		ring.mesh = tm
+		ring.position = pp + Vector3(0, 0.05, 0)
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ring)
+		label3d(self, ip["name"], pp + Vector3(0, 2.55, 0), 0.34, Color(0.75, 0.98, 0.95), 0.0, true, 8)
+
+func build_exits_v10() -> void:
+	for spec in [[EXIT_POINTS[0], "西街口"], [EXIT_POINTS[1], "东街口"]]:
+		var ep: Vector3 = spec[0]
+		glow_flat(self, ep + Vector3(0, 0.04, 0), Vector2(5.0, 3.6), Color(0.45, 0.75, 0.85), 0.14)
+		label3d(self, spec[1], ep + Vector3(0, 2.6, 0), 0.38, Color(0.72, 0.92, 0.96), 0.0, true, 8)
+		omni(self, ep + Vector3(0, 2.4, 0), Color(0.55, 0.78, 0.92), 0.8, 7.0)
+	# 支路口/暗处微光看清通路 (不提亮全局)
+	for ap in [Vector3(-15.0, 0, -8.0), Vector3(15.0, 0, -8.0), Vector3(-15.0, 0, 8.0),
+			Vector3(15.0, 0, 8.0), Vector3(0.0, 0, -19.0), Vector3(0.0, 0, 19.0)]:
+		glow_flat(self, ap + Vector3(0, 0.035, 0), Vector2(3.6, 3.0), Color(1.0, 0.70, 0.42), 0.12)
+		omni(self, ap + Vector3(0, 2.0, 0), Color(1.0, 0.70, 0.42), 0.55, 5.0)
+
 
 # ---------- v0.7 静态合批 + 灯光剔除 ----------
 func _mat_signature(m: StandardMaterial3D) -> String:
@@ -1937,7 +2256,7 @@ func stand_pose() -> Dictionary:
 
 func build_actors() -> void:
 	# 主角: 诊所门口出发 (透明雨衣以深色长外套+裙片下摆近似, 左臂铬合金义体)
-	var hero := spawn_entity("hero", "YH", Vector3(6.6, 0, -3.2), 2.6, {
+	var hero := spawn_entity("hero", "YH", Vector3(8.4, 0, 0.0), -1.57, {
 		"armor": Color("#5f7280"), "edge": Color("#aebfc8"), "cloth": Color("#4c5b64"),
 		"dark": Color("#262b32"), "accent": Color("#59e6dc"), "bulk": 0.98,
 		"skin": Color("#d8a888"), "hair": Color("#17141c"), "style": "hero",
@@ -2003,39 +2322,64 @@ func build_actors() -> void:
 	hero_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(hero_ring)
 	# 爪刃混混: 红莫西干 (ridge 头型件染红), 双前臂折叠爪刃
-	spawn_entity("claw", "爪刃混混", Vector3(-1.6, 0, -0.4), 0.9, {
+	spawn_entity("claw", "爪刃混混", Vector3(-4.2, 0, 3.2), 0.9, {
 		"armor": Color("#6e5244"), "edge": Color("#e03a44"), "cloth": Color("#453a32"),
 		"dark": Color("#2e2620"), "accent": Color("#c8543c"), "bulk": 1.12,
 		"skin": Color("#b57e56"), "hair": Color("#241a14"), "style": "claw",
 		"muscle": 1.28, "pouch": true,
 	}, "claw", 180.0)
 	# 电弧长矛安保: 防暴甲+面甲, 双手持矛
-	spawn_entity("spear", "长矛安保", Vector3(-4.6, 0, 1.6), -0.7, {
+	spawn_entity("spear", "长矛安保", Vector3(0.0, 0, -9.0), -0.7, {
 		"armor": Color("#55636f"), "edge": Color("#8494a2"), "cloth": Color("#333a42"),
 		"dark": Color("#23282e"), "accent": Color("#59c8e6"), "bulk": 1.18,
 		"skin": Color("#c89878"), "hair": Color("#1c1a20"), "style": "security",
 		"muscle": 1.12, "pauldron": 0.17, "pouch": true,
 	}, "spear", 230.0)
 	# NPC: 面馆摊主 / 路人女 / 诊所门口老人 (静态姿态+呼吸微动)
-	spawn_npc(Vector3(1.6, 0, -5.9), 0.15, {
+	spawn_npc(Vector3(0.0, 0, -6.1), 0.15, {
 		"armor": Color("#6a5a44"), "edge": Color("#9a8a6e"), "cloth": Color("#4c4234"),
 		"dark": Color("#2a241e"), "accent": Color("#c8a24a"), "bulk": 1.05,
 		"skin": Color("#c89878"), "hair": Color("#2a2018"), "style": "vendor", "apron": true}, "vendor")
-	spawn_npc(Vector3(-4.35, 0, 2.45), 1.30, {
+	spawn_npc(Vector3(-3.4, 0, 3.6), 1.30, {
 		"armor": Color("#7d5f6c"), "edge": Color("#8a707c"), "cloth": Color("#3c3038"),
 		"dark": Color("#241c20"), "accent": Color("#d88a9a"), "bulk": 0.84,
 		"skin": Color("#e0b090"), "hair": Color("#241418"), "style": "woman", "skirt": true, "pouch": true}, "woman")
 	# v0.7 新增闲逛 NPC x6 (共9名分散街头)
-	spawn_wander_npc(Vector3(-14.3, 0, -6.8), "vendor", Color("#5a4a6e"), Color("#c8a24a"))
-	spawn_wander_npc(Vector3(15.0, 0, -7.2), "woman", Color("#4e5e6e"), Color("#8ad8e0"))
-	spawn_wander_npc(Vector3(-5.5, 0, 8.8), "oldman", Color("#5e5244"), Color("#c8b490"))
-	spawn_wander_npc(Vector3(9.5, 0, 8.8), "woman", Color("#6e4a52"), Color("#e0a0b0"))
-	spawn_wander_npc(Vector3(-2.5, 0, 1.8), "vendor", Color("#44584e"), Color("#9ad8b0"))
-	spawn_wander_npc(Vector3(18.2, 0, -7.4), "oldman", Color("#54465e"), Color("#b0a0d8"))
-	spawn_npc(Vector3(5.0, 0, -4.3), 2.55, {
+	spawn_wander_npc(Vector3(-22.5, 0, -8.5), "vendor", Color("#5a4a6e"), Color("#c8a24a"))
+	spawn_wander_npc(Vector3(22.5, 0, -8.5), "woman", Color("#4e5e6e"), Color("#8ad8e0"))
+	spawn_wander_npc(Vector3(-15.0, 0, 19.0), "oldman", Color("#5e5244"), Color("#c8b490"))
+	spawn_wander_npc(Vector3(15.0, 0, 19.0), "woman", Color("#6e4a52"), Color("#e0a0b0"))
+	spawn_wander_npc(Vector3(-15.0, 0, 0.0), "vendor", Color("#44584e"), Color("#9ad8b0"))
+	spawn_wander_npc(Vector3(15.0, 0, 0.0), "oldman", Color("#54465e"), Color("#b0a0d8"))
+	spawn_npc(Vector3(7.6, 0, 2.2), 2.55, {
 		"armor": Color("#6a6458"), "edge": Color("#7c766a"), "cloth": Color("#38342e"),
 		"dark": Color("#22201c"), "accent": Color("#9ab0a8"), "bulk": 0.9,
 		"skin": Color("#c09070"), "hair": Color("#b8b4ac"), "style": "oldman"}, "oldman")
+	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
+	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
+		"armor": Color("#3e5a52"), "edge": Color("#59e6dc"), "cloth": Color("#2c3a36"),
+		"dark": Color("#1e2622"), "accent": Color("#59e6dc"), "bulk": 1.02,
+		"skin": Color("#c89878"), "hair": Color("#1c1612"), "style": "claw", "pouch": true,
+	}, "claw", 200.0)
+	var ally2 := spawn_entity("spear", "队友·老矛", Vector3(6.8, 0, 1.6), -1.57, {
+		"armor": Color("#44586a"), "edge": Color("#8ad8e0"), "cloth": Color("#2e3a44"),
+		"dark": Color("#20262c"), "accent": Color("#8ad8e0"), "bulk": 1.10,
+		"skin": Color("#b57e56"), "hair": Color("#141216"), "style": "security", "pauldron": 0.15, "pouch": true,
+	}, "spear", 230.0)
+	var foe3 := spawn_entity("claw", "爪刃打手", Vector3(-22.5, 0, -6.0), 0.9, {
+		"armor": Color("#5e4438"), "edge": Color("#e03a44"), "cloth": Color("#3a2e28"),
+		"dark": Color("#281e1a"), "accent": Color("#c8543c"), "bulk": 1.08,
+		"skin": Color("#a8744e"), "hair": Color("#20140e"), "style": "claw", "muscle": 1.18, "pouch": true,
+	}, "claw", 190.0)
+	for ae in [ally1, ally2]:
+		ae["team"] = 0
+		(ae["label"] as Label3D).modulate = Color(0.45, 0.98, 0.92)
+		(ae["bar"] as Label3D).modulate = Color(0.35, 0.92, 0.72)
+	for pe in [ally1, ally2, foe3]:
+		pe["parked"] = true
+		(pe["rig"] as Rig).visible = false
+		(pe["label"] as Label3D).visible = false
+		(pe["bar"] as Label3D).visible = false
 
 func spawn_npc(pos: Vector3, rot_y: float, cfg: Dictionary, kind: String) -> void:
 	var p := stand_pose()
@@ -2075,6 +2419,7 @@ func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
 		"hp": hp, "maxhp": hp, "state": "idle", "dest": pos, "has_dest": false,
 		"phase": 0.0, "speed": 0.0, "act": {}, "cool": rng.randf_range(0.4, 1.0),
 		"bleed": false, "dead": false, "looted": false, "aggro": false,
+		"team": 0 if kind == "hero" else 1, "parked": false, "target": null,
 		"pose": p, "home": pos, "flash": 0.0,
 		"strafe": -1.0 if kind == "spear" else 1.0, "strafe_t": rng.randf_range(0.4, 1.2),
 		"counter": false, "counter_t": 0.0, "retreat_t": 0.0,
@@ -2196,7 +2541,10 @@ func _ready() -> void:
 	v07_test = "--v07test" in args
 	v08_test = "--v08test" in args
 	v09_test = "--v09test" in args
+	v10_test = "--v10test" in args
 	demo09 = "--demo09" in args
+	demo10 = "--demo10" in args
+	demo3v3 = "--demo3v3" in args
 	demo07 = "--demo07" in args
 	demo08 = "--demo08" in args
 	if demo07 or demo08:
@@ -2223,7 +2571,8 @@ func _ready() -> void:
 	for a2 in args:
 		if a2.begins_with("--v08shot="): shot_kind = "v08" + a2.trim_prefix("--v08shot=")
 		if a2.begins_with("--v09shot="): shot_kind = "v09" + a2.trim_prefix("--v09shot=")
-	if weapon_test or v05_test or v06_test or v07_test or v08_test or v09_test:
+		if a2.begins_with("--v10shot="): shot_kind = "v10" + a2.trim_prefix("--v10shot=")
+	if weapon_test or v05_test or v06_test or v07_test or v08_test or v09_test or v10_test:
 		base_time_scale = 2.5
 		Engine.time_scale = 2.5
 	shot_combat = "--combat" in args
@@ -2250,19 +2599,14 @@ func _ready() -> void:
 	neon_font.variation_embolden = 0.45 # 招牌字加粗, 笔画圆润像霓虹灯管
 	build_audio()
 	build_environment()
-	build_ground()
-	build_buildings()
-	build_stalls_and_signs()
-	build_wires()
-	build_props()
-	build_district_v07() # v0.7 扩图: 环形街区/新店/废墟/前景屋顶
-	build_nav() # v0.9 碰撞网格寻路图 (障碍表齐全后生成)
-	build_exits() # v0.9 双出口街口标记+暗巷微光 (不做新美术, 只标通路)
+	build_district_v10() # v0.10 灰盒重布: 70x45宽街环路+支路+三空地 (复用现有美术件)
+	build_nav() # 碰撞网格寻路图 (障碍表齐全后生成)
+	build_exits_v10() # 双出口街口标记+暗巷微光
 	batch_static() # v0.7 静态合批 (演员构建前, 只合场景)
-	omni(self, Vector3(0.4, 3.4, 0.6), Color(1.0, 0.72, 0.46), 0.50, 10.0) # 全局暖洗压低, 摊位/霓虹点光保留
+	omni(self, Vector3(0.0, 3.4, 0.0), Color(1.0, 0.72, 0.46), 0.50, 14.0) # 全局暖洗压低, 摊位/霓虹点光保留
 	# v0.5 光区染色: 西侧品红霓虹区 + 东侧诊所青光延伸, 人物走入即被染色
-	omni(self, Vector3(-7.6, 2.3, 1.4), Color(1.0, 0.36, 0.55), 1.05, 6.0)
-	omni(self, Vector3(5.2, 2.2, -2.6), Color(0.40, 0.92, 0.86), 0.85, 5.5)
+	omni(self, Vector3(-9.0, 2.3, 2.0), Color(1.0, 0.36, 0.55), 1.05, 7.0)
+	omni(self, Vector3(8.4, 2.2, 0.0), Color(0.40, 0.92, 0.86), 0.85, 6.5)
 	build_actors()
 	build_hud()
 	apply_quality(quality_arg if quality_arg >= 0 else detect_quality(),
@@ -2308,7 +2652,7 @@ func _ready() -> void:
 		cam_target = Vector3(6.15, 1.05, -5.55)
 		cam_ortho = 5.4
 	else:
-		cam_target = Vector3(clampf((hero_e["rig"] as Rig).position.x, -15.5, 16.5), 0.6, -2.4)
+		cam_target = Vector3(clampf((hero_e["rig"] as Rig).position.x, -31.0, 31.0), 0.6, clampf((hero_e["rig"] as Rig).position.z, -19.0, 19.0))
 		cam_ortho = 9.9
 	set_camera(cam_target, cam_ortho)
 	for e in entities:
@@ -2496,6 +2840,12 @@ var press_pos := Vector2.ZERO
 var press_time := 0.0
 var dragging := false
 var pinch_dist := 0.0
+var touch_mode := "none" # none/maybe_tap/pan/pinch/wait_release
+var pinch_center := Vector2.ZERO
+var pinch_start_dist := 0.0
+var pinch_start_zoom := 1.0
+var last_drag_pos := Vector2.ZERO
+var touch_misinput := 0 # 验收: 平移/捏合误触指令计数
 var shot_kind := ""
 var hero_respawn_t := -1.0 # v0.6 死亡立刻重生倒计时 (0.9s 倒地+黑闪)
 var respawn_flash: ColorRect
@@ -2503,14 +2853,7 @@ var hud_layer: CanvasLayer
 var stats_hero_respawns := 0
 var bandage_ring: MeshInstance3D
 var bandage_lab: Label3D
-const OBSTACLES := [
-	Rect2(-8.2, -6.6, 3.8, 3.0), Rect2(-3.9, -7.1, 3.2, 2.3), Rect2(-0.3, -7.1, 3.5, 3.3),
-	Rect2(4.1, -7.4, 4.6, 2.2), Rect2(-9.9, -2.1, 2.2, 3.0), Rect2(-9.7, 1.9, 2.2, 3.0),
-	# v0.7 现有建筑全足迹 (扩图后不可穿楼): 北排/西排
-	Rect2(-10.8, -10.3, 6.4, 3.4), Rect2(-4.3, -10.8, 5.8, 3.6),
-	Rect2(1.6, -10.55, 6.0, 3.5), Rect2(7.6, -10.1, 5.2, 3.4),
-	Rect2(-12.9, -5.6, 3.4, 6.8), Rect2(-13.1, 0.9, 3.4, 5.4),
-]
+const OBSTACLES := [] # v0.10 旧布局碰撞表清空, 全部由新布局 add_obstacle 生成
 func add_obstacle(r: Rect2) -> void:
 	obstacles.append(r)
 
@@ -3362,7 +3705,7 @@ func hitstop(sec: float) -> void:
 
 # ---------- 熟练度 ----------
 func prof_of(e: Dictionary) -> int:
-	return hero_prof if e["kind"] == "hero" else enemy_prof
+	return hero_prof if int(e.get("team", 1)) == 0 else enemy_prof
 func prof_dur_mult(prof: int) -> float:
 	return [1.28, 1.0, 0.88][prof]
 func prof_dmg_mult(prof: int) -> float:
@@ -3402,6 +3745,34 @@ func interrupt_bandage(reason: String) -> void:
 func set_zoom(z: float) -> void:
 	cam_zoom = clampf(z, 0.7, 1.8)
 	cam_ortho = 9.9 / cam_zoom
+
+## 屏幕点对应的地面世界坐标 (y=0)
+func ground_at_screen(at: Vector2) -> Vector3:
+	var from := cam.project_ray_origin(at)
+	var dir := cam.project_ray_normal(at)
+	if absf(dir.y) < 0.001:
+		return cam_target
+	var t := -from.y / dir.y
+	return from + dir * t if t > 0.0 else cam_target
+
+## 以屏幕锚点缩放: 锚点下地面点缩放前后保持不动 (双指中心/滚轮位置)
+func zoom_at(at: Vector2, new_zoom: float) -> void:
+	set_camera(cam_target, cam_ortho)
+	var before := ground_at_screen(at)
+	set_zoom(new_zoom)
+	set_camera(cam_target, cam_ortho)
+	var after := ground_at_screen(at)
+	var delta := before - after
+	delta.y = 0.0
+	cam_pan += delta
+	cam_target += delta
+	_clamp_pan()
+
+func _clamp_pan() -> void:
+	cam_pan.x = clampf(cam_pan.x, -24.0, 24.0)
+	cam_pan.z = clampf(cam_pan.z, -18.0, 18.0)
+	cam_pan.y = 0.0
+
 func reset_camera() -> void:
 	set_zoom(1.0)
 	cam_pan = Vector3.ZERO
@@ -3419,10 +3790,11 @@ func pan_by_screen(dxy: Vector2) -> void:
 	var wpp := cam_ortho / maxf(vp.y, 1.0)
 	var right := Vector3(0.707, 0, -0.707)
 	var up_ground := Vector3(-0.707, 0, -0.707)
-	cam_pan -= right * dxy.x * wpp + up_ground * dxy.y * wpp * 1.25
-	cam_pan.x = clampf(cam_pan.x, -6.0, 6.0)
-	cam_pan.z = clampf(cam_pan.z, -5.0, 5.0)
-	cam_pan.y = 0.0
+	# 拖动方向跟手: 手指右移->场景右移(镜头左移), 下移->场景下移
+	var move := right * dxy.x * wpp - up_ground * dxy.y * wpp * 1.25
+	cam_pan -= move
+	cam_target -= move # 立即跟手, 不等跟随lerp
+	_clamp_pan()
 
 func setup_shot_kind() -> void:
 	if shot_kind == "closeup":
@@ -3569,6 +3941,23 @@ func setup_shot_kind() -> void:
 		(hero_e["rig"] as Rig).rotation.y = -1.57
 		cam_target = Vector3(-17.8, 0.8, 10.2)
 		cam_ortho = 11.0
+	elif shot_kind == "v10panorama":
+		(hero_e["rig"] as Rig).position = Vector3(0.0, 0, 0.0)
+		cam_target = Vector3(0.0, 0.6, 0.0)
+		cam_ortho = 58.0
+		if hud_layer:
+			hud_layer.visible = false
+	elif shot_kind == "v10occlude":
+		# 主角在南主街贴前景楼北侧, 前景楼整栋淡化露出全身
+		(hero_e["rig"] as Rig).position = Vector3(0.0, 0, 20.5)
+		(hero_e["rig"] as Rig).rotation.y = -2.4
+		cam_target = Vector3(0.0, 0.8, 19.0)
+		cam_ortho = 12.0
+	elif shot_kind == "v10plaza":
+		(hero_e["rig"] as Rig).position = Vector3(2.0, 0, 1.0)
+		(hero_e["rig"] as Rig).rotation.y = -2.2
+		cam_target = Vector3(0.0, 0.7, 0.0)
+		cam_ortho = 16.0
 	elif shot_kind == "sign":
 		# v0.6 招牌近景: 修理(青)+面馆(暖黄)棚顶霓虹牌同框, 人物街面参照
 		(hero_e["rig"] as Rig).position = Vector3(0.4, 0, -2.6)
@@ -3593,24 +3982,31 @@ func face_toward(e: Dictionary, target: Vector3, delta: float, rate := 10.0) -> 
 # 不用 NavigationRegion 烘焙: 本工程碰撞本就是 2D 矩形表, 网格与碰撞同源,
 # 不会出现导航面与碰撞不一致; 静态地图一次生成, 单次寻路实测见 nav_stats。
 const NAV_CELL := 0.25
-const NAV_ORIGIN := Vector2(-25.0, -14.5) # 网格原点 (世界 x,z)
-const NAV_SIZE := Vector2i(204, 112) # 覆盖 x[-25,26] z[-14.5,13.5]
+const NAV_ORIGIN := Vector2(-36.0, -23.5) # 网格原点 (世界 x,z)
+const NAV_SIZE := Vector2i(288, 188) # 覆盖 x[-36,36] z[-23.5,23.5]
 const NAV_RADIUS := 0.34 # 角色半径膨胀
 # 道路可走区: 中央夜市广场 + 南北主街(西/东) + 东西支路(北/南) + 窄巷 + 废墟院落
 # + 店前空地 + 双出口街口 (西出口南街西端/东出口南街东端, 通向下一街区)
 const WALK_RECTS := [
-	Rect2(-11.5, -7.6, 24.5, 15.4), # 中央夜市广场 (含诊所前/摊群间)
-	Rect2(-16.0, -10.4, 3.4, 21.6), # 西街南北主街 x~-14.3
-	Rect2(13.2, -10.4, 3.6, 21.6), # 东街南北主街 x~15
-	Rect2(-23.8, -10.3, 47.6, 3.1), # 北街东西支路 z~-8.85 (中央被北排建筑/摊位碰撞截断成两段, 靠环路绕)
-	Rect2(-24.2, 7.1, 49.4, 3.6), # 南街东西支路 z~8.85 + 西/东双出口
-	Rect2(-21.5, 9.9, 7.0, 2.3), # 废墟院落南侧窄巷 (绕院墙通西出口)
-	Rect2(-20.4, 2.5, 5.2, 7.6), # 废墟院落内部 (东墙门洞进出)
-	Rect2(14.6, -2.2, 6.8, 3.4), # 義體維修店前空地
-	Rect2(-13.4, -7.2, 4.2, 1.9), # 西北窄巷 (广场->西街北段)
-	Rect2(11.8, -7.4, 4.6, 2.2), # 东北窄巷 (广场->东街北段/旅館)
+	# v0.10 灰盒平面: 可行走 x[-35,35] z[-22.5,22.5] = 70x45m
+	Rect2(-35.0, -22.5, 70.0, 7.0), # 北主街 净宽7
+	Rect2(-35.0, 15.5, 70.0, 7.0), # 南主街 净宽7
+	Rect2(-35.0, -22.5, 7.0, 45.0), # 西主街 净宽7
+	Rect2(28.0, -22.5, 7.0, 45.0), # 东主街 净宽7
+	Rect2(-28.0, -2.5, 56.0, 5.0), # 中央东西支路 净宽5
+	Rect2(-2.5, -15.5, 5.0, 31.0), # 中央南北支路 净宽5
+	Rect2(-17.25, -15.5, 4.5, 31.0), # 西南北支路 净宽4.5
+	Rect2(12.75, -15.5, 4.5, 31.0), # 东南北支路 净宽4.5
+	Rect2(-28.0, -10.25, 56.0, 4.5), # 北内东西支路 净宽4.5
+	Rect2(-28.0, 5.75, 56.0, 4.5), # 南内东西支路 净宽4.5
+	Rect2(-7.0, -6.0, 14.0, 12.0), # 中央夜市广场 14x12 交战空地
+	Rect2(-28.0, -14.0, 11.0, 11.0), # 西北武器店前广场 11x11
+	Rect2(17.0, 3.0, 11.0, 11.0), # 东南義體維修前广场 11x11
+	Rect2(-28.0, 3.0, 11.0, 11.0), # 西南废墟院落 11x11 (墙体碰撞截出门洞)
+	Rect2(17.0, -14.0, 11.0, 11.0), # 东北酒吧前空地 11x11
+	Rect2(6.5, -3.0, 4.0, 6.0), # 诊所门前
 ]
-const EXIT_POINTS := [Vector3(-23.6, 0, 8.85), Vector3(24.6, 0, 8.85)]
+const EXIT_POINTS := [Vector3(-31.5, 0, 21.6), Vector3(31.5, 0, 21.6)] # 西南/东南双出口
 var nav_grid: AStarGrid2D
 var nav_stats := {"cells": 0, "solid": 0, "walkable": 0, "last_ms": 0.0, "max_ms": 0.0, "queries": 0}
 var exit_hint_cd := 0.0
@@ -3752,8 +4148,8 @@ func ensure_path(e: Dictionary, dest: Vector3, force := false) -> int:
 
 func collide(pos: Vector3) -> Vector3:
 	# v0.9 拆除硬编码街区边界: 只留世界软边界(出口街口之外), 可达性由寻路图决定
-	pos.x = clampf(pos.x, -24.6, 25.6)
-	pos.z = clampf(pos.z, -14.2, 13.2)
+	pos.x = clampf(pos.x, -35.2, 35.2)
+	pos.z = clampf(pos.z, -22.7, 22.7)
 	for r in OBSTACLES + obstacles:
 		var rect: Rect2 = r
 		var p2 := Vector2(pos.x, pos.z)
@@ -3848,10 +4244,11 @@ func auto_engage(victim: Dictionary, attacker: Dictionary, reason: String) -> vo
 	if victim.is_empty() or attacker.is_empty() or victim["dead"] or attacker["dead"]:
 		return
 	if victim["kind"] != "hero":
-		if not victim["aggro"] or victim["state"] != "combat":
-			victim["aggro"] = true
-			victim["state"] = "combat"
-			print("[auto-engage] enemy=", victim["name"], " reason=", reason)
+		victim["aggro"] = true
+		victim["target"] = attacker
+		victim["state"] = "combat"
+		victim["cool"] = minf(float(victim["cool"]), 0.40)
+		print("[auto-engage] ", victim["name"], " -> ", attacker["name"], " reason=", reason)
 		return
 	if shop_open_id != "" or victim["state"] == "bandage":
 		return
@@ -3865,6 +4262,7 @@ func auto_engage(victim: Dictionary, attacker: Dictionary, reason: String) -> vo
 	victim["has_dest"] = false
 	victim["state"] = "combat"
 	attacker["aggro"] = true
+	attacker["target"] = victim
 	# 及时反击: 冷却压到0.35内(格挡/招架已有反击窗时更短)
 	victim["cool"] = minf(float(victim["cool"]), 0.35)
 	if not already:
@@ -3888,7 +4286,8 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 		if e["state"] == "bandage":
 			interrupt_bandage("受击")
 	else:
-		stats["hero_dmg"] = float(stats["hero_dmg"]) + dmg
+		if int(e.get("team", 1)) == 1:
+			stats["hero_dmg"] = float(stats["hero_dmg"]) + dmg
 		if rng.randf() < 0.4:
 			e["bleed"] = true
 	if float(e["hp"]) <= 0.0:
@@ -3982,10 +4381,17 @@ func start_attack(e: Dictionary, foe: Dictionary) -> void:
 			cd *= 0.58 if stance == "进攻" else (1.65 if stance == "防反" else 1.0)
 		else:
 			cd *= 0.58 if e["kind"] == "claw" else 0.82 * 1.35 # 安保偏守势出手慢
-			cd *= [1.35, 1.0, 0.72][enemy_prof] # 高手敌人压迫感: 出手更频
-			# 双敌围攻: 非主角当前目标者出手间隔拉长, 不双打秒人
-			if hero_e.get("target", {}) != e:
-				cd *= 1.6
+			cd *= [1.35, 1.0, 0.72][prof] # 高手压迫感: 出手更频
+			# 围攻节流: 已有同队在打同一目标时出手间隔拉长, 不集火秒人
+			var gang := 0
+			for e2 in entities:
+				if e2 != e and not e2["dead"] and not e2.get("parked", false) \
+						and int(e2.get("team", 1)) == int(e.get("team", 1)) and e2.get("target", null) == foe:
+					gang += 1
+			if gang >= 1:
+				cd *= 1.45
+			if gang >= 2:
+				cd *= 1.35
 		e["cool"] = cd
 	if e["kind"] == "hero":
 		stats["hero_attacks"] = int(stats["hero_attacks"]) + 1
@@ -3994,8 +4400,10 @@ func start_attack(e: Dictionary, foe: Dictionary) -> void:
 	# 被锁定即对峙: 敌人出手锁定主角->主角自动对峙; 主角出手->敌人仇恨
 	if foe["kind"] == "hero":
 		auto_engage(foe, e, "被锁定")
-	elif e["kind"] == "hero":
+	else:
 		foe["aggro"] = true
+		if foe.get("target", null) == null:
+			foe["target"] = e
 	spawn_float(e, str(mv["name"]), Color(1, 1, 1))
 	# 挥空破风(短促, 低于命中声): 六武器在真实拟音内区分音高/轻重
 	# 双匕轻快高 / 直刃脆 / 太刀中 / 剑盾略闷 / 长矛低沉长 / 重刃最沉
@@ -4056,9 +4464,9 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 		block_p += [-0.10, 0.0, 0.10][hero_prof]
 		dodge_p += [-0.06, 0.0, 0.06][hero_prof]
 	else:
-		parry_p = [0.02, 0.06, 0.16][enemy_prof]
-		block_p = [0.04, 0.10, 0.22][enemy_prof]
-		dodge_p = [0.02, 0.05, 0.12][enemy_prof]
+		parry_p = [0.02, 0.06, 0.16][foe_prof]
+		block_p = [0.04, 0.10, 0.22][foe_prof]
+		dodge_p = [0.02, 0.05, 0.12][foe_prof]
 	if att["kind"] == "hero" and hero_weapon == "great" and bool(mv.get("break_guard", false)):
 		parry_p *= 0.55 # 重刃破防: 招架/格挡概率大降
 		block_p *= 0.60
@@ -4159,6 +4567,8 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 
 
 func update_entity(e: Dictionary, delta: float) -> void:
+	if e.get("parked", false):
+		return
 	var rig: Rig = e["rig"]
 	var lab: Label3D = e["label"]
 	var bar: Label3D = e["bar"]
@@ -4376,25 +4786,53 @@ func update_entity(e: Dictionary, delta: float) -> void:
 						log_msg("搜刮：零件+%d，金钱+%d" % [gain_parts, gain])
 						e["state"] = "idle"
 	else:
-		var dist_h := rig.position.distance_to((hero_e["rig"] as Rig).position)
+		# v0.10 队伍AI: 选最近敌对目标; 队友跟随主角/集火主角目标, 敌人仇恨追击
 		var hero_pos: Vector3 = (hero_e["rig"] as Rig).position
-		if hero_pos.x > 4.5 and hero_pos.x < 9.2 and hero_pos.z < -2.4 and hero_pos.z > -5.4:
-			e["aggro"] = false # 诊所门口安全区 (扩图后不覆盖东区)
+		var my_team := int(e.get("team", 1))
+		if my_team == 1 and hero_pos.x > 6.5 and hero_pos.x < 10.5 and hero_pos.z > -3.0 and hero_pos.z < 3.0:
+			e["aggro"] = false # 诊所门口安全区
+		var foe: Dictionary = e.get("target", {}) if e.get("target", null) != null else {}
+		if foe.is_empty() or foe["dead"] or foe.get("parked", false) or int(foe.get("team", 1)) == my_team:
+			foe = {}
+			var best_d := 1e9
+			for e2 in entities:
+				if e2 == e or e2["dead"] or e2.get("parked", false) or int(e2.get("team", 1)) == my_team:
+					continue
+				var dd := rig.position.distance_to((e2["rig"] as Rig).position)
+				if dd < best_d:
+					best_d = dd
+					foe = e2
+			if not foe.is_empty():
+				e["target"] = foe
+		var foe_dist := rig.position.distance_to((foe["rig"] as Rig).position) if not foe.is_empty() else 999.0
+		var hero_retreating: bool = my_team == 0 and hero_e["state"] in ["move", "loot"]
 		if str(e["state"]) == "enter" and not e["aggro"]:
-			# 刷新入场: 从街口走回驻地, 不贴脸生成
 			moving = walk_toward(e, e["home"], delta, 3.1)
 			run = true
 			if not moving:
 				e["state"] = "idle"
-			if dist_h < 3.0:
+			if foe_dist < 3.2 and not foe.is_empty():
 				e["aggro"] = true
 				e["state"] = "combat"
-		elif (e["aggro"] or dist_h < 3.4) and not hero_e["dead"]:
+		elif not foe.is_empty() and not foe["dead"] and (e["aggro"] or foe_dist < 4.4) and not hero_retreating:
 			e["aggro"] = true
 			e["state"] = "combat"
-			moving = combat_step(e, hero_e, delta)
-		elif rig.position.distance_to(e["home"]) > 0.6:
-			moving = walk_toward(e, e["home"], delta, 2.4)
+			moving = combat_step(e, foe, delta)
+		elif my_team == 0:
+			# 队友跟随: 主角侧后方站位, 撤退点击时全队跟随脱战
+			e["aggro"] = false
+			var slot_off := Vector3(-1.6, 0, -1.8) if e["kind"] == "claw" else Vector3(-1.6, 0, 1.8)
+			var follow_pos: Vector3 = hero_pos + slot_off
+			if rig.position.distance_to(follow_pos) > 1.1:
+				moving = walk_toward(e, follow_pos, delta, 3.6 if hero_retreating else 3.0)
+				run = hero_retreating
+				e["state"] = "follow"
+			else:
+				e["state"] = "idle"
+				face_toward(e, hero_pos + Vector3(-4, 0, 0), delta, 5.0)
+				apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]), clampf(delta * 4.0, 0, 1)))
+		elif rig.position.distance_to(e["home"]) > 0.8:
+			moving = walk_toward(e, e["home"], delta, 2.6)
 		else:
 			apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]), clampf(delta * 4.0, 0, 1)))
 	if moving:
@@ -4510,8 +4948,8 @@ func update_entity(e: Dictionary, delta: float) -> void:
 func respawn_hero() -> void:
 	var e := hero_e
 	var rig: Rig = e["rig"]
-	rig.position = Vector3(6.6, 0, -3.2)
-	rig.rotation = Vector3(0, 2.6, 0)
+	rig.position = Vector3(8.4, 0, 0.0)
+	rig.rotation = Vector3(0, -1.57, 0)
 	e["hp"] = e["maxhp"]
 	e["dead"] = false
 	e["bleed"] = false
@@ -4530,10 +4968,11 @@ func respawn_hero() -> void:
 	set_hero_weapon_visible(true)
 	apply_pose(e, pose_guard("hero"))
 	for foe in entities:
-		if foe["kind"] != "hero":
+		if int(foe.get("team", 1)) == 1:
 			foe["aggro"] = false
 			foe["counter_t"] = 0.0
-			if not foe["dead"]:
+			foe["target"] = null
+			if not foe["dead"] and not foe.get("parked", false):
 				foe["act"] = {}
 				foe["state"] = "idle"
 	if respawn_flash:
@@ -4547,8 +4986,8 @@ func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
 	var rig: Rig = e["rig"]
 	var hero_pos: Vector3 = (hero_e["rig"] as Rig).position
 	# v0.7 刷新点分布新区: 西街/废墟院落/北街西/北街东/东街/南街, 取离主角最远
-	var points := [Vector3(-14.3, 0, -5.5), Vector3(-17.6, 0, 8.6), Vector3(-16.5, 0, -8.8),
-		Vector3(17.0, 0, -8.8), Vector3(15.0, 0, 6.8), Vector3(-5.0, 0, 8.8), Vector3(-9.2, 0, 3.6)]
+	var points := [Vector3(-31.5, 0, -19.0), Vector3(31.5, 0, -19.0), Vector3(-31.5, 0, 19.0),
+		Vector3(31.5, 0, 19.0), Vector3(-22.5, 0, -19.0), Vector3(22.5, 0, 19.0), Vector3(0.0, 0, -19.0)]
 	var spawn: Vector3 = points[0]
 	var best := -1.0
 	for pt in points:
@@ -4558,6 +4997,8 @@ func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
 			spawn = pt
 	if force_pos != Vector3.INF:
 		spawn = force_pos
+	if int(e.get("team", 1)) == 0:
+		spawn = Vector3(7.2, 0, -1.8 if e["kind"] == "claw" else 1.8) # 队友诊所门口重生
 	rig.position = spawn
 	e["home"] = spawn
 	rig.rotation = Vector3(0, PI / 2.0, 0)
@@ -4566,7 +5007,8 @@ func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
 	e["bleed"] = false
 	e["looted"] = false
 	e["aggro"] = false
-	e["state"] = "enter"
+	e["state"] = "idle" if int(e.get("team", 1)) == 0 else "enter"
+	e["target"] = null
 	e["act"] = {}
 	e["vel"] = Vector3.ZERO
 	e["knock_vel"] = Vector3.ZERO
@@ -4589,7 +5031,7 @@ func separate_bodies() -> void:
 		for j in range(i + 1, entities.size()):
 			var a2: Dictionary = entities[i]
 			var b2: Dictionary = entities[j]
-			if a2["dead"] or b2["dead"]:
+			if a2["dead"] or b2["dead"] or a2.get("parked", false) or b2.get("parked", false):
 				continue
 			var dd := (a2["rig"] as Rig).position.distance_to((b2["rig"] as Rig).position)
 			pair_samples += 1
@@ -4601,6 +5043,8 @@ func _separate_pass() -> void:
 		for j in range(i + 1, entities.size()):
 			var a: Dictionary = entities[i]
 			var b: Dictionary = entities[j]
+			if a.get("parked", false) or b.get("parked", false):
+				continue
 			var arig: Rig = a["rig"]
 			var brig: Rig = b["rig"]
 			var ra := 0.16 if a["dead"] else float(a["radius"])
@@ -4663,7 +5107,7 @@ func walk_toward(e: Dictionary, dest: Vector3, delta: float, speed: float) -> bo
 			break
 	e["path_i"] = i
 	if i >= path.size():
-		return final_d.length() > 0.30
+		return false # 路径走完即到达(终点在障碍内时停在最近可达点, 不原地卡状态)
 	var target: Vector3 = path[i]
 	# 卡住检测: 1.2 秒位移<0.12 则重算路径 (被推挤/分离顶住时自愈)
 	e["path_stuck_t"] = float(e.get("path_stuck_t", 0.0)) + delta
@@ -4787,12 +5231,12 @@ func combat_step(e: Dictionary, foe: Dictionary, delta: float) -> bool:
 		if float(e["retreat_t"]) > 0.0:
 			var back_spd := 2.45 if is_spear else (2.20 if is_dagger else 2.1)
 			want_vel = -to_foe.normalized() * back_spd + side * circle * 1.4
-		# 围攻角度槽位: 两敌人活着时各自占 hero 两侧方位角
+		# 围攻角度槽位: 同队多人打同一目标时各占两侧方位角绕侧
 		if e["kind"] != "hero":
 			var alive_enemies := 0
 			var centroid := Vector3.ZERO
 			for e2 in entities:
-				if e2["kind"] != "hero" and not e2["dead"]:
+				if int(e2.get("team", 1)) == int(e.get("team", 1)) and not e2["dead"] and not e2.get("parked", false):
 					alive_enemies += 1
 					centroid += (e2["rig"] as Rig).position
 			if alive_enemies >= 2:
@@ -4808,6 +5252,18 @@ func combat_step(e: Dictionary, foe: Dictionary, delta: float) -> bool:
 		var vel_cap := 2.50 if is_dagger else (1.95 if is_spear else 3.2)
 		if want_vel.length() > vel_cap:
 			want_vel = want_vel.normalized() * vel_cap
+	# 卡死解卡: 战斗中2秒位移<0.15且未进间合 -> 侧步绕开+换绕圈向
+	e["stuck_t"] = float(e.get("stuck_t", 0.0)) + delta
+	if float(e["stuck_t"]) > 2.0:
+		var last_p: Vector3 = e.get("stuck_pos", rig.position)
+		if rig.position.distance_to(last_p) < 0.15 and dist > maai + 0.3:
+			var side2 := to_foe.normalized().cross(Vector3.UP) * float(e["strafe"])
+			e["inertia_vel"] = side2 * 2.6
+			e["strafe"] = -float(e["strafe"])
+			e["path"] = []
+			print("[unstuck] ", e["name"], " side-step")
+		e["stuck_t"] = 0.0
+		e["stuck_pos"] = rig.position
 	var vel: Vector3 = e.get("vel", Vector3.ZERO)
 	vel = vel.lerp(want_vel, 1.0 - exp(-11.0 * delta))
 	e["vel"] = vel
@@ -4865,10 +5321,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	# 捏合 (Mac 触控板/iPad 双指) 与触控板滚动缩放
 	if event is InputEventMagnifyGesture:
-		set_zoom(cam_zoom * event.factor)
+		zoom_at(event.position, cam_zoom * event.factor)
 		return
 	if event is InputEventPanGesture:
-		set_zoom(cam_zoom * exp(-event.delta.y * 0.012))
+		zoom_at(event.position, cam_zoom * exp(-event.delta.y * 0.012))
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -4886,42 +5342,67 @@ func _unhandled_input(event: InputEvent) -> void:
 	# 滚轮缩放
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var f := 1.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1
-		set_zoom(cam_zoom * pow(f, maxf(event.factor, 1.0)))
+		zoom_at(event.position, cam_zoom * pow(f, maxf(event.factor, 1.0)))
 		return
-	# 触摸: 单指短点=点击, 单指拖动=平移, 双指捏合=缩放
+	# 触摸状态机 v0.10: 短点=指令 / 单指拖动=平移跟手 / 双指捏合=中心锚缩放
+	# 捏合松开一指进入 wait_release, 剩余手指拖动/抬起一律忽略防跳变误触。
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			touch_points[event.index] = event.position
-			if touch_points.size() == 1:
+			if touch_points.size() == 1 and touch_mode == "none":
+				touch_mode = "maybe_tap"
 				press_pos = event.position
+				last_drag_pos = event.position
 				press_time = Time.get_ticks_msec() / 1000.0
 				dragging = false
 			elif touch_points.size() == 2:
+				touch_mode = "pinch"
+				dragging = true
 				var pts: Array = touch_points.values()
-				pinch_dist = pts[0].distance_to(pts[1])
-				dragging = true # 捏合取消点击
+				pinch_start_dist = maxf(pts[0].distance_to(pts[1]), 1.0)
+				pinch_dist = pinch_start_dist
+				pinch_center = (pts[0] + pts[1]) * 0.5
+				pinch_start_zoom = cam_zoom
 		else:
-			var was_single: bool = touch_points.size() == 1
+			var was_mode := touch_mode
 			touch_points.erase(event.index)
-			if was_single and not dragging and Time.get_ticks_msec() / 1000.0 - press_time < 0.45:
+			if was_mode == "maybe_tap" and touch_points.is_empty() \
+					and Time.get_ticks_msec() / 1000.0 - press_time < 0.45:
 				handle_click(event.position)
+			elif was_mode == "pinch":
+				touch_mode = "wait_release" if not touch_points.is_empty() else "none"
 			if touch_points.is_empty():
+				touch_mode = "none"
 				dragging = false
 		return
 	if event is InputEventScreenDrag:
 		if touch_points.has(event.index):
 			touch_points[event.index] = event.position
-		if touch_points.size() == 2:
+		if touch_mode == "pinch" and touch_points.size() == 2:
 			var pts2: Array = touch_points.values()
-			var d: float = pts2[0].distance_to(pts2[1])
-			if pinch_dist > 1.0 and d > 1.0:
-				set_zoom(cam_zoom * d / pinch_dist)
+			var d: float = maxf(pts2[0].distance_to(pts2[1]), 1.0)
+			var center: Vector2 = (pts2[0] + pts2[1]) * 0.5
+			# 以双指中心为锚: 中心移动=平移, 间距变化=缩放, 一次zoom_at同时完成
+			set_camera(cam_target, cam_ortho)
+			var anchor_world := ground_at_screen(pinch_center)
+			set_zoom(pinch_start_zoom * d / pinch_start_dist)
+			set_camera(cam_target, cam_ortho)
+			var now_world := ground_at_screen(center)
+			var delta := anchor_world - now_world
+			delta.y = 0.0
+			cam_pan += delta
+			cam_target += delta
+			_clamp_pan()
+			pinch_center = center
 			pinch_dist = d
-		elif touch_points.size() == 1:
-			if not dragging and event.position.distance_to(press_pos) > 14.0:
+		elif touch_mode == "maybe_tap" or touch_mode == "pan":
+			if touch_mode == "maybe_tap" and event.position.distance_to(press_pos) > 10.0:
+				touch_mode = "pan"
 				dragging = true
-			if dragging:
-				pan_by_screen(event.relative)
+				last_drag_pos = press_pos # 阈值段一并补上, 不丢跟手量
+			if touch_mode == "pan":
+				pan_by_screen(event.position - last_drag_pos)
+				last_drag_pos = event.position
 		return
 	# 鼠标: 短点=点击, 按住拖动=平移
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -4935,10 +5416,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			dragging = false
 		return
 	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
-		if not dragging and event.position.distance_to(press_pos) > 14.0:
+		if not dragging and event.position.distance_to(press_pos) > 10.0:
 			dragging = true
+			last_drag_pos = press_pos
 		if dragging:
-			pan_by_screen(event.relative)
+			pan_by_screen(event.position - last_drag_pos)
+			last_drag_pos = event.position
 
 func handle_click(at: Vector2) -> void:
 	if shop_open_id != "":
@@ -4947,7 +5430,7 @@ func handle_click(at: Vector2) -> void:
 		return
 	# 先点敌人/尸体 (屏幕距离)
 	for e in entities:
-		if e["kind"] == "hero":
+		if e["kind"] == "hero" or int(e.get("team", 1)) == 0 or e.get("parked", false):
 			continue
 		var sp := cam.unproject_position((e["rig"] as Rig).position + Vector3(0, 1.0, 0))
 		if sp.distance_to(at) < 85.0:
@@ -4963,6 +5446,46 @@ func handle_click(at: Vector2) -> void:
 		var t := -from.y / dir.y
 		if t > 0.0:
 			cmd_move(from + dir * t)
+
+## v0.10 3对3测试: 主角+2队友 vs 3敌人, 中央广场列阵开打; 点地面全队撤退
+func start_3v3() -> void:
+	team3_active = true
+	var allies: Array = []
+	var foes: Array = []
+	for e in entities:
+		if e["kind"] == "hero":
+			continue
+		if int(e.get("team", 1)) == 0:
+			allies.append(e)
+		else:
+			foes.append(e)
+	var hero_spots := [Vector3(-5.0, 0, 0.0), Vector3(-6.2, 0, -3.0), Vector3(-6.2, 0, 3.0)]
+	var foe_spots := [Vector3(5.0, 0, 0.0), Vector3(6.2, 0, -3.0), Vector3(6.2, 0, 3.0)]
+	var mine: Array = [hero_e] + allies
+	for i in range(mini(mine.size(), 3)):
+		var e: Dictionary = mine[i]
+		e["parked"] = false
+		(e["rig"] as Rig).visible = true
+		(e["rig"] as Rig).position = hero_spots[i]
+		(e["rig"] as Rig).rotation = Vector3(0, PI / 2.0, 0)
+		e["hp"] = e["maxhp"]; e["dead"] = false; e["bleed"] = false
+		e["act"] = {}; e["aggro"] = true; e["state"] = "combat"
+		e["target"] = foes[i % foes.size()]
+	for i in range(mini(foes.size(), 3)):
+		var e2: Dictionary = foes[i]
+		e2["parked"] = false
+		(e2["rig"] as Rig).visible = true
+		(e2["rig"] as Rig).position = foe_spots[i]
+		(e2["rig"] as Rig).rotation = Vector3(0, -PI / 2.0, 0)
+		e2["hp"] = e2["maxhp"]; e2["dead"] = false; e2["bleed"] = false
+		e2["act"] = {}; e2["aggro"] = true; e2["state"] = "combat"
+		e2["target"] = mine[i % mine.size()]
+		(e2["label"] as Label3D).visible = true
+	for e3 in allies:
+		(e3["label"] as Label3D).visible = true
+	cam_pan = Vector3.ZERO
+	log_msg("3对3开始：点地面全队撤退，点敌人集火")
+	print("[3v3] started mine=", mine.size(), " foes=", foes.size())
 
 func build_game_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -4991,7 +5514,7 @@ func build_game_hud() -> void:
 	root.add_child(hud_hp)
 	_panel(root, Rect2(-300, 22, 276, 70), Vector2(1, 0))
 	hud_money = _hud_label(root, "", Vector2(-280, 32), 24, warm, Vector2(1, 0))
-	_hud_label(root, "夜市断刃 v0.9-3d · 六武器试玩", Vector2(-280, 62), 17, muted, Vector2(1, 0))
+	_hud_label(root, "夜市断刃 v0.10-3d 灰盒 · 六武器", Vector2(-280, 62), 17, muted, Vector2(1, 0))
 	hud_log = _hud_label(root, "", Vector2(28, -216), 20, Color(0.88, 0.92, 0.94), Vector2(0, 1))
 	hud_log.size = Vector2(440, 90)
 	respawn_flash = ColorRect.new()
@@ -5150,6 +5673,23 @@ func build_game_hud() -> void:
 			var pp := pi
 			pb.pressed.connect(func() -> void: set_prof(ih, pp))
 	_hud_label(root, "熟练度切换即时生效", Vector2(28, 216), 14, muted)
+	var tb := Button.new()
+	tb.text = "3对3测试"
+	tb.add_theme_font_override("font", font)
+	tb.add_theme_font_size_override("font_size", 18)
+	tb.position = Vector2(28, 240)
+	tb.size = Vector2(112, 42)
+	var tsb := StyleBoxFlat.new()
+	tsb.bg_color = Color(0.10, 0.16, 0.14, 0.85)
+	tsb.border_color = Color(0.45, 0.95, 0.85, 0.55)
+	tsb.set_border_width_all(1)
+	tsb.set_corner_radius_all(6)
+	tb.add_theme_stylebox_override("normal", tsb)
+	tb.add_theme_stylebox_override("hover", tsb)
+	tb.add_theme_stylebox_override("pressed", tsb)
+	tb.add_theme_color_override("font_color", Color(0.85, 1.0, 0.95))
+	root.add_child(tb)
+	tb.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); start_3v3())
 	build_shop_menu(root)
 	log_msg("点地面移动 · 点敌人自动交战 · 点店铺光圈进店")
 	log_msg("心脏是租来的，今晚先活下去")
@@ -5754,10 +6294,10 @@ func update_npc(n: Dictionary, delta: float) -> void:
 		if d.length() < 0.35:
 			if float(n["wait_t"]) <= 0.0:
 				# 新闲逛目标: 家附近环路点
-				var spots := [Vector3(-14.3, 0, -6.8), Vector3(-14.3, 0, 0.5), Vector3(-6.0, 0, 8.8),
-					Vector3(4.0, 0, 8.8), Vector3(15.0, 0, 4.5), Vector3(15.0, 0, -7.2),
-					Vector3(0.5, 0, 1.6), Vector3(-6.5, 0, -3.2), Vector3(6.8, 0, -2.8),
-					Vector3(18.2, 0, -7.4), Vector3(-16.5, 0, -8.8), Vector3(12.9, 0, -8.9)]
+				var spots := [Vector3(-22.5, 0, -8.5), Vector3(-15.0, 0, 0.0), Vector3(0.0, 0, -4.0),
+					Vector3(0.0, 0, 4.0), Vector3(15.0, 0, 0.0), Vector3(22.5, 0, -8.5),
+					Vector3(-31.5, 0, -8.0), Vector3(31.5, 0, 8.0), Vector3(-15.0, 0, 19.0),
+					Vector3(15.0, 0, 19.0), Vector3(22.5, 0, 8.5), Vector3(-22.5, 0, 8.5)]
 				var home: Vector3 = n["home"]
 				var cand: Array = []
 				for sp in spots:
@@ -6093,6 +6633,8 @@ func demo07_update(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	# v0.10 低帧子步进: 单步<=0.05防穿墙/越路径点振荡, 游戏速度不随帧率变慢
+	delta = minf(delta, 0.30)
 	_adaptive_quality(get_process_delta_time())
 	update_neon_flicker()
 	# 顿帧: 真实毫秒计时, 期间 time_scale 压到基准 0.08 (旷野)
@@ -6120,14 +6662,23 @@ func _process(delta: float) -> void:
 		v08_test_update(delta)
 	if v09_test:
 		v09_test_update(delta)
+	if v10_test:
+		v10_test_update(delta)
 	if demo09:
 		demo09_update(delta)
-	for e in entities:
-		update_entity(e, delta)
-	separate_bodies()
+	if demo10:
+		demo10_update(delta)
+	if demo3v3:
+		demo3v3_update(delta)
+	var sub_n := clampi(int(ceil(delta / 0.05)), 1, 6)
+	var sub_d := delta / float(sub_n)
+	for _sub in range(sub_n):
+		for e in entities:
+			update_entity(e, sub_d)
+		separate_bodies()
+		for n in npcs:
+			update_npc(n, sub_d)
 	update_floaters(delta)
-	for n in npcs:
-		update_npc(n, delta)
 	# v0.7 遮挡淡化 + 灯光剔除 + 到店自动开菜单
 	update_occluders(delta)
 	light_cull_t -= delta
@@ -6167,7 +6718,7 @@ func _process(delta: float) -> void:
 	# 光圈+镜头跟随
 	var hp3: Vector3 = (hero_e["rig"] as Rig).position
 	hero_ring.position = hp3 + Vector3(0, 0.04, 0)
-	var want := Vector3(clampf(hp3.x, -21.5, 22.5), 0.6, clampf(hp3.z, -9.5, 10.8)) + cam_pan
+	var want := Vector3(clampf(hp3.x, -31.0, 31.0), 0.6, clampf(hp3.z, -19.0, 19.0)) + cam_pan
 	if shot_mode == "":
 		cam_target = cam_target.lerp(want, clampf(delta * 3.2, 0, 1))
 	set_camera(cam_target, cam_ortho)
@@ -6175,12 +6726,18 @@ func _process(delta: float) -> void:
 	# 录像帧捕获
 	if capture_dir != "":
 		capture_acc += delta
-		var cap_step := 0.033 if demo09 else 0.05
+		var cap_step := 0.033 if (demo09 or demo10 or demo3v3) else 0.05
 		if capture_acc >= cap_step:
-			capture_acc -= cap_step
 			var img := get_viewport().get_texture().get_image()
-			img.save_png("%s/frame_%04d.png" % [capture_dir, capture_idx])
+			# 低帧时补重复帧保持录像时序=游戏时序 (不加速播放); JPG+文件复制省IO
+			var dup := mini(int(capture_acc / cap_step), 12)
+			capture_acc -= cap_step * dup
+			var first_path := "%s/frame_%04d.jpg" % [capture_dir, capture_idx]
+			img.save_jpg(first_path, 0.82)
 			capture_idx += 1
+			for _d in range(dup - 1):
+				DirAccess.copy_absolute(first_path, "%s/frame_%04d.jpg" % [capture_dir, capture_idx])
+				capture_idx += 1
 
 
 # ---------- v0.9 验收: 真实点击输入六处往返 + 双出口 ----------
@@ -6203,8 +6760,8 @@ const V09_ROUTES := [
 func _v09_click_world(world: Vector3, click_h := 0.0) -> Vector2:
 	# 玩家视角: 先把镜头平移到目标附近 (等同拖动平移), 再点屏幕坐标
 	cam_pan = Vector3(world.x, 0, world.z) - Vector3(
-		clampf((hero_e["rig"] as Rig).position.x, -21.5, 22.5), 0,
-		clampf((hero_e["rig"] as Rig).position.z, -9.5, 10.8))
+		clampf((hero_e["rig"] as Rig).position.x, -31.0, 31.0), 0,
+		clampf((hero_e["rig"] as Rig).position.z, -19.0, 19.0))
 	cam_target = Vector3(world.x, 0.6, world.z)
 	# 把目标投影到屏幕中上部 (640,300), 避开底部按钮区, 等同玩家平移镜头后点按
 	for _it in range(3):
@@ -6343,4 +6900,284 @@ func demo09_update(delta: float) -> void:
 			if (hp.distance_to(V09_CLINIC) < 1.1 and hero_e["state"] == "idle") or demo09_t > 45.0:
 				print("DEMO09_DONE pos=", hp, " t=", demo09_t,
 					" nav_queries=", nav_stats["queries"], " max_ms=", nav_stats["max_ms"])
+				get_tree().quit()
+
+# ---------- v0.10 验收: 环路真实点击 + 触摸注入 + 3对3 ----------
+const V10_RING := [
+	["clinic", Vector3(8.4, 0, 0.0)],
+	["w-branch", Vector3(-15.0, 0, 0.0)],
+	["w-main", Vector3(-31.5, 0, -8.0)],
+	["nw", Vector3(-31.5, 0, -19.0)],
+	["n-main1", Vector3(-15.0, 0, -19.0)],
+	["n-main2", Vector3(0.0, 0, -19.0)],
+	["n-main3", Vector3(15.0, 0, -19.0)],
+	["ne", Vector3(31.5, 0, -19.0)],
+	["e-main1", Vector3(31.5, 0, -8.0)],
+	["e-main2", Vector3(31.5, 0, 8.0)],
+	["se", Vector3(31.5, 0, 19.0)],
+	["s-main1", Vector3(15.0, 0, 19.0)],
+	["s-main2", Vector3(0.0, 0, 19.0)],
+	["s-main3", Vector3(-15.0, 0, 19.0)],
+	["sw", Vector3(-31.5, 0, 19.0)],
+	["w-main2", Vector3(-31.5, 0, 8.0)],
+	["ruins", Vector3(-22.5, 0, 8.5)],
+	["w-branch2", Vector3(-15.0, 0, 0.0)],
+	["clinic2", Vector3(8.4, 0, 0.0)],
+]
+
+func _park_all_foes() -> void:
+	for e in entities:
+		if e["kind"] == "hero":
+			continue
+		e["parked"] = true
+		(e["rig"] as Rig).visible = false
+		(e["label"] as Label3D).visible = false
+		(e["bar"] as Label3D).visible = false
+		e["aggro"] = false
+		e["state"] = "idle"
+		e["act"] = {}
+
+func _touch_event(idx: int, pos: Vector2, pressed: bool) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = idx
+	ev.position = pos
+	ev.pressed = pressed
+	get_viewport().push_input(ev, true)
+
+func _drag_event(idx: int, pos: Vector2, rel: Vector2) -> void:
+	var ev := InputEventScreenDrag.new()
+	ev.index = idx
+	ev.position = pos
+	ev.relative = rel
+	get_viewport().push_input(ev, true)
+
+## 触摸验收: 单指拖动平移量/方向、双指捏合缩放比+锚点、松一指不跳、误触0
+func _v10_touch_test() -> Array:
+	var out: Array = []
+	reset_camera()
+	cam_target = Vector3(0, 0.6, 0)
+	set_camera(cam_target, cam_ortho)
+	var hero_dest_before: Vector3 = hero_e.get("dest", Vector3.ZERO)
+	var hero_state_before: String = hero_e["state"]
+	# 单指拖动: (640,360)->(760,430) 右下拖, 场景应跟手右下 = 镜头向左上
+	var pan0 := cam_pan
+	_touch_event(0, Vector2(640, 360), true)
+	for i in range(1, 7):
+		_drag_event(0, Vector2(640 + i * 20, 360 + i * 12), Vector2(20, 12))
+	var pan1 := cam_pan
+	_touch_event(0, Vector2(760, 432), false)
+	var pan_delta := pan1 - pan0
+	# 右移分量: cam_pan 沿 -right; 下移: 沿 +up_ground. 投影校验符号
+	var right := Vector3(0.707, 0, -0.707)
+	var up_g := Vector3(-0.707, 0, -0.707)
+	var pan_ok: bool = pan_delta.dot(-right) > 0.3 and pan_delta.dot(up_g) > 0.15
+	out.append("touch_pan delta=(%.2f,%.2f) follow=%s" % [pan_delta.x, pan_delta.z, "PASS" if pan_ok else "FAIL"])
+	# 松手不回弹: 等一帧后 pan 不变 (此处同步检查状态机已复位)
+	out.append("touch_release mode=%s pan_kept=%s" % [touch_mode, "PASS" if cam_pan.distance_to(pan1) < 0.01 else "FAIL"])
+	# 双指捏合放大: 两指 (560,360)(720,360) -> (480,360)(800,360), 间距160->320 期望zoom x2(封顶1.8)
+	reset_camera()
+	cam_target = Vector3(0, 0.6, 0)
+	set_camera(cam_target, cam_ortho)
+	var anchor_before := ground_at_screen(Vector2(640, 360))
+	_touch_event(0, Vector2(560, 360), true)
+	_touch_event(1, Vector2(720, 360), true)
+	for i in range(1, 6):
+		var spread := i * 16.0
+		_drag_event(0, Vector2(560 - spread, 360), Vector2(-16, 0))
+		_drag_event(1, Vector2(720 + spread, 360), Vector2(16, 0))
+	var zoom_after := cam_zoom
+	set_camera(cam_target, cam_ortho)
+	var anchor_after := ground_at_screen(Vector2(640, 360))
+	var anchor_err := anchor_before.distance_to(anchor_after)
+	out.append("touch_pinch zoom=%.2f anchor_err=%.2fm %s" % [zoom_after, anchor_err,
+		"PASS" if zoom_after > 1.65 and anchor_err < 0.6 else "FAIL"])
+	# 松开一指后剩余手指拖动不跳变
+	var pan_before_release := cam_pan
+	var zoom_before_release := cam_zoom
+	_touch_event(1, Vector2(800, 360), false)
+	_drag_event(0, Vector2(420, 420), Vector2(-60, 60))
+	_touch_event(0, Vector2(420, 420), false)
+	var jump := cam_pan.distance_to(pan_before_release) + absf(cam_zoom - zoom_before_release)
+	out.append("touch_pinch_release jump=%.3f %s" % [jump, "PASS" if jump < 0.05 else "FAIL"])
+	# 误触: 平移/捏合全程主角指令不变
+	var mis: bool = hero_e["state"] == hero_state_before and (hero_e.get("dest", Vector3.ZERO) as Vector3).distance_to(hero_dest_before) < 0.01
+	out.append("touch_misinput=%s" % ("0 PASS" if mis else "FAIL"))
+	reset_camera()
+	return out
+
+func v10_test_update(delta: float) -> void:
+	v10_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match v10_step:
+		0:
+			if v10_t > 0.4:
+				unlock_audio()
+				_park_all_foes()
+				hero_e["hp"] = 999.0
+				v10_log.append("nav cells=%d walkable=%d obstacles=%d occluders=%d" % [
+					nav_stats["cells"], nav_stats["walkable"],
+					OBSTACLES.size() + obstacles.size(), occluders.size()])
+				for line in _v10_touch_test():
+					v10_log.append(line)
+				base_time_scale = 3.0
+				Engine.time_scale = 3.0
+				v10_leg = 1
+				v10_step = 1
+				v10_t = 0.0
+		1:
+			var dest: Vector3 = V10_RING[v10_leg][1]
+			_v09_click_world(dest)
+			cam_pan = Vector3.ZERO
+			v10_mark = {"t0": game_t, "path_pts": (hero_e.get("path", []) as Array).size()}
+			v10_log.append("leg %s click dest=(%.1f,%.1f) path_pts=%d" % [
+				V10_RING[v10_leg][0], dest.x, dest.z, v10_mark["path_pts"]])
+			v10_step = 2
+			v10_t = 0.0
+		2:
+			var dest2: Vector3 = V10_RING[v10_leg][1]
+			var arrived: bool = hp.distance_to(dest2) < 1.4 and hero_e["state"] == "idle"
+			if not arrived and hero_e["state"] == "idle" and v10_t > 1.0:
+				_v09_click_world(dest2)
+				cam_pan = Vector3.ZERO
+			if arrived or v10_t > 45.0:
+				v10_log.append("leg %s %s end=(%.1f,%.1f) dist=%.2f time=%.1fs" % [
+					V10_RING[v10_leg][0], "PASS" if arrived else "FAIL", hp.x, hp.z,
+					hp.distance_to(dest2), game_t - float(v10_mark["t0"])])
+				v10_leg += 1
+				v10_step = 3 if v10_leg >= V10_RING.size() else 1
+				v10_t = 0.0
+		3:
+			# 3对3: 开打25秒(游戏时)统计攻击/位移/卡死, 再点地面撤退
+			base_time_scale = 2.5
+			Engine.time_scale = 2.5
+			start_3v3()
+			for e in entities:
+				e["hp"] = 999.0
+				e["maxhp"] = 999.0
+				v10_mark[e["name"]] = (e["rig"] as Rig).position
+			v10_mark["attacks0"] = int(stats["hero_attacks"]) + int(stats["enemy_attacks"])
+			v10_step = 4
+			v10_t = 0.0
+		4:
+			if v10_t > 25.0:
+				var moved_min := 999.0
+				for e in entities:
+					var d0: Vector3 = v10_mark.get(e["name"], Vector3.ZERO)
+					moved_min = minf(moved_min, (e["rig"] as Rig).position.distance_to(d0))
+				var attacks := int(stats["hero_attacks"]) + int(stats["enemy_attacks"]) - int(v10_mark["attacks0"])
+				v10_log.append("3v3 fight attacks=%d min_moved=%.1fm min_pair=%.2f %s" % [
+					attacks, moved_min, min_pair_dist,
+					"PASS" if attacks >= 6 and moved_min > 1.0 else "FAIL"])
+				_v09_click_world(Vector3(-22.5, 0, 8.5)) # 点废墟院落撤退
+				cam_pan = Vector3.ZERO
+				v10_step = 5
+				v10_t = 0.0
+		5:
+			if hero_e["state"] in ["idle", "combat"] and hp.distance_to(Vector3(-22.5, 0, 8.5)) > 3.0:
+				_v09_click_world(Vector3(-22.5, 0, 8.5))
+				cam_pan = Vector3.ZERO
+			if v10_t > 20.0:
+				var allies_near := 0
+				for e in entities:
+					if int(e.get("team", 1)) == 0 and e["kind"] != "hero" and not e["dead"]:
+						if (e["rig"] as Rig).position.distance_to(hp) < 9.0:
+							allies_near += 1
+				v10_log.append("3v3 retreat hero=(%.1f,%.1f) allies_near=%d %s" % [
+					hp.x, hp.z, allies_near,
+					"PASS" if hp.x < -14.0 and allies_near >= 1 else "FAIL"])
+				v10_log.append("nav queries=%d max_ms=%.2f batch=%s" % [
+					nav_stats["queries"], nav_stats["max_ms"], str(batch_stats)])
+				print("V10_TEST_DONE ", " | ".join(v10_log))
+				get_tree().quit()
+
+## v0.10 环路录像: 触摸平移/捏合演示 -> 回正 -> 真实点击绕环一圈 (正常镜头跟随)
+func demo10_update(delta: float) -> void:
+	demo10_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match demo10_step:
+		0:
+			if demo10_t > 0.5:
+				unlock_audio()
+				_park_all_foes()
+				hero_e["hp"] = 999.0
+				base_time_scale = 2.0
+				Engine.time_scale = 2.0
+				demo10_step = 1
+				demo10_t = 0.0
+		1: # 单指拖动平移演示 (注入触摸事件, 与真机同一路径)
+			var k := clampf(demo10_t / 1.6, 0.0, 1.0)
+			if demo10_t <= delta * 1.5:
+				_touch_event(0, Vector2(640, 360), true)
+			_drag_event(0, Vector2(640 + 220.0 * k, 360 + 90.0 * k), Vector2(220.0 * delta / 1.6, 90.0 * delta / 1.6))
+			if k >= 1.0:
+				_touch_event(0, Vector2(860, 450), false)
+				demo10_step = 2
+				demo10_t = 0.0
+		2: # 双指捏合放大演示
+			var k2 := clampf(demo10_t / 1.6, 0.0, 1.0)
+			if demo10_t <= delta * 1.5:
+				_touch_event(0, Vector2(560, 360), true)
+				_touch_event(1, Vector2(720, 360), true)
+			var spread := 85.0 * k2
+			_drag_event(0, Vector2(560 - spread, 360), Vector2(-85.0 * delta / 1.6, 0))
+			_drag_event(1, Vector2(720 + spread, 360), Vector2(85.0 * delta / 1.6, 0))
+			if k2 >= 1.0:
+				_touch_event(1, Vector2(805, 360), false)
+				_touch_event(0, Vector2(475, 360), false)
+				demo10_step = 3
+				demo10_t = 0.0
+		3:
+			if demo10_t > 0.8:
+				reset_camera()
+				v10_leg = 1
+				demo10_step = 4
+				demo10_t = 0.0
+		4:
+			var dest: Vector3 = V10_RING[v10_leg][1]
+			_v09_click_world(dest)
+			cam_pan = Vector3.ZERO
+			print("DEMO10_LEG ", V10_RING[v10_leg][0], " dest=", dest)
+			demo10_step = 5
+			demo10_t = 0.0
+		5:
+			var dest2: Vector3 = V10_RING[v10_leg][1]
+			if hero_e["state"] == "idle" and hp.distance_to(dest2) >= 1.4 and demo10_t > 1.0:
+				_v09_click_world(dest2)
+				cam_pan = Vector3.ZERO
+			if (hp.distance_to(dest2) < 1.4 and hero_e["state"] == "idle") or demo10_t > 40.0:
+				print("DEMO10_ARRIVED ", V10_RING[v10_leg][0], " pos=", hp, " t=", demo10_t)
+				v10_leg += 1
+				if v10_leg >= V10_RING.size():
+					print("DEMO10_DONE nav_queries=", nav_stats["queries"], " max_ms=", nav_stats["max_ms"])
+					get_tree().quit()
+				else:
+					demo10_step = 4
+					demo10_t = 0.0
+
+## v0.10 3对3录像: 列阵开打 -> 绕侧追击 -> 点地面撤退废墟
+func demo3v3_update(delta: float) -> void:
+	demo3v3_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match demo3v3_step:
+		0:
+			if demo3v3_t > 0.5:
+				unlock_audio()
+				base_time_scale = 1.0
+				Engine.time_scale = 1.0
+				start_3v3()
+				demo3v3_step = 1
+				demo3v3_t = 0.0
+		1:
+			if demo3v3_t > 22.0:
+				_v09_click_world(Vector3(-22.5, 0, 8.5))
+				cam_pan = Vector3.ZERO
+				print("DEMO3V3_RETREAT hero=", hp)
+				demo3v3_step = 2
+				demo3v3_t = 0.0
+		2:
+			if hero_e["state"] in ["idle", "combat"] and hp.distance_to(Vector3(-22.5, 0, 8.5)) > 3.0:
+				_v09_click_world(Vector3(-22.5, 0, 8.5))
+				cam_pan = Vector3.ZERO
+			if demo3v3_t > 18.0 or (hp.distance_to(Vector3(-22.5, 0, 8.5)) < 2.0 and hero_e["state"] == "idle"):
+				print("DEMO3V3_DONE hero=", hp, " t=", demo3v3_t)
 				get_tree().quit()
