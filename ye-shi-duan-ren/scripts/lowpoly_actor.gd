@@ -18,7 +18,7 @@ var visor_m: MeshInstance3D
 var belt_m: MeshInstance3D
 var abdomen_m: MeshInstance3D
 var neck_m: MeshInstance3D
-var jaw_m: MeshInstance3D
+var neck_yoke_m: MeshInstance3D # 斜方肌/肩颈承托: 颈基斜坡入肩, 无整根颈柱悬空
 var nose_m: MeshInstance3D
 var crest_m: MeshInstance3D
 var crest2_m: MeshInstance3D
@@ -27,6 +27,7 @@ var pack_m: MeshInstance3D
 var skirt_m: MeshInstance3D
 var pouch_m: MeshInstance3D
 var pauldrons: Array[MeshInstance3D] = []
+var shoulder_caps: Array[MeshInstance3D] = [] # 全员袖筒肩盖: 盖住上臂关节球防穿模
 var segments: Array[MeshInstance3D] = [] # 0-3 腿(大/小 x2) 4-7 臂(上/前 x2)
 var hands: Array[MeshInstance3D] = []
 var boots: Array[MeshInstance3D] = []
@@ -39,6 +40,8 @@ var hair_parts: Array[MeshInstance3D] = []
 var plate_parts: Array[MeshInstance3D] = [] # 安保甲片分层
 var cyber_rings: Array[MeshInstance3D] = []
 var coat_flaps: Array[MeshInstance3D] = []
+var hip_cover_m: MeshInstance3D # 裤装髋盖: 腹部前移时盖住双腿上端关节
+var waist_bridge_m: MeshInstance3D # 腰腹桥: 连接骨盆与腹部, 前倾不露缝
 var jacket_parts: Array[MeshInstance3D] = [] # 主角夹克: 领/拉链/口袋/肩盖/袖口/靴筒
 var is_hero := false
 var parts: Array = []
@@ -114,6 +117,56 @@ func _disc(r: float, h: float, m: Material) -> MeshInstance3D:
 	n.mesh = cm
 	return _add(n)
 
+## 人类头型连续网格 (Hao: 下巴凸起圆球是什么, 要真实下巴):
+## 旧版椭球头+下颌椭球, 下颌球前凸超过面部成圆球下巴。现单网格
+## 环形截面: 颅顶->额->眉->颊->下颌线收分->颏部->颏下, 轮廓连续
+## 无球体拼接; 颏前点内收于唇鼻之后, 下颌角在耳下收窄。
+## Hao 头部透明/颈部暴露根修: 旧下段环收得太窄太高 (颏下半宽
+## 0.022<颈半径0.05), 侧后看下半头缺失、颈柱比下颌还宽成矩形
+## 柱。现下颌角/颏下保持头颅量感并向后包住颈顶 (中心z后移),
+## 颏前点仍内收 (z=0.058), 底环收到颈径内与颈柱重叠衔接。
+func _head_mesh(m: Material) -> MeshInstance3D:
+	# [y, 半宽, 半深, 中心z] 相对 head_pos, 单位米 (主角尺寸)
+	var rings := [
+		[0.130, 0.010, 0.012, -0.004], # 颅顶
+		[0.118, 0.052, 0.060, -0.005],
+		[0.092, 0.080, 0.088, -0.003],
+		[0.058, 0.092, 0.099, 0.000], # 额
+		[0.022, 0.095, 0.102, 0.002], # 眉/颞最宽
+		[-0.014, 0.090, 0.098, 0.004], # 眼颊
+		[-0.046, 0.082, 0.091, 0.005], # 颧下收分
+		[-0.074, 0.074, 0.086, 0.004], # 下颌上段 (后缘包住颈顶)
+		[-0.100, 0.068, 0.080, 0.002], # 下颌线/下颌角
+		[-0.122, 0.061, 0.073, -0.002], # 下颌角收分, 宽于颈柱
+		[-0.140, 0.052, 0.064, -0.006], # 颏部 (前点 z=0.058, 内收于鼻唇)
+		[-0.154, 0.042, 0.055, -0.008], # 颏下/下颌底
+		[-0.166, 0.030, 0.042, -0.008], # 下颌底包颈
+		[-0.174, 0.012, 0.020, -0.006], # 底收口藏入颈柱内
+	]
+	var seg := 24
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(rings.size() - 1):
+		for j in range(seg):
+			var quad: Array[Vector3] = []
+			for rj in [[i, j], [i, j + 1], [i + 1, j], [i + 1, j + 1]]:
+				var r: Array = rings[rj[0]]
+				var t := TAU * float(rj[1]) / float(seg)
+				quad.append(Vector3(cos(t) * float(r[1]), float(r[0]),
+					float(r[3]) + sin(t) * float(r[2])))
+			for v in [quad[0], quad[1], quad[2], quad[1], quad[3], quad[2]]:
+				st.add_vertex(v)
+	st.index() # 焊接重复顶点后法线平滑, 旧版逐面法线成矩形刻面
+	st.generate_normals()
+	var n := MeshInstance3D.new()
+	n.mesh = st.commit()
+	# 头材质独立副本: 强制不透明+双面, 任何角度无缺面/透明感
+	var hm := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+	hm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	hm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	n.material_override = hm
+	return _add(n)
+
 func make_actor(c: Dictionary) -> void:
 	cfg = c
 	bulk = float(c.get("bulk", 1.0))
@@ -133,19 +186,21 @@ func make_actor(c: Dictionary) -> void:
 	chest_m = _sph(Vector3(.33 * b, .30, .10), edge)
 	abdomen_m = _sph(Vector3(.27 * b, .30, .20), cloth)
 	pelvis_m = _sph(Vector3(.31 * b, .24, .23), cloth)
+	hip_cover_m = _cone(0.70, 1.0, cloth) # 短裤/裤腰筒盖髋关节
+	waist_bridge_m = _sph(Vector3(.30 * b, .30, .22), cloth)
 	belt_m = _cone(1.0, 1.04, dark)
 	belt_m.scale = Vector3(.32 * b, .075, .24)
-	neck_m = _cone(0.85, 1.0, skin)
-	neck_m.scale = Vector3(.095, .13, .095)
-	# 头: 椭球头型 + 下颌 + 鼻 + 耳
-	head_m = _sph(Vector3(.185, .255, .205), skin)
-	jaw_m = _sph(Vector3(.145, .13, .16), skin)
+	neck_m = _cone(0.88, 1.06, skin) # 上细下粗入肩, 非等径矩形柱
+	neck_m.scale = Vector3(.11, .13, .105)
+	# 肩颈承托 (斜方肌/衣领下斜坡): 爪刃/安保用甲色, 其余衣色
+	neck_yoke_m = _sph(Vector3.ONE, armor if style in ["claw", "security"] else cloth)
+	# 头: 连续环形网格 (颅/颊/下颌线/颏一体, 无下颌圆球) + 鼻 + 耳
+	head_m = _head_mesh(skin)
 	nose_m = _sph(Vector3(.035, .055, .045), skin)
-	visor_m = _sph(Vector3(.16, .045, .05), accent)
-	for s in [-1.0, 1.0]:
-		var ear := _sph(Vector3(.035, .06, .045), skin)
-		ear.set_meta("side", s)
-		hair_parts.append(ear) # 借 hair_parts 统一跟头定位 (meta side=耳)
+	# 主角眼罩绿色霓虹强发光(Hao), 安保眼罩保持其 accent 色
+	visor_m = _sph(Vector3(.16, .045, .05),
+		_mat(Color("#00e63c"), 0.2, 1.8) if is_hero else accent)
+	# 头部两侧耳朵部件全部删除(Hao: 若两边是耳朵的话, 删除), 全员
 	# 肢体锥形段: 大腿粗->膝细, 小腿肌腹->踝细; 上臂粗->肘细, 前臂->腕细
 	var sleeve: Material = skin if style == "claw" else (armor if style == "security" else cloth)
 	var leg_mat: Material = cloth
@@ -155,6 +210,9 @@ func make_actor(c: Dictionary) -> void:
 		[0.66, 1.0], [0.55, 0.88], [0.66, 1.0], [0.55, 0.88]]
 	for i in range(8):
 		segments.append(_cone(tapers[i][0], tapers[i][1], seg_mats[i]))
+	# 袖筒肩盖(全员): 沿上臂轴的椭球袖口, 直径大于关节球与袖筒
+	for i in range(2):
+		shoulder_caps.append(_sph(Vector3.ONE, sleeve))
 	# 肌腹球: 大腿/小腿/上臂/前臂中段隆起, 轮廓有粗细变化
 	for i in range(8):
 		bulges.append(_sph(Vector3.ONE, seg_mats[i]))
@@ -264,7 +322,9 @@ func make_actor(c: Dictionary) -> void:
 			cyber_rings.append(_disc(0.062, 0.028, glow if k == 2 else chrome))
 	if is_hero: # 夹克连续轮廓件: 立领/拉链/胸袋/肩盖/袖口/靴筒/腰带扣
 		var collar := _cone(0.82, 1.05, cloth); jacket_parts.append(collar) # 0 立领
-		jacket_parts.append(_sph(Vector3(.045, .46, .03), dark)) # 1 拉链门襟
+		var zipper := _sph(Vector3(.045, .46, .03), dark)
+		zipper.visible = false # Hao: 去掉所谓拉链门襟, 全员无竖线
+		jacket_parts.append(zipper) # 1 拉链门襟(已删, 保留索引)
 		jacket_parts.append(_sph(Vector3(.11, .09, .035), cloth)) # 2 左胸袋
 		jacket_parts.append(_sph(Vector3(.11, .09, .035), cloth)) # 3 右胸袋
 		jacket_parts.append(_sph(Vector3(.20, .10, .20), cloth)) # 4 右肩盖(扁, 非球)
@@ -279,22 +339,22 @@ func make_actor(c: Dictionary) -> void:
 	set_meta("muscle", muscle)
 
 ## 锥形段拉伸对齐两关节: a=近端(粗) b=远端(细), w=近端直径
-func limb(n: MeshInstance3D, a: Vector3, b: Vector3, w: float, d: float) -> void:
+func limb(n: MeshInstance3D, a: Vector3, b: Vector3, w: float, d: float, ext_override := -1.0) -> void:
 	var dir := (b - a).normalized() if a.distance_to(b) > .001 else Vector3.DOWN
-	var ext := .055 if is_hero else .02 # 主角袖管/裤管盖过关节, 无外露球关节
+	var ext := ext_override if ext_override >= 0.0 else (.085 if is_hero else .055) # 袖管/裤管盖过关节, 进攻前倾不露关节球
 	var a2 := a - dir * ext
 	var b2 := b + dir * ext
 	n.position = (a2 + b2) * .5
 	n.scale = Vector3(w, a2.distance_to(b2), d)
 	n.quaternion = Quaternion(Vector3.UP, dir)
 
-func _bulge(i: int, a: Vector3, b: Vector3, w: float, at: float) -> void:
+func _bulge(i: int, a: Vector3, b: Vector3, w: float, at: float, hfrac := 0.55) -> void:
 	var muscle := float(get_meta("muscle", 1.0))
 	var dir := (b - a).normalized() if a.distance_to(b) > .001 else Vector3.DOWN
 	var n := bulges[i]
 	n.position = a.lerp(b, at)
 	var ww := w * (0.80 if is_hero else 0.90) * muscle
-	n.scale = Vector3(ww, a.distance_to(b) * 0.55, ww)
+	n.scale = Vector3(ww, a.distance_to(b) * hfrac, ww)
 	n.quaternion = Quaternion(Vector3.UP, dir)
 
 func ik_two(start: Vector3, target: Vector3, l1: float, l2: float, pole: Vector3) -> Array[Vector3]:
@@ -320,10 +380,21 @@ func apply_arm(i: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3, direct
 	joints[i * 6].position = shoulder
 	joints[i * 6 + 1].position = elbow
 	joints[i * 6 + 2].position = wrist
-	if is_hero: # 关节压扁藏进袖管, 不露球
-		joints[i * 6].scale = Vector3(.175, .135, .165)
-		joints[i * 6 + 1].scale = Vector3(.125, .115, .125)
-		joints[i * 6 + 2].scale = Vector3(.085, .08, .085)
+	# 关节球全员缩小藏进袖筒(旧: 肩球直径>袖筒且不随朝向, 肩头露圆盘穿模)
+	var arm_dir := (elbow - shoulder).normalized() if elbow.distance_to(shoulder) > .001 else Vector3.DOWN
+	var fore_dir := (wrist - elbow).normalized() if wrist.distance_to(elbow) > .001 else arm_dir
+	joints[i * 6].quaternion = Quaternion(Vector3.UP, arm_dir)
+	joints[i * 6].scale = Vector3(uw * .90, uw * .80, uw * .90)
+	joints[i * 6 + 1].quaternion = Quaternion(Vector3.UP, fore_dir)
+	joints[i * 6 + 1].scale = Vector3(fw * .95, fw * .85, fw * .95)
+	joints[i * 6 + 2].scale = Vector3(.075, .07, .075)
+	# 袖筒肩盖随上臂轴联动: 中心在肩点略向肘, 椭球长轴沿臂, 全覆盖关节球
+	if i < shoulder_caps.size():
+		var cap := shoulder_caps[i]
+		cap.position = shoulder + arm_dir * .015
+		cap.quaternion = Quaternion(Vector3.UP, arm_dir)
+		var cap_d := uw * 1.34
+		cap.scale = Vector3(cap_d, .26 if is_hero else .23, cap_d)
 	var hb := Basis.looking_at(direction.normalized(), Vector3.UP, true) \
 		if direction.length() > .001 and absf(direction.normalized().dot(Vector3.UP)) < 0.95 else Basis.IDENTITY
 	hands[i].position = wrist
@@ -345,12 +416,11 @@ func apply_arm(i: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3, direct
 	var side := 1.0 if i == 0 else -1.0
 	thumb.position = wrist + hb * Vector3(side * 0.048, -0.02, -0.03 if holding else -0.01)
 	thumb.basis = hb * Basis.from_euler(Vector3(1.2 if holding else 0.4, 0, side * 0.7))
-	if i < pauldrons.size():
-		pauldrons[i].position = shoulder + Vector3(0, .045, 0)
+	if i < pauldrons.size(): # 肩甲沿上臂轴罩在肩盖外, 不再朝肘成圆盘
 		var pd2 := float(cfg.get("pauldron", 0.16))
-		pauldrons[i].basis = Basis.looking_at((elbow - shoulder).normalized(), Vector3.UP, true) \
-			if shoulder.distance_to(elbow) > .001 and absf((elbow - shoulder).normalized().dot(Vector3.UP)) < 0.95 else Basis.IDENTITY
-		pauldrons[i].scale = Vector3(pd2 * 1.05, pd2 * 0.72, pd2 * 1.05)
+		pauldrons[i].position = shoulder - arm_dir * .01 + Vector3(0, .035, 0)
+		pauldrons[i].quaternion = Quaternion(Vector3.UP, arm_dir)
+		pauldrons[i].scale = Vector3(pd2 * 1.18, pd2 * 0.95, pd2 * 1.18)
 	if i == 1 and not cyber_rings.is_empty():
 		# 义体分节环沿左上臂/前臂分布, 环面垂直臂轴
 		var pts := [shoulder.lerp(elbow, 0.25), shoulder.lerp(elbow, 0.62),
@@ -375,39 +445,54 @@ func pose_actor(f: Node3D) -> void:
 	var inv: Transform3D = f.visual_root.global_transform.affine_inverse()
 	var hip := _lp(inv, f.hips)
 	var torso_basis := _lb(inv, f.torso)
-	var chest_pos := _lp(inv, f.torso) + torso_basis * Vector3(0, .30, 0)
+	var chest_pos := _lp(inv, f.torso) + torso_basis * Vector3(0, .25, 0) # 胸位下移, 肩线不再顶到下颌
 	var head_basis := _lb(inv, f.head)
-	var head_pos := _lp(inv, f.head) + head_basis * Vector3(0, .02, .01)
+	var head_pos := _lp(inv, f.head) + head_basis * Vector3(0, .135, .01) # 露下巴但不过抬 (旧.14+颈拉长致颈柱整根暴露)
 	var style := str(cfg.get("style", ""))
-	pelvis_m.position = hip
+	pelvis_m.position = hip + Vector3(0, -.03, 0)
 	# v0.8 骨盆随躯干俯仰/侧倾(45%), 旧版只跟 yaw: 前倾出招/蹲包扎时
 	# 骨盆+裙片+腰带竖直不动, 与躯干脱节呈后仰
 	var te := torso_basis.get_euler()
 	pelvis_m.basis = Basis.from_euler(Vector3(te.x * .45, te.y * .45, te.z * .45))
-	pelvis_m.scale = Vector3((.365 if is_hero else .31) * (0.78 + 0.22 * bulk), .26 if is_hero else .24, .26 if is_hero else .23)
+	pelvis_m.scale = Vector3((.38 if is_hero else .33) * (0.78 + 0.22 * bulk), .30 if is_hero else .27, .27 if is_hero else .24)
 	belt_m.position = hip + pelvis_m.basis * Vector3(0, .085, 0)
 	belt_m.basis = pelvis_m.basis
 	belt_m.scale = Vector3((.375 if is_hero else .32) * (0.78 + 0.22 * bulk), .085 if is_hero else .075, .27 if is_hero else .24)
-	abdomen_m.position = hip.lerp(chest_pos, .49)
+	abdomen_m.position = hip.lerp(chest_pos, .46)
 	abdomen_m.basis = torso_basis
-	abdomen_m.scale = Vector3((.34 if is_hero else .27) * (0.78 + 0.22 * bulk), .34 if is_hero else .30, .24 if is_hero else .20)
+	abdomen_m.scale = Vector3((.35 if is_hero else .29) * (0.78 + 0.22 * bulk), .40 if is_hero else .35, .25 if is_hero else .21)
+	# 腰腹桥+髋盖: 腹部前移时骨盆到大腿上端全程有裤装覆盖, 无关节露出
+	waist_bridge_m.position = hip.lerp(chest_pos, .20) + Vector3(0, -.02, 0)
+	waist_bridge_m.basis = Basis(Quaternion(pelvis_m.basis.orthonormalized()).slerp(Quaternion(torso_basis.orthonormalized()), .5))
+	waist_bridge_m.scale = Vector3((.36 if is_hero else .31) * (0.78 + 0.22 * bulk), .32, .26 if is_hero else .23)
+	hip_cover_m.position = hip + pelvis_m.basis * Vector3(0, -.15, 0)
+	hip_cover_m.basis = pelvis_m.basis
+	hip_cover_m.scale = Vector3((.44 if is_hero else .39) * (0.78 + 0.22 * bulk), .30, .35 if is_hero else .31)
 	torso_m.position = chest_pos
 	torso_m.basis = torso_basis
-	torso_m.scale = Vector3((.465 if is_hero else .37) * (0.78 + 0.22 * bulk), .47 if is_hero else .44, .285 if is_hero else .25) # 主角肩加宽
-	chest_m.position = chest_pos + torso_basis * Vector3(0, .09, .105)
+	torso_m.scale = Vector3((.465 if is_hero else .37) * (0.78 + 0.22 * bulk), .39 if is_hero else .37, .285 if is_hero else .25) # 主角肩加宽, 胸椭球压扁顶不埋头
+	chest_m.position = chest_pos + torso_basis * Vector3(0, .05, .105)
 	chest_m.basis = torso_basis
 	chest_m.scale = Vector3((.36 if is_hero else .29) * (0.78 + 0.22 * bulk), .30 if is_hero else .21, .07 if is_hero else .065)
-	# 脖子连接胸顶与头关节(旧版只挂头下, 躯干前倾时脖颈与胸脱开)
-	var chest_top := chest_pos + torso_basis * Vector3(0, .20, 0)
-	neck_m.position = chest_top.lerp(_lp(inv, f.head), .55)
-	neck_m.basis = Basis(Quaternion(torso_basis).slerp(Quaternion(head_basis), .5))
-	neck_m.scale = Vector3(.095, .13, .095)
+	chest_m.visible = not is_hero # 主角胸椭球+胸甲片叠成胸前圆饼(Hao问), 删之留夹克门襟/胸袋
+	# 脖子按真实端点连接胸顶与下颌底 (Hao: 头部透明颈部暴露):
+	# 旧版固定长0.27等径柱+无斜方肌, 侧后看整根颈柱悬在头与衣领间。
+	# 现轴线对齐两端点、长度=端距+两端重叠藏入头/肩颈承托, 只露
+	# 正常一截; 肩颈承托椭球把颈基斜坡并入双肩, 无缝隙看穿。
+	var chest_top := chest_pos + torso_basis * Vector3(0, .14, -.01)
+	var jaw_under := head_pos + head_basis * Vector3(0, -.15, -.01)
+	var neck_dir := jaw_under - chest_top
+	neck_m.position = chest_top.lerp(jaw_under, .5)
+	neck_m.quaternion = Quaternion(Vector3.UP, neck_dir.normalized()) \
+		if neck_dir.length() > .001 else Quaternion.IDENTITY
+	var neck_d := .122 if is_hero else .112
+	neck_m.scale = Vector3(neck_d, neck_dir.length() + .12, neck_d * .94)
+	neck_yoke_m.position = chest_pos + torso_basis * Vector3(0, .108, -.02) # 顶在颏下留前颈, 不埋下巴
+	neck_yoke_m.basis = torso_basis
+	neck_yoke_m.scale = Vector3((.40 if is_hero else .36) * (0.78 + 0.22 * bulk), .17, .27)
 	head_m.position = head_pos
 	head_m.basis = head_basis
-	head_m.scale = Vector3(.188, .248, .205) if is_hero else Vector3(.20, .27, .22) # 主角约7头身
-	jaw_m.position = head_pos + head_basis * Vector3(0, -.085, .025)
-	jaw_m.basis = head_basis
-	jaw_m.scale = Vector3(.145, .13, .16)
+	head_m.scale = Vector3.ONE if is_hero else Vector3(1.06, 1.09, 1.07) # 网格为米制主角尺寸, 非主角略放大
 	nose_m.position = head_pos + head_basis * Vector3(0, -.015, .105)
 	nose_m.basis = head_basis
 	nose_m.scale = Vector3(.035, .055, .045)
@@ -432,11 +517,7 @@ func pose_actor(f: Node3D) -> void:
 			plate_i += 1
 	# 发型件定位
 	for hp in hair_parts:
-		if hp.has_meta("side"): # 耳
-			hp.position = head_pos + head_basis * Vector3(float(hp.get_meta("side")) * .095, -.01, 0)
-			hp.basis = head_basis
-			hp.scale = Vector3(.035, .06, .045)
-		elif hp.has_meta("hair_i"):
+		if hp.has_meta("hair_i"):
 			var hi := int(hp.get_meta("hair_i"))
 			if hi < 7: # 主角乱发束
 				var ang := -0.9 + hi * 0.3
@@ -449,9 +530,9 @@ func pose_actor(f: Node3D) -> void:
 				hp.basis = head_basis * Basis.from_euler(Vector3(0.25 - k2 * 0.12, 0, 0))
 				hp.scale = Vector3(.05, .21, .05)
 			elif hi == 20: # 女性头顶发
-				hp.position = head_pos + head_basis * Vector3(0, .075, -.015)
+				hp.position = head_pos + head_basis * Vector3(0, .06, -.015)
 				hp.basis = head_basis
-				hp.scale = Vector3(.20, .13, .21)
+				hp.scale = Vector3(.20, .15, .21)
 			elif hi == 21: # 老人胡须
 				hp.position = head_pos + head_basis * Vector3(0, -.16, .07)
 				hp.basis = head_basis * Basis.from_euler(Vector3(PI, 0, 0))
@@ -459,28 +540,29 @@ func pose_actor(f: Node3D) -> void:
 	if crest_m:
 		match style:
 			"hero":
-				crest_m.position = head_pos + head_basis * Vector3(0, .03, -.075)
-				crest_m.scale = Vector3(.20, .19, .10)
+				# 后发垂到颈背盖住头颈后衔接 (旧发底在耳位, 下方颈柱全露)
+				crest_m.position = head_pos + head_basis * Vector3(0, .005, -.070)
+				crest_m.scale = Vector3(.215, .26, .115)
 				if crest2_m:
-					crest2_m.position = head_pos + head_basis * Vector3(0, .105, -.01)
+					crest2_m.position = head_pos + head_basis * Vector3(0, .10, -.01)
 					crest2_m.basis = head_basis
-					crest2_m.scale = Vector3(.21, .09, .21)
+					crest2_m.scale = Vector3(.215, .10, .215)
 			"claw":
 				crest_m.position = head_pos + head_basis * Vector3(0, .16, -.01)
 				crest_m.scale = Vector3(.05, .27, .32)
 				if crest2_m:
-					crest2_m.position = head_pos + head_basis * Vector3(0, .085, -.01)
+					crest2_m.position = head_pos + head_basis * Vector3(0, .04, -.01) # 两侧短发垂到下颌, 不露颈柱
 					crest2_m.basis = head_basis
-					crest2_m.scale = Vector3(.19, .06, .20)
+					crest2_m.scale = Vector3(.20, .11, .21)
 			"security":
-				crest_m.position = head_pos + head_basis * Vector3(0, .055, -.015)
-				crest_m.scale = Vector3(.225, .24, .24)
+				crest_m.position = head_pos + head_basis * Vector3(0, .02, -.015) # 盔裙垂到下颌下盖颈顶
+				crest_m.scale = Vector3(.23, .30, .245)
 				if crest2_m:
 					crest2_m.position = head_pos + head_basis * Vector3(0, .045, .02)
 					crest2_m.basis = head_basis
 			"vendor":
-				crest_m.position = head_pos + head_basis * Vector3(0, .10, -.01)
-				crest_m.scale = Vector3(.215, .11, .215)
+				crest_m.position = head_pos + head_basis * Vector3(0, .075, -.01)
+				crest_m.scale = Vector3(.215, .13, .215)
 				if crest2_m:
 					crest2_m.position = head_pos + head_basis * Vector3(0, .065, .13)
 					crest2_m.basis = head_basis
@@ -576,17 +658,20 @@ func pose_actor(f: Node3D) -> void:
 		var ankle := _lp(inv, legs[i][2])
 		var tw := (.218 if is_hero else .185) * (0.78 + 0.22 * bulk) * muscle # 主角大腿加粗(长裤)
 		var sw := (.168 if is_hero else .14) * muscle
-		limb(segments[i * 2], h, knee, tw, tw)
-		limb(segments[i * 2 + 1], knee, ankle, sw, sw)
+		# 腿段过膝延伸缩短(Hao: 站立小腿上端穿模): 旧延伸0.085使小腿
+		# 筒上口穿出大腿前侧/大腿筒下口穿出小腿, 膝部横带穿模
+		limb(segments[i * 2], h, knee, tw, tw, .045)
+		limb(segments[i * 2 + 1], knee, ankle, sw, sw, .035)
 		_bulge(i * 2, h, knee, tw, 0.36)
-		_bulge(i * 2 + 1, knee, ankle, sw, 0.28)
+		_bulge(i * 2 + 1, knee, ankle, sw, 0.36, 0.42) # 小腿肌腹下移缩短, 顶不穿膝
 		joints[i * 6 + 3].position = h
 		joints[i * 6 + 4].position = knee
 		joints[i * 6 + 5].position = ankle
-		if is_hero: # 髋膝踝压扁藏进裤管/靴筒
-			joints[i * 6 + 3].scale = Vector3(.20, .16, .19)
-			joints[i * 6 + 4].scale = Vector3(.155, .14, .155)
-			joints[i * 6 + 5].scale = Vector3(.11, .10, .11)
+		# 髋膝踝压扁藏进裤管/靴筒 (全员, 髋球加大填满裤筒上口;
+		# 膝球直径小于大腿筒膝端/小腿筒上口, 不再横带凸出穿模)
+		joints[i * 6 + 3].scale = Vector3(.23, .19, .22) if is_hero else Vector3(.20, .17, .19)
+		joints[i * 6 + 4].scale = Vector3(.13, .115, .13) if is_hero else Vector3(.12, .105, .12)
+		joints[i * 6 + 5].scale = Vector3(.11, .10, .11)
 		var foot_basis := _lb(inv, legs[i][2])
 		var boot := ankle + foot_basis * Vector3(0, -.035, .045)
 		boots[i].position = boot
@@ -606,12 +691,12 @@ func pose_actor(f: Node3D) -> void:
 	# 主角夹克件定位 (领/拉链/口袋/肩盖/袖口/靴筒/带扣/胸甲) basis 后必须重设 scale
 	if is_hero and jacket_parts.size() >= 12:
 		var jp := jacket_parts
-		jp[0].position = chest_pos + torso_basis * Vector3(0, .245, -.01)
+		jp[0].position = chest_pos + torso_basis * Vector3(0, .15, -.01) # 立领顶在颏下, 加宽承托颈基不吞下巴
 		jp[0].basis = torso_basis
-		jp[0].scale = Vector3(.20, .11, .19)
-		jp[1].position = chest_pos + torso_basis * Vector3(0, -.06, .145)
+		jp[0].scale = Vector3(.24, .09, .22)
+		jp[1].position = chest_pos + torso_basis * Vector3(0, -.06, .138)
 		jp[1].basis = torso_basis
-		jp[1].scale = Vector3(.045, .46, .03)
+		jp[1].scale = Vector3(.026, .38, .018) # 拉链门襟细线(Hao问竖黑线), 不粗黑
 		jp[2].position = chest_pos + torso_basis * Vector3(-.115, .02, .135)
 		jp[2].basis = torso_basis
 		jp[2].scale = Vector3(.11, .09, .035)
@@ -624,13 +709,14 @@ func pose_actor(f: Node3D) -> void:
 		jp[11].position = chest_pos + torso_basis * Vector3(0, .13, .13)
 		jp[11].basis = torso_basis
 		jp[11].scale = Vector3(.24, .115, .05)
+		jp[11].visible = false # 胸前小装甲片=圆饼来源, 删除
 		for i2 in range(2):
 			var sh2 := _lp(inv, arms[i2][0])
 			var el2 := _lp(inv, arms[i2][1])
 			var wr2 := _lp(inv, arms[i2][2])
 			jp[4 + i2].position = sh2 + torso_basis * Vector3(0, .035, 0) # 肩盖随躯干上轴, 不用世界up
 			jp[4 + i2].basis = torso_basis
-			jp[4 + i2].scale = Vector3(.20, .10, .20)
+			jp[4 + i2].scale = Vector3(.235, .125, .235)
 			var cuff := jp[6 + i2]
 			cuff.position = el2.lerp(wr2, 0.88)
 			var ax2 := (wr2 - el2).normalized() if wr2.distance_to(el2) > .001 else Vector3.DOWN
