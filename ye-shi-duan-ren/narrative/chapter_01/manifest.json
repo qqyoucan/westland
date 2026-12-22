@@ -1,0 +1,684 @@
+{
+  "version": 1,
+  "chapter": "chapter_01",
+  "title": "夜市斷刃：借来的明天",
+  "locale": "zh-Hans",
+  "spoiler_warning": "此目录含完整剧本、分支、结局；开发人员使用，不要向玩家展示源码或复述结局。",
+  "initial_state": {
+    "money": 60,
+    "bandages": 2,
+    "weapon": "straight_blade",
+    "flags": [
+      "notice"
+    ],
+    "items": {},
+    "skill_ranks": {
+      "observe": 1,
+      "street": 1,
+      "tech": 1,
+      "empathy": 1
+    },
+    "relationships": {},
+    "day": 1,
+    "clinic_debt": 0,
+    "applied_choices": [],
+    "checked_choices": {},
+    "encounters": {},
+    "party": []
+  },
+  "entry_rules": [
+    {
+      "trigger": "new_game",
+      "node": "start_gate",
+      "conditions": [],
+      "once": true,
+      "once_flag": "seen_start_gate"
+    },
+    {
+      "trigger": "npc:doctor",
+      "node": "clinic_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:doctor",
+      "node": "clinic_return",
+      "conditions": [
+        "has:filter",
+        "lacks:filter_paid"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:doctor",
+      "node": "after_joint_clinic",
+      "conditions": [
+        "has:ending_joint",
+        "lacks:seen_after_joint_clinic"
+      ],
+      "once": true,
+      "once_flag": "seen_after_joint_clinic"
+    },
+    {
+      "trigger": "npc:hong",
+      "node": "market_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:hong",
+      "node": "market_cart_done",
+      "conditions": [
+        "has:cart_return_ready",
+        "lacks:cart_paid"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:hong",
+      "node": "after_gang_market",
+      "conditions": [
+        "has:ending_gang",
+        "lacks:seen_after_gang_market"
+      ],
+      "once": true,
+      "once_flag": "seen_after_gang_market"
+    },
+    {
+      "trigger": "npc:qin",
+      "node": "qin_hub",
+      "conditions": [
+        "has:qin_saved"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:pawn",
+      "node": "pawn_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:pawn",
+      "node": "pawn_box_return",
+      "conditions": [
+        "has:sealed_box",
+        "lacks:pawn_paid"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:pawn",
+      "node": "after_sale_pawn",
+      "conditions": [
+        "has:ending_sale",
+        "lacks:seen_after_sale_pawn"
+      ],
+      "once": true,
+      "once_flag": "seen_after_sale_pawn"
+    },
+    {
+      "trigger": "npc:repair",
+      "node": "repair_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:repair",
+      "node": "repair_terminal",
+      "conditions": [
+        "has:terminal_module",
+        "lacks:ledger_copy"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:weapon",
+      "node": "weapon_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:hotel",
+      "node": "hotel_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:hotel",
+      "node": "hotel_evening",
+      "conditions": [
+        "has:day2",
+        "lacks:seen_hotel_evening"
+      ],
+      "once": true,
+      "once_flag": "seen_hotel_evening"
+    },
+    {
+      "trigger": "npc:hotel",
+      "node": "after_guard_hotel",
+      "conditions": [
+        "has:ending_guard",
+        "lacks:seen_after_guard_hotel"
+      ],
+      "once": true,
+      "once_flag": "seen_after_guard_hotel"
+    },
+    {
+      "trigger": "npc:bar",
+      "node": "bar_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:bar",
+      "node": "after_burn_bar",
+      "conditions": [
+        "has:ending_burn",
+        "lacks:seen_after_burn_bar"
+      ],
+      "once": true,
+      "once_flag": "seen_after_burn_bar"
+    },
+    {
+      "trigger": "npc:ling",
+      "node": "ling_hub",
+      "conditions": [
+        "lacks:ling_closed"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:musician",
+      "node": "musician_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:musician",
+      "node": "musician_join",
+      "conditions": [
+        "has:musician_free",
+        "lacks:musician_joined"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:sang",
+      "node": "sang_hub",
+      "conditions": [
+        "lacks:sang_joined"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:zhong",
+      "node": "zhong_hub",
+      "conditions": [
+        "lacks:zhong_joined"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:bbq",
+      "node": "stall_bbq",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:drinks",
+      "node": "stall_drinks",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:grocery",
+      "node": "stall_grocery",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:liquor",
+      "node": "stall_liquor",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:supply",
+      "node": "stall_supply",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:gang",
+      "node": "gang_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:gang",
+      "node": "gang_report",
+      "conditions": [
+        "has:gang_job",
+        "has:wansheng_evidence",
+        "lacks:gang_paid"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:guard",
+      "node": "guard_hub",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:guard",
+      "node": "guard_report",
+      "conditions": [
+        "has:guard_job",
+        "has:warehouse_list",
+        "lacks:guard_paid"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:warehouse",
+      "node": "warehouse_entry",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:warehouse_guard",
+      "node": "warehouse_report",
+      "conditions": [
+        "has:lihui_badge",
+        "lacks:badge_returned"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:ruin",
+      "node": "ruin_entry",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:liao",
+      "node": "ruin_scavs",
+      "conditions": [
+        "lacks:scav_hostile"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:wansheng",
+      "node": "wansheng_hub",
+      "conditions": [
+        "has:wansheng_location"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:cart",
+      "node": "cart_alley",
+      "conditions": [
+        "has:cart_job",
+        "lacks:cart_recovered"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:ruin_terminal",
+      "node": "ruin_cleanup",
+      "conditions": [
+        "lacks:cleanup_truce",
+        "lacks:cleanup_defeated"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "npc:escort",
+      "node": "escort_start",
+      "conditions": [
+        "has:escort_job",
+        "lacks:escort_active",
+        "lacks:escort_paid",
+        "lacks:escort_failed"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:escort_intercept",
+      "node": "escort_intercept",
+      "conditions": [
+        "has:escort_active",
+        "lacks:escort_ambush_seen"
+      ],
+      "once": true,
+      "once_flag": "escort_ambush_seen"
+    },
+    {
+      "trigger": "npc:supply",
+      "node": "escort_finish",
+      "conditions": [
+        "has:escort_active",
+        "has:escort_arrived",
+        "lacks:escort_paid"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:assembly",
+      "node": "assembly_hub",
+      "conditions": [
+        "has:ledger_copy",
+        "lacks:resolution"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "event:player_rescued",
+      "node": "defeat_clinic",
+      "conditions": [],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "event:day2",
+      "node": "street_dawn",
+      "conditions": [
+        "lacks:seen_street_dawn"
+      ],
+      "once": true,
+      "once_flag": "seen_street_dawn"
+    },
+    {
+      "trigger": "event:day3_at_hotel",
+      "node": "street_rent_warning",
+      "conditions": [
+        "lacks:rent_paid",
+        "lacks:seen_street_rent_warning"
+      ],
+      "once": true,
+      "once_flag": "seen_street_rent_warning"
+    },
+    {
+      "trigger": "region:night_patrol",
+      "node": "night_patrol",
+      "conditions": [
+        "has:audit_hint",
+        "lacks:resolution",
+        "lacks:patrol_resolved",
+        "lacks:patrol_avoided"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "region:alley_brawl",
+      "node": "alley_incident",
+      "conditions": [
+        "lacks:alley_resolved",
+        "lacks:alley_skipped"
+      ],
+      "once": false,
+      "once_flag": null
+    },
+    {
+      "trigger": "event:violent_aftermath",
+      "node": "street_after_violence",
+      "conditions": [
+        "lacks:seen_street_after_violence"
+      ],
+      "once": true,
+      "once_flag": "seen_street_after_violence"
+    },
+    {
+      "trigger": "event:delay_after",
+      "node": "after_delay_street",
+      "conditions": [
+        "has:ending_delay",
+        "lacks:seen_after_delay_street"
+      ],
+      "once": true,
+      "once_flag": "seen_after_delay_street"
+    }
+  ],
+  "encounters": [
+    {
+      "id": "cart_thugs",
+      "result_node": "cart_combat",
+      "region": "西支路：洪姨手推车",
+      "max_opponents": 3,
+      "enemies": "2短刀+铁管，无甲，早期可不战而得",
+      "objective": "取车及救老秦；人数随实际存活状态调整",
+      "type": "普通",
+      "estimated_seconds": 135,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "spar_blade",
+      "result_node": "weapon_result",
+      "region": "武器店11×11广场靠墙训练位",
+      "max_opponents": 1,
+      "enemies": "直刀师傅",
+      "objective": "非致死模拟，胜负皆开 weapon_result",
+      "type": "训练",
+      "estimated_seconds": 90,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": false
+    },
+    {
+      "id": "spar_spear",
+      "result_node": "weapon_result",
+      "region": "武器店11×11广场靠墙训练位",
+      "max_opponents": 1,
+      "enemies": "长矛师傅",
+      "objective": "非致死模拟，胜负皆开 weapon_result",
+      "type": "训练",
+      "estimated_seconds": 90,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": false
+    },
+    {
+      "id": "spar_dagger",
+      "result_node": "weapon_result",
+      "region": "武器店11×11广场靠墙训练位",
+      "max_opponents": 1,
+      "enemies": "双匕师傅",
+      "objective": "非致死模拟，胜负皆开 weapon_result",
+      "type": "训练",
+      "estimated_seconds": 90,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": false
+    },
+    {
+      "id": "warehouse_guards",
+      "result_node": "warehouse_fight",
+      "region": "东北仓库装卸区，使用现有酒吧邻近空地，避免堵门",
+      "max_opponents": 2,
+      "enemies": "剑盾+直刀，守卫有甲",
+      "objective": "击退而非必杀；离场停止战斗",
+      "type": "普通",
+      "estimated_seconds": 135,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "ruin_scavengers",
+      "result_node": "ruin_scav_fight",
+      "region": "西南11×11废墟院落",
+      "max_opponents": 3,
+      "enemies": "长矛、双匕、直刀",
+      "objective": "只在主动挑起时发生；保留仇恨结果",
+      "type": "普通",
+      "estimated_seconds": 135,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "ruin_cleanup",
+      "result_node": "ruin_cleanup_fight",
+      "region": "西南院落东侧及开阔面",
+      "max_opponents": 3,
+      "enemies": "剑盾+重刃+短刀，中期难度",
+      "objective": "先通过交涉或击退清障队才能读取关键终端，撤退后可回来",
+      "type": "强",
+      "estimated_seconds": 180,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "escort_thugs",
+      "result_node": "escort_battle",
+      "region": "南支路邻近空地",
+      "max_opponents": 3,
+      "enemies": "双匕+直刀+长矛",
+      "objective": "阿盐存活并到达补給才领酬金；护住或撤退",
+      "type": "护送",
+      "estimated_seconds": 135,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "assembly_intruders",
+      "result_node": "assembly_fight",
+      "region": "中央广场14×12，NPC疏散留出口",
+      "max_opponents": 3,
+      "enemies": "重刃领队+剑盾+长矛",
+      "objective": "敌人退离，至少一条出口开通、证人撤出；不是杀光",
+      "type": "强",
+      "estimated_seconds": 180,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "night_patrol",
+      "result_node": "night_patrol_fight",
+      "region": "东支路旁空地",
+      "max_opponents": 2,
+      "enemies": "灰隊直刀+剑盾",
+      "objective": "出示证件、避开或击退；风险为灰队关系",
+      "type": "普通",
+      "estimated_seconds": 135,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    },
+    {
+      "id": "alley_brawl",
+      "result_node": "alley_fight",
+      "region": "武器店11×11广场",
+      "max_opponents": 2,
+      "enemies": "两名争端成年人，弱护甲；首先非致命制止",
+      "objective": "分隔冲突者即可，不需要击杀",
+      "type": "非致命",
+      "estimated_seconds": 135,
+      "outcomes": [
+        "win",
+        "retreat",
+        "loss"
+      ],
+      "persistent": true
+    }
+  ],
+  "external_flags": {
+    "day2": "到实际第二日，写入",
+    "escort_arrived": "护送NPC活着实际到达補給互动点，且玩家在3m内写入；禁止瞬移。",
+    "escort_ambush_seen": "首次开启拦路对话时置位",
+    "clinic_debt": "使用数值非旗标，付清前保留"
+  },
+  "locations": {
+    "clinic": "现有夜診所 (店体10.6,0,0；交互点约8.4,0,0)",
+    "market": "中央广场；麵館 (0,0,-7.7) 外侧可走点",
+    "pawn": "interact_points pawn (-7.6,0,-17)",
+    "hotel": "hotel (7.6,0,-17)",
+    "bar": "bar (22.5,0,-13)",
+    "weapon": "weapon (-22.5,0,-13)",
+    "repair": "cyber (22.5,0,13)；修理摊作为预览/相同角色的另一班次，不能同时复制许弦",
+    "ruin": "废墟院落 (中心-22.5,0,8.5)",
+    "warehouse": "v0.10 未见专设仓库交互点：先复用东北内排楼一段卷帘门作门面，装卸/内门作为可走通的小区域；不扩图，保证原有7m/4.5m净宽",
+    "gang": "西街口，阎七靠边，勿堵出口",
+    "guard": "东街口，闻峤靠边，勿堵出口",
+    "strips": "七摊位取 v0.10 stall_at 实际位置，交谈点放在迎客侧，不在碰撞体内部",
+    "assembly": "中央广场14×12，临时桌场景仅在已开启听证出现；冲突时移除桌椅防阻塞",
+    "cart": "西支路最近的可用空地，车不占主通道",
+    "escort": "酒吧到補給摊，沿现有可通环路选南支路线，绕路可走北支路"
+  }
+}

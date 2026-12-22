@@ -1,0 +1,977 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "escort_brief",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "阿盐要把一袋干粮送到补给摊。他走的那条路随时能绕开，偏偏有三个人很想见他。你护着他到店，别把全条街的客人变成你的敌人。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "拿六十，走到收货地点才成立。你不用发誓保护所有孤苦伶仃的人，保护一个送货的就够了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_brief.01",
+          "text": "接护送活。",
+          "to": "END",
+          "conditions": [
+            "lacks:escort_job"
+          ],
+          "effects": [
+            "flag:escort_job"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "escort_brief.02",
+          "text": "下次。",
+          "to": "bar_board",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_start",
+      "character": "阿盐",
+      "location": "酒吧外",
+      "lines": [
+        {
+          "speaker": "阿盐",
+          "text": "我赶时间。但不是那种赶着活去死的时间。只要饭送到唐砾那里，我可以把剩下的一半袋子带回家给我爸吃。"
+        },
+        {
+          "speaker": "阿盐",
+          "text": "我腿不好，不能跑太远。你别一见人拔刀就像追一条鱼似的冲到另一个街口，我不是会跟着鱼钩游过去的人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_start.01",
+          "text": "陪他沿南支路送货。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:escort_start",
+            "flag:escort_active"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "escort_start.02",
+          "text": "先调整装备。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_intercept",
+      "character": "收路费的人",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "收路费的人",
+          "text": "都慢点。兄弟，保你的货不丢，给十块。我们守住了这条道，才有人能送粮过来。"
+        },
+        {
+          "speaker": "阿盐",
+          "text": "上星期你们要五块。再往后我只好问你们是不是愿意替我爸吃饭。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_intercept.01",
+          "text": "谈判，不交钱也不升级冲突。",
+          "to": "escort_negotiate",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 11,
+            "fail": "escort_talk_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "escort_intercept.02",
+          "text": "交十块，护送继续。",
+          "to": "escort_continue",
+          "conditions": [
+            "money:10"
+          ],
+          "effects": [
+            "money:-10",
+            "rel:gang:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "escort_intercept.03",
+          "text": "战斗，维持对阿盐的保护。",
+          "to": "escort_battle",
+          "conditions": [],
+          "effects": [
+            "encounter:escort_thugs"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "escort_intercept.04",
+          "text": "绕走另一条支路，阿盐跟上。",
+          "to": "escort_detour",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_negotiate",
+      "character": "收路费的人",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "收路费的人",
+          "text": "你要我先去找阎七？那倒不坏。我收回来十块，他要我交八块。你就算只请我喝水，我也亏两块。"
+        },
+        {
+          "speaker": "收路费的人",
+          "text": "行，今天先过去。我如果以后做买卖，我希望我也不要每天跟不同的人解释夜市到底是谁开的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_negotiate.01",
+          "text": "继续护送。",
+          "to": "escort_continue",
+          "conditions": [],
+          "effects": [
+            "rel:gang:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_talk_fail",
+      "character": "收路费的人",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "收路费的人",
+          "text": "你讲话像安保的人。我的手抖，不是因为怕你，是因为今天还没吃饭。你愿意赔钱咱就分开，不愿意就让我们的武器替胃分个高低。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_talk_fail.01",
+          "text": "付十块。",
+          "to": "escort_continue",
+          "conditions": [
+            "money:10"
+          ],
+          "effects": [
+            "money:-10"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "escort_talk_fail.02",
+          "text": "开战。",
+          "to": "escort_battle",
+          "conditions": [],
+          "effects": [
+            "encounter:escort_thugs"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "escort_talk_fail.03",
+          "text": "转去北支路。",
+          "to": "escort_detour",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_detour",
+      "character": "阿盐",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "阿盐",
+          "text": "绕路就绕路。我不想从你的背上看一回英雄故事，想自己把货签收了。咱从卖杂货的摊位后面过去，那边宽，真有人追来也走得动。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_detour.01",
+          "text": "改变护送路线。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:escort_detour"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_battle",
+      "character": "交战结果",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你用刀尖和身体隔开阿盐与来路。刀刃的光并不明亮，倒下的人也没有因为他在游戏里算敌人就可以被无视。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_battle.01",
+          "text": "守住阿盐，继续前行。",
+          "to": "escort_continue",
+          "conditions": [
+            "result:escort_thugs:win"
+          ],
+          "effects": [
+            "rel:gang:-1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "escort_battle.02",
+          "text": "两人一起撤退。",
+          "to": "escort_detour",
+          "conditions": [
+            "result:escort_thugs:retreat"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "escort_battle.03",
+          "text": "阿盐倒下或你败北。",
+          "to": "escort_failed",
+          "conditions": [
+            "result:escort_thugs:loss"
+          ],
+          "effects": [
+            "flag:escort_failed"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "escort_thugs"
+      ]
+    },
+    {
+      "id": "escort_continue",
+      "character": "阿盐",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "阿盐",
+          "text": "别站太远。你不一定要把他们打完，够我们走过去就行了。我爸等我吃饭，你不知道一口热食冷掉是多久。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_continue.01",
+          "text": "继续走到补给摊。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:escort_resume"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_finish",
+      "character": "阿盐",
+      "location": "補給摊",
+      "lines": [
+        {
+          "speaker": "阿盐",
+          "text": "唐老板签了字。袋子里剩下的都是我的了。今天赚得比往常多，因为少丢了一半。你拿酬劳，我请你试一口漏出来的糖。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_finish.01",
+          "text": "领取六十。",
+          "to": "END",
+          "conditions": [
+            "has:escort_active",
+            "lacks:escort_paid"
+          ],
+          "effects": [
+            "flag:escort_paid",
+            "clear:escort_active",
+            "money:+60",
+            "rel:market:+2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "escort_finish.02",
+          "text": "等他把货清点完。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "escort_failed",
+      "character": "阿盐",
+      "location": "南支路",
+      "lines": [
+        {
+          "speaker": "阿盐",
+          "text": "别走神了。伤了的人先看医生。货以后还能补，我不想让两个家庭今晚都在门口等人。要是你还站得起来，帮我把袋子放到路边，我自己叫人来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "escort_failed.01",
+          "text": "结束本次护送，保留已经产生的伤势。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "clear:escort_active",
+            "flag:escort_failed",
+            "action:escort_fail"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "street_dawn",
+      "character": "旁白",
+      "location": "中央夜市 · 天色变淡",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "夜市的灯一盏一盏熄灭，不是因为天亮，是因为店家要节省电费。有人把旧摊布折好，另一个人接过没卖完的食材。两名穿灰制服的人开始按门牌拍照。"
+        },
+        {
+          "speaker": "观察",
+          "text": "他们照的不是门。是门上的名字。照片数量和那些待复核的号码一模一样。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "street_dawn.01",
+          "text": "看告示。",
+          "to": "street_notice",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "street_dawn.02",
+          "text": "向洪姨问情况。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "street_dawn.03",
+          "text": "去灰队问事情的范围。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "street_dawn.04",
+          "text": "继续做自己的活。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "street_notice",
+      "character": "公告牌",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "公告规定，三日内未结清的争议身份租赁案件进入统一复核。被列入待处理名单的住户必须「协助资产校验」。平台提供临时安置服务，服务需自费。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "角落有人签了自己的名字，又从名字上划掉一条线。旁边还有一句手写的「我住在这里」。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "street_notice.01",
+          "text": "保留公告记录。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:audit_hint",
+            "flag:audit_notice"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "street_notice.02",
+          "text": "找人谈集会。",
+          "to": "assembly_hub",
+          "conditions": [
+            "has:ledger_copy"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "street_rent_warning",
+      "character": "岑婆",
+      "location": "旅館门外",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "第三天了。你要是凑不齐租金就告诉我，我可以给你一张临时床票，但不是保证永远有效。你那颗心的合同，另外有人开始敲门。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "我不能把每个人留在旅馆里，也不应该因为做不到，就说他们活该睡在街上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "street_rent_warning.01",
+          "text": "补足租金。",
+          "to": "hotel_rent_full",
+          "conditions": [
+            "money:80",
+            "has:rent_reserved"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "street_rent_warning.02",
+          "text": "付一晚床位，等找到工作再谈。",
+          "to": "hotel_bed",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "street_rent_warning.03",
+          "text": "睡街上，暂不缴纳。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:homeless"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "street_after_violence",
+      "character": "旁白",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "刚刚倒下的人已被移到街边。有人把他留下的零钱从雨水里捡出来，有人只想把自己的摊子继续开着。你听见一个陌生人说「就是那个人」，另一个说「别乱讲，我没看到」。"
+        },
+        {
+          "speaker": "观察",
+          "text": "故事跑得总比人快，但不跑回同一个方向。明天再经过这条街，你会发现某一个人突然改了称呼。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "street_after_violence.01",
+          "text": "离去。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "night_patrol",
+      "character": "灰隊巡逻员",
+      "location": "东支路",
+      "lines": [
+        {
+          "speaker": "巡逻员",
+          "text": "晚上好。您的设备账单被标记为异常，请出示个人证明。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他身后的人拿着一张发到夜班的话术卡。上面用括号提醒：「避免使用扣押人体字样」。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "night_patrol.01",
+          "text": "出示人工异议单。",
+          "to": "night_patrol_doc",
+          "conditions": [
+            "has:dispute"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol.02",
+          "text": "询问法律依据。",
+          "to": "night_patrol_reason",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 11,
+            "fail": "night_patrol_warn"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol.03",
+          "text": "绕走，不接触他们。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:patrol_avoided"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol.04",
+          "text": "拔刀抵抗。",
+          "to": "night_patrol_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:night_patrol"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "night_patrol_doc",
+      "character": "巡逻员",
+      "location": "东支路",
+      "lines": [
+        {
+          "speaker": "巡逻员",
+          "text": "这上面有签名。我的终端里没有同步。我不负责判断两者谁有效，至少我能确认签名的人会接我电话。你可以通过。不要再来回走，明天还要重新查。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "night_patrol_doc.01",
+          "text": "收好文件。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:patrol_resolved"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "night_patrol_reason",
+      "character": "巡逻员",
+      "location": "东支路",
+      "lines": [
+        {
+          "speaker": "巡逻员",
+          "text": "目前是抽查。终端列了你的设备序列号，没列你的人体信息。你可以拒绝当场解释，另行提出异议。"
+        },
+        {
+          "speaker": "巡逻员",
+          "text": "不要把我站在这里看成我同意每个步骤。我也有工作和下班时间，至少这一点我可以坦白。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "night_patrol_reason.01",
+          "text": "你能给我这项检查的编号吗？",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:patrol_resolved",
+            "flag:audit_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol_reason.02",
+          "text": "离开，不再交流。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:patrol_avoided"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "night_patrol_warn",
+      "character": "巡逻员",
+      "location": "东支路",
+      "lines": [
+        {
+          "speaker": "巡逻员",
+          "text": "你可以不作答，但我会登记一次拒绝。你如果把手放到武器上，我必须采取防卫措施。你要做哪一个选择？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "night_patrol_warn.01",
+          "text": "不拔刀，先撤。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:patrol_avoided"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol_warn.02",
+          "text": "交战。",
+          "to": "night_patrol_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:night_patrol"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "night_patrol_fight",
+      "character": "交战结果",
+      "location": "东支路",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "巡逻员的队友跟上来，亮起警告灯。你能听见有人在长街另一侧喊关门。他们并不知道哪一边说过什么，只知道需要保护自己。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "night_patrol_fight.01",
+          "text": "击退拦截，立刻离开。",
+          "to": "END",
+          "conditions": [
+            "result:night_patrol:win"
+          ],
+          "effects": [
+            "flag:patrol_resolved",
+            "rel:guard:-2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol_fight.02",
+          "text": "成功撤离。",
+          "to": "END",
+          "conditions": [
+            "result:night_patrol:retreat"
+          ],
+          "effects": [
+            "flag:patrol_avoided"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "night_patrol_fight.03",
+          "text": "倒下。",
+          "to": "defeat_clinic",
+          "conditions": [
+            "result:night_patrol:loss"
+          ],
+          "effects": [
+            "flag:patrol_avoided"
+          ],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "night_patrol"
+      ]
+    },
+    {
+      "id": "alley_incident",
+      "character": "旁白",
+      "location": "武器店前广场",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "有人摔倒在卖刀的门前。手里还抓着一袋绷带。他同伴朝一个人喊，另一个把一根棍子放低。你没来得及判断谁是债主，只听见有人喊对方把老母亲的午饭钱还回来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "alley_incident.01",
+          "text": "试着阻止斗殴，先问双方。",
+          "to": "alley_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "alley_incident.02",
+          "text": "帮助被围住的人脱离。",
+          "to": "alley_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:alley_brawl"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "alley_incident.03",
+          "text": "把信息告诉店主，不加入。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:alley_skipped"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "alley_talk",
+      "character": "卫小川与余锋",
+      "location": "武器店前广场",
+      "lines": [
+        {
+          "speaker": "卫小川",
+          "text": "他昨天从我桌上拿了药。他说给死人用没有意义，所以他自己拿去卖了。"
+        },
+        {
+          "speaker": "余锋",
+          "text": "我给你说过我老婆手术。你只会让我去找合同上指定的人，指定的人不开门。"
+        },
+        {
+          "speaker": "卫小川",
+          "text": "药是我爸的。他没死！我没来得及给他送进去！"
+        },
+        {
+          "speaker": "旁白",
+          "text": "两个人都看着对方，不约而同地以为你会选择其中一个当真正受害的人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "alley_talk.01",
+          "text": "让他们暂停，先把绷带送进诊所。",
+          "to": "alley_truce",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "empathy",
+            "dc": 11,
+            "fail": "alley_talk_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "alley_talk.02",
+          "text": "帮助一方脱离战斗，不替谁断案。",
+          "to": "alley_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:alley_brawl"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "alley_talk.03",
+          "text": "不做法官，喊附近店员帮忙。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:alley_skipped"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "alley_truce",
+      "character": "卫小川与余锋",
+      "location": "武器店前广场",
+      "lines": [
+        {
+          "speaker": "卫小川",
+          "text": "我把绷带拿回去，剩下的等我爸醒了再说。"
+        },
+        {
+          "speaker": "余锋",
+          "text": "好。我没想过他还活着。其实我也没想过如果他没活着，我拿走药就是对的。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "两个人分开了。没有道歉仪式，也没有互相原谅，至少没有在你眼下多一份伤员。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "alley_truce.01",
+          "text": "目送他们离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:alley_resolved",
+            "rel:market:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "alley_fight",
+      "character": "交战结果",
+      "location": "武器店前广场",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你选择介入，不是判决。乱斗里每个人都害怕自己被孤立，你只能试着把两个人的距离扯开。你不知道最后回家的是怎样讲述这段事情的人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "alley_fight.01",
+          "text": "胜利，停止追击，让双方离开。",
+          "to": "END",
+          "conditions": [
+            "result:alley_brawl:win"
+          ],
+          "effects": [
+            "flag:alley_resolved"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "alley_fight.02",
+          "text": "撤退。",
+          "to": "END",
+          "conditions": [
+            "result:alley_brawl:retreat"
+          ],
+          "effects": [
+            "flag:alley_skipped"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "alley_fight.03",
+          "text": "倒下。",
+          "to": "defeat_clinic",
+          "conditions": [
+            "result:alley_brawl:loss"
+          ],
+          "effects": [
+            "flag:alley_skipped"
+          ],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "alley_brawl"
+      ]
+    },
+    {
+      "id": "alley_talk_fail",
+      "character": "卫小川与余锋",
+      "location": "武器店前广场",
+      "lines": [
+        {
+          "speaker": "余锋",
+          "text": "你又不是看得见我们家那张手术单。让开。"
+        },
+        {
+          "speaker": "卫小川",
+          "text": "我不想把话再讲给第三个人听了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "alley_talk_fail.01",
+          "text": "只阻止他们继续互伤。",
+          "to": "alley_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:alley_brawl"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "alley_talk_fail.02",
+          "text": "退出冲突。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:alley_skipped"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

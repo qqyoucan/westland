@@ -1,0 +1,1168 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "gang_hub",
+      "character": "阎七",
+      "location": "黑燈 · 西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "你可以把刀留在手里，别拿它指人就行。这里收的钱不是给我买新鞋，是给街上所有愿意在别人抢你时站出来的人买绷带。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他身后墙上有七张死人照片，没有一张穿着同样制服。他说话时偶尔向其中一张瞥一眼。你看不出是在求它原谅，还是在跟它商量。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "黑灯不是一张地图上的颜色。你有足够的本事，我可以让你坐下来谈。要是你本事不够，我也可以让你坐下来谈，只是椅子短一点。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_hub.01",
+          "text": "听他说加入的条件。",
+          "to": "gang_join",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_hub.02",
+          "text": "为什么小九拦洪姨的车？",
+          "to": "gang_cart",
+          "conditions": [
+            "has:cart_job"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_hub.03",
+          "text": "我想做单次雇佣，不加入。",
+          "to": "gang_contract",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_hub.04",
+          "text": "你们为什么在找失踪的人？",
+          "to": "gang_missing",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_hub.05",
+          "text": "给你看看旧账本。",
+          "to": "gang_ledger",
+          "conditions": [
+            "has:ledger_copy",
+            "lacks:resolution"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_hub.06",
+          "text": "你照片上这些人是谁？",
+          "to": "gang_photo",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_hub.07",
+          "text": "告辞。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "gang_hub.08",
+          "text": "报告寻人结果。",
+          "to": "gang_report",
+          "conditions": [
+            "has:gang_job",
+            "has:wansheng_evidence",
+            "lacks:gang_paid"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_join",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "进来，就得知道谁给你挡刀。你倒在地上，我会找人把你带回来。你拿刀去砍邻居，我也会让人把你带回来。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "你每月领钱，接受我们的区域规矩。别急，我知道加入和投降长得有点像，但一个人活不下去的时候很难分辨它们。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_join.01",
+          "text": "我愿意先做试工。",
+          "to": "gang_contract",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "gang_join.02",
+          "text": "不加入任何阵营。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [
+            "flag:neutral"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_join.03",
+          "text": "如果我想离开呢？",
+          "to": "gang_leave",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_leave",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "你可以离开。欠的东西先还。你带着我的货走，我按偷窃处理。你不愿意继续扛刀，我没有理由把你的腿砍断。"
+        },
+        {
+          "speaker": "观察",
+          "text": "他说后半句时没看你。他的右手在桌角敲了两下，有人从后门离开。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_leave.01",
+          "text": "我想听听单次工作。",
+          "to": "gang_contract",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "gang_leave.02",
+          "text": "谢谢，暂时不了。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_cart",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "他们养活自己是件事，拿洪嫂的车是另一件事。我得承认，我让他们收钱，却没亲自告诉他们什么不该收。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "你没打死人就把事情办了，这是本事。你如果把他们打趴了再让洪嫂付医药费，是另一码事。街上要的是能继续摆摊的人，不是每隔三天更新一组黑白照片。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_cart.01",
+          "text": "要求退回货车。",
+          "to": "cart_take",
+          "conditions": [
+            "has:cart_job",
+            "lacks:cart_recovered"
+          ],
+          "effects": [
+            "flag:cart_recovered",
+            "flag:cart_return_ready",
+            "flag:qin_saved",
+            "rel:gang:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_cart.02",
+          "text": "他们已经被我教训了。",
+          "to": "gang_hub",
+          "conditions": [
+            "has:cart_recovered"
+          ],
+          "effects": [
+            "rel:gang:-1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_cart.03",
+          "text": "我不接受这种保护费。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [
+            "rel:gang:-1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_contract",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "西边残楼有人半夜带走我们一个弟兄。不是死人，他能自己走。但第二天他的伴侣发现他的手臂已经有人发了出售广告。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "找回来活人，八十。找不到，带回可靠线索，四十。不是为了伟大的道义。要是我一个兄弟都不找，另外十六个明晚就都不敢睡觉。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_contract.01",
+          "text": "接下寻人任务。",
+          "to": "END",
+          "conditions": [
+            "lacks:gang_job"
+          ],
+          "effects": [
+            "flag:gang_job",
+            "flag:ruin_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "gang_contract.02",
+          "text": "你想让我杀多少人？",
+          "to": "gang_kill",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "gang_contract.03",
+          "text": "暂时不接。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_kill",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "零到很多。数字由事情怎么发展决定。能谈就谈，你打死一个人不一定能从他嘴里找到失踪的人。真要拔刀，先想清楚刀旁边有没有人需要活着开门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_kill.01",
+          "text": "接。",
+          "to": "END",
+          "conditions": [
+            "lacks:gang_job"
+          ],
+          "effects": [
+            "flag:gang_job",
+            "flag:ruin_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "gang_kill.02",
+          "text": "算了。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_missing",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "名字是万生，绰号铜匙。他以前修旅馆的门铃，修完了会偷偷在按钮后放一颗糖。他也打断过人的肋骨，他不是圣人。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "有人给他一个偿还义体的钱的机会。回来以后，他的工牌变成「已结清」，可我没见到人。你说这是新的生活还是一种更漂亮的死法？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_missing.01",
+          "text": "记下名字，去废楼。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:wansheng_hint",
+            "flag:ruin_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "gang_missing.02",
+          "text": "谁给的机会？",
+          "to": "gang_who",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_who",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "灰队保管合同，地下的中间人负责找对象。有时候我们自己人也去招工，没人把「回收」写在招工牌上。你要找谁负责，至少先把人找见。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_who.01",
+          "text": "我会找线索。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:wansheng_hint",
+            "flag:ledger_hint",
+            "flag:ruin_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_photo",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "我哥、我师傅、对门卖粥的、一个被认为应该英雄般牺牲的人，以及三个我现在想不起声音的人。你看照片能认出脸，却认不出一个人最后一次怎么叫你。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "我以前想给他们报仇，后来发现报仇可以养活我手下的人。再后来，我听见新来的小孩问为什么他们已经死了还在招人。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "桌上一个灰扑扑的相框反过来放，背面贴着同一份制式缴费通知。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_photo.01",
+          "text": "你是否还相信报仇？",
+          "to": "gang_revenge",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "gang_photo.02",
+          "text": "你不必一个人收拾所有坟。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [
+            "rel:gang:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "gang_photo.03",
+          "text": "我来是做生意的。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_revenge",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "我相信欠债的人应该还债。但我也知道有人在我这里欠下另一笔债，永远还不完。如果我把这两种债混在一起，最后不需要敌人，我会自己吃掉这个街区。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "你以后有了跟随你的人，不要告诉他们死亡是一种投资。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_revenge.01",
+          "text": "我记住了。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_ledger",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "你把它拿过来，我能把欠我们人的公司打疼。你把它拿给别人，他们能把我们这里的人一个个清理出去。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "我不会冒充公正的法官。但我能保证黑灯从今晚不再拿这份单子找人。你要我替整条街承诺，得先知道整条街不是我的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_ledger.01",
+          "text": "保留证据，邀请他参与公开谈判。",
+          "to": "gang_witness",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "gang_ledger.02",
+          "text": "把记录交给黑燈独占。",
+          "to": "end_gang",
+          "conditions": [
+            "has:ledger_copy",
+            "lacks:resolution"
+          ],
+          "effects": [
+            "flag:resolution",
+            "flag:ending_gang",
+            "money:+100",
+            "rel:gang:+3",
+            "rel:guard:-2",
+            "action:resolve_gang"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "gang_ledger.03",
+          "text": "不交出去。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_witness",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "可以。用你的证词，不用我的拳头。我希望坐在桌前的时候，不需要先声明我手上有没有血。我的对手也坐下，只要他把手放在桌面上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_witness.01",
+          "text": "约定见证。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:gang_witness",
+            "rel:gang:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_report",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "万生如果还活着，就让他自己决定回来不回来。我想见的是人，不是别人拿来交差的凭据。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_report.01",
+          "text": "转达万生自愿离开组织的决定。",
+          "to": "gang_report_leave",
+          "conditions": [
+            "has:wansheng_free",
+            "lacks:gang_paid"
+          ],
+          "effects": [
+            "flag:gang_paid",
+            "money:+80",
+            "rel:gang:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "gang_report.02",
+          "text": "交代确证，不夸大。",
+          "to": "gang_report_evidence",
+          "conditions": [
+            "has:wansheng_evidence",
+            "lacks:gang_paid"
+          ],
+          "effects": [
+            "flag:gang_paid",
+            "money:+40"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "gang_report.03",
+          "text": "还没有可靠结果。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_report_leave",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "八十。我破了规矩，因为他没有回来。但他还活着，规矩的用途就是让他活着，不是让他回来替我还钱。走吧，我需要一会儿。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_report_leave.01",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "gang_report_evidence",
+      "character": "阎七",
+      "location": "西街口",
+      "lines": [
+        {
+          "speaker": "阎七",
+          "text": "四十。剩下的四十我留着继续找。别跟我保证你知道他最后怎么死的。你只见到他的一段记录，那记录不一定知道他的最后一分钟。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "gang_report_evidence.01",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_hub",
+      "character": "闻峤",
+      "location": "灰隊 · 东街口",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "站在线外。您携带刃器，本地条例允许，但请不要在公共场所展开攻击架势。您可在便民终端自行查询执法程序。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他的制服没有一丝破损。他却反复用指头擦袖口一个看不见的印子。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "我的同事称我多话，因为我每次都要解释条例。他们不知道解释是一件很便宜的事，比事后写报告便宜。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_hub.01",
+          "text": "你有外包工作吗？",
+          "to": "guard_job",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_hub.02",
+          "text": "仓库里究竟在检查什么？",
+          "to": "guard_audit",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_hub.03",
+          "text": "你认识 D-37？",
+          "to": "guard_number",
+          "conditions": [
+            "has:d37_hint"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_hub.04",
+          "text": "鹤生认识你。",
+          "to": "guard_past",
+          "conditions": [
+            "has:guard_past"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_hub.05",
+          "text": "我有关于旧记录的证据。",
+          "to": "guard_ledger",
+          "conditions": [
+            "has:ledger_copy",
+            "lacks:resolution"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_hub.06",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "guard_hub.07",
+          "text": "就仓库收货记录提交报告。",
+          "to": "guard_report",
+          "conditions": [
+            "has:guard_job",
+            "has:warehouse_list",
+            "lacks:guard_paid"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_job",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "临时外包，工钱四十五。仓库收到过期医用设备的告警，值班员失联。查验门锁和收货清单，报告确凿结果。不要擅自处分财产，这点写在委托书上。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "如果有人抵抗，你有权退出并呼叫协助。我们不是给你一张免责杀人证。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_job.01",
+          "text": "接单。",
+          "to": "END",
+          "conditions": [
+            "lacks:guard_job"
+          ],
+          "effects": [
+            "flag:guard_job",
+            "flag:warehouse_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "guard_job.02",
+          "text": "我不信你们的规定。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_audit",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "审查的范围是租赁记录，原则是验证设备留存情况和合同责任。如果系统中人员重复，按照既定流程发出通知、追缴差额。"
+        },
+        {
+          "speaker": "观察",
+          "text": "他说「设备」两个字时，你听见身上那颗泵发出非常低的震动。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_audit.01",
+          "text": "如果重复的是两个活人呢？",
+          "to": "guard_duplicate",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "guard_audit.02",
+          "text": "流程里有死亡数据吗？",
+          "to": "guard_death",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "guard_audit.03",
+          "text": "我只想知道自己能不能走。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_duplicate",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "这是个例外情形，需要提供合法身份凭证和证明文件。法院会有意见。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "我不是说您不配活着，而是说我手里的终端无法对此录入。它只有「存在／不存在」两个选项。"
+        },
+        {
+          "speaker": "野心",
+          "text": "你能要求他当场选一个。也许他比你更害怕终端里不承认的人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_duplicate.01",
+          "text": "让他承认流程存在问题。",
+          "to": "guard_admit",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "empathy",
+            "dc": 12,
+            "fail": "guard_refuse"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "guard_duplicate.02",
+          "text": "我先找证据。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:audit_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_admit",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "我有过一次录入错误。有个人被我们从医院赶出来，只因为电脑把他认定为已迁出。他第二天死在火车站，死亡登记又以真实姓名录入。我现在每天能看见两份正好互相证明对方正确的文件。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "我不能修改记录。但我能为一个事实签证。你取回原始表和终端备份，别擅自扔给任何一边。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_admit.01",
+          "text": "接受这条线索。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:guard_open",
+            "flag:ledger_hint",
+            "rel:guard:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_refuse",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "不要要求我签一份没有调查依据的结论。你的观点或许正确，观点不等于证据。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_refuse.01",
+          "text": "那我带证据来。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:ledger_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_death",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "死亡确认不是在本窗口办理。设备回收也不是在本窗口办理。对，这里只能登记一个人当前在不在街区。您可以投诉，但投诉到哪个部门，是另一个窗口的问题。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "以前我会因为这句话羞耻。现在我说得越顺口，越觉得应该羞耻。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_death.01",
+          "text": "找原始文件。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:ledger_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_number",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "您是该号码的登记经办人吗？不是的话无法公开个人医疗资料。您可以提供您自身设备的读数作为争议申诉，记载为暂缓复核。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_number.01",
+          "text": "让他查看许弦的读数。",
+          "to": "guard_dispute",
+          "conditions": [
+            "has:heart_serial"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "guard_number.02",
+          "text": "你们把人当物品。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "rel:guard:-1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_number.03",
+          "text": "我准备好再来。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_dispute",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "系统对您的情况无法生成唯一结果。好，我会签一份人工异议。异议不会自动阻止下一批审核；它能证明这一刻，我看到过您站在这里。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "您需要把副本留在自己手上。任何部门都可能合理地找不到存档。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_dispute.01",
+          "text": "收下异议单。",
+          "to": "END",
+          "conditions": [
+            "lacks:dispute"
+          ],
+          "effects": [
+            "flag:dispute",
+            "reward:dispute",
+            "rel:guard:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_past",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "师傅以前会在我们输了练习时给我们水，要求先把面罩摘掉，不许一边喘不过气一边解释。他说剑术最可怕的时候，是你解释自己为什么没错，而不是你在做什么。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "他离开很久了。你替我向他问好，但别替我说我很忙。人没有理由忙到十年没说过一句对不起。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_past.01",
+          "text": "我会说。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:guard_remembers",
+            "rel:guard:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "guard_past.02",
+          "text": "你应该自己回去。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:guard_remembers"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_ledger",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "这份数据含有医疗身份信息。在程序上我应该接管它。但在程序执行之前，我需要确认谁有权决定公开这些身分。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "您可以把它交给我的个人保管柜，也可以把去除姓名的副本带去集会。第一种更符合手续，第二种风险更大，可能让你招来两边的执法人员。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_ledger.01",
+          "text": "交给灰隊独占。",
+          "to": "end_guard",
+          "conditions": [
+            "lacks:resolution",
+            "has:ledger_copy"
+          ],
+          "effects": [
+            "flag:resolution",
+            "flag:ending_guard",
+            "money:+100",
+            "rel:guard:+3",
+            "rel:gang:-2",
+            "action:resolve_guard"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "guard_ledger.02",
+          "text": "请他作为见证人，不交原本。",
+          "to": "guard_witness",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "guard_ledger.03",
+          "text": "我保留全部，并自己决定。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_witness",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "我签字确认现场发生的事实，可以不代表整个机构。我的上司也许会撤销我的职务，这是个人决定，不需要你保证能让我免于后果。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_witness.01",
+          "text": "记录他同意作证。",
+          "to": "END",
+          "conditions": [
+            "has:guard_open"
+          ],
+          "effects": [
+            "flag:guard_witness",
+            "rel:guard:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "guard_witness.02",
+          "text": "我不想让你受影响。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "guard_witness.03",
+          "text": "他说过要核验，先拿其他证据。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "guard_report",
+      "character": "闻峤",
+      "location": "灰隊",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "请按事实描述：是找到实物、看见文件，还是辨认了一个人的口头陈述。不同证据有不同分量。您无须因为酬金而宣称看见没有看见的东西。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "guard_report.01",
+          "text": "提交仓库清单信息，保留原件。",
+          "to": "END",
+          "conditions": [
+            "has:warehouse_list",
+            "lacks:guard_paid"
+          ],
+          "effects": [
+            "flag:guard_paid",
+            "money:+45",
+            "rel:guard:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "guard_report.02",
+          "text": "先不交报告。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

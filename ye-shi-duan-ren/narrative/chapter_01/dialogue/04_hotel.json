@@ -1,0 +1,759 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "hotel_hub",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "一晚十五，床底没有人，窗户能锁。不要把电池插在墙上睡着。钥匙押金三块。两个人住按两个人收钱，不管是不是夫妻。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她拿一支红铅笔在入住登记上划一道线。不是电子表。有人不愿意在机器上留下今天还活着的证明。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_hub.01",
+          "text": "租一张床。",
+          "to": "hotel_bed",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.02",
+          "text": "有月租房吗？",
+          "to": "hotel_rent",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.03",
+          "text": "你认识尹澄？",
+          "to": "hotel_musician",
+          "conditions": [
+            "has:musician_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.04",
+          "text": "找 D-37 名下的住客。",
+          "to": "hotel_d37",
+          "conditions": [
+            "has:d37_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.05",
+          "text": "你为什么只登记名字不用身份证？",
+          "to": "hotel_policy",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.06",
+          "text": "我想打听最近消失的客人。",
+          "to": "hotel_missing",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.07",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.08",
+          "text": "看你保存的抽屉。",
+          "to": "hotel_locker",
+          "conditions": [
+            "has:key_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_hub.09",
+          "text": "补足剩余八十房租。",
+          "to": "hotel_rent_full",
+          "conditions": [
+            "has:rent_reserved",
+            "lacks:rent_paid",
+            "money:80"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_bed",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "有干净被单，算我这儿最值钱的东西。有人睡醒了把被单折四折，退房时留一颗糖，有人把女人留下的头发团成一团藏在枕头下面。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "钥匙押金三块，退房拿回来。你是睡还是来想人生？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_bed.01",
+          "text": "付十五加押金休息。",
+          "to": "END",
+          "conditions": [
+            "money:18"
+          ],
+          "effects": [
+            "action:hotel_sleep"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_bed.02",
+          "text": "我今天先不睡。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_rent",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "一楼潮湿，楼梯间听得见整栋楼吵架，床足够你把腿伸直。月租一百二，先交四十，余下三天内补齐。我不送义体保养，房租和心脏是两码事。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "你喜欢这里就住，不喜欢也别说这里不值得喜欢。有人第一次不需要把武器抱在胸前睡觉，就在这间小屋里哭了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_rent.01",
+          "text": "交四十预付租金。",
+          "to": "END",
+          "conditions": [
+            "money:40",
+            "lacks:rent_reserved"
+          ],
+          "effects": [
+            "money:-40",
+            "flag:rent_reserved",
+            "rel:hotel:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_rent.02",
+          "text": "付清尚欠的全部租金。",
+          "to": "hotel_rent_full",
+          "conditions": [
+            "money:120",
+            "lacks:rent_reserved"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_rent.03",
+          "text": "补齐剩余八十。",
+          "to": "hotel_rent_full",
+          "conditions": [
+            "money:80",
+            "has:rent_reserved"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_rent.04",
+          "text": "有一张别人的名字的欠费单。",
+          "to": "hotel_d37",
+          "conditions": [
+            "has:notice"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_rent.05",
+          "text": "不租。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_rent_full",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "好。房号二零七，登记写你愿意别人喊的那个名字。心脏的账我管不了，但这个月你可以锁上门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_rent_full.01",
+          "text": "付清房租。",
+          "to": "END",
+          "conditions": [
+            "money:120",
+            "lacks:rent_paid",
+            "lacks:rent_reserved"
+          ],
+          "effects": [
+            "money:-120",
+            "flag:rent_paid",
+            "rel:hotel:+2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_rent_full.02",
+          "text": "补齐余款。",
+          "to": "END",
+          "conditions": [
+            "money:80",
+            "has:rent_reserved",
+            "lacks:rent_paid"
+          ],
+          "effects": [
+            "money:-80",
+            "flag:rent_paid",
+            "rel:hotel:+2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_rent_full.03",
+          "text": "暂缓。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_policy",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "你一个人走进来，一个人睡下去，一个人结账。这就是我需要知道的全部。有些客人愿意登记两个名字，醒来只剩一个，我知道他不是合伙诈骗。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "我当年帮丈夫开厂，他从不准我在工作间吃饭，说那是不卫生。后来他在设备爆炸中死了，厂里说他违规进了工作间，不赔。我在保险窗口递了十五遍结婚证。那个时候我才学会：名字是别人帮你拿钱的钥匙，也是他们拒绝承认你的锁。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_policy.01",
+          "text": "我不会向别人透露住客。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_privacy",
+            "rel:hotel:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_policy.02",
+          "text": "没人监管的话，你怎么阻止犯罪？",
+          "to": "hotel_duty",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_policy.03",
+          "text": "这家店很安静。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_duty",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "我有门锁、有规则、我还会报警。只是我不会在别人没犯事的时候，替警察把名单整理好。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "你住进来的时候，我不是判断你值得活不活，我是判断今晚你会不会掀翻隔壁的床。这个区别很大。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_duty.01",
+          "text": "明白了。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_missing",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "消失？住客不来退房，我先留三天，然后把东西收起来。他们有些是死了，有些是搬走了，有些摆脱了某个男人或某个女人。别往他们床上写同一种故事。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "我记得一位姑娘连着十晚只睡两小时。她说琴声太吵，我站在外头没听见琴。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_missing.01",
+          "text": "她是不是尹澄？",
+          "to": "hotel_musician",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_missing.02",
+          "text": "她留过东西吗？",
+          "to": "hotel_locker",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_missing.03",
+          "text": "不打扰了。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_musician",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "三零七。她走之前问我：如果一个女人用两个名字活下去，算不算欺骗两个男人？我告诉她，两个男人没有权利占有她的两个名字。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "你要找她，去酒吧。她上个月还在弹琴。别把她当成等你来拯救的人。她一生里已经有太多人要替她决定她应该是什么。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_musician.01",
+          "text": "我只是想问她一件事。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint",
+            "flag:bar_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_musician.02",
+          "text": "她有债吗？",
+          "to": "hotel_d37",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_musician.03",
+          "text": "她留了什么？",
+          "to": "hotel_locker",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_d37",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "D 这个字母我认得。她的租房合同上写了一个不属于她的人。那个人的欠费记录遮盖了她自己的名字。有一天她叫我念出登记名，我念了，她笑了一整晚，笑到喉咙坏了。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "她说，岑婆，等我把明天还清了，再来付你今天的房钱。"
+        },
+        {
+          "speaker": "同理心",
+          "text": "两个名字不是说两个人。也许一个人的手必须拿住两根线，才能阻止它们同时断掉。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_d37.01",
+          "text": "我也拿到一张这样的账单。",
+          "to": "hotel_share",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_d37.02",
+          "text": "她现在在哪里？",
+          "to": "hotel_musician",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_d37.03",
+          "text": "我想知道她的柜子。",
+          "to": "hotel_locker",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_share",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "那你更该好好看她是什么人，不是先看她欠了多少钱。哪天你也要躲起来，我希望有人给你同样的待遇。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "门牌是三零七，柜子我保管。你去找本人问清楚，持本人同意来取。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_share.01",
+          "text": "答应她。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_privacy",
+            "flag:key_hint",
+            "rel:hotel:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_share.02",
+          "text": "她如果死了呢？",
+          "to": "hotel_dead",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_dead",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "死了也有遗物。死人不该因为不能抱怨就比活人更容易被偷。有一天你死在街头，有人会从你身上翻钱包，有人会替你把眼睛合上。你希望谁先到？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_dead.01",
+          "text": "算了，我去找她。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:key_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_locker",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "有个抽屉。她留下来的钥匙不是给你的，也不是给我的。你去跟她商量。或者去准备一份证明，让我知道你不是根据一条传闻就开始认领她的生活。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_locker.01",
+          "text": "拿本人同意取档案。",
+          "to": "hotel_open",
+          "conditions": [
+            "has:musician_consent",
+            "lacks:original_form"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_locker.02",
+          "text": "亮出假身份，谎称受托。",
+          "to": "hotel_lie",
+          "conditions": [
+            "lacks:hotel_suspicious"
+          ],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 13,
+            "fail": "hotel_lie_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "hotel_locker.03",
+          "text": "不越过这条线。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_privacy"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_open",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "她解开一道普通的铜锁。里面有一件熨过的衬衫、一张幼年照片和一个从医院拆出来的旧收据夹。她把夹子交给你，没有让你看照片。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "她让我给你这个。其他东西仍然是她的。拿去吧。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_open.01",
+          "text": "收下档案。",
+          "to": "END",
+          "conditions": [
+            "lacks:original_form"
+          ],
+          "effects": [
+            "flag:original_form",
+            "reward:original_form",
+            "rel:hotel:+2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_lie",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你模仿了原来那些收款员的语气，无比自然地将不存在的授权说成了已经完成的手续。岑婆没有看出具体错误，但在你伸手前，她把钥匙放回裙袋里。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "我有一点怕你。怕不是信任。明天再来，或者让那个人自己来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_lie.01",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_suspicious",
+            "rel:hotel:-1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_lie_fail",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "你刚才说的是三零六的门号。她在三零七。不需要扯别的谎，出门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_lie_fail.01",
+          "text": "道歉。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_suspicious",
+            "rel:hotel:-2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_lie_fail.02",
+          "text": "我还会回来。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:hotel:-1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_evening",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "傍晚门口换上另一个灯笼。夜班住客离开得比白天更安静，门上出现一张新的告示，提醒人们不要在走廊里使用高功率充电器。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "白天有人给我送来的通知：所有身份有争议的租赁账户要统一清理。通知上没写清理的是账户还是人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_evening.01",
+          "text": "我会留意。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:audit_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_evening.02",
+          "text": "拿出原件，问她愿不愿作证。",
+          "to": "hotel_witness",
+          "conditions": [
+            "has:original_form"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "hotel_witness",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "你想让我签名，我可以。但是如果你拿这张纸去换钱，你不要说我给你做了担保。我的旅館不会拒绝落魄的人，所以我也不能让谁把它变成抓捕名单。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "hotel_witness.01",
+          "text": "只记录她自愿提供的证词。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_witness",
+            "rel:hotel:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "hotel_witness.02",
+          "text": "要求公开全部登记。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:hotel_pressure",
+            "rel:hotel:-2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

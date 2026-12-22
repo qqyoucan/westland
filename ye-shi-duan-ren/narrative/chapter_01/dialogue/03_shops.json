@@ -1,0 +1,1206 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "pawn_hub",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "放桌上。在我这儿，东西有三种价格：你买它时的价格，你想卖它时的价格，还有你明天忽然需要它时的价格。最后一种我不负责赔偿。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她的柜台没有透明玻璃，只有一块滑轨式防弹板。手表、助听器、老相机、没拆封的戒指各占一格；每件东西都被一个编号隔开。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "别跟我讲东西陪了你多久。陪你越久，你越难卖。我不靠听故事压价。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_hub.01",
+          "text": "我要卖东西。",
+          "to": "pawn_trade",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_hub.02",
+          "text": "你收过刻编号的腕带？",
+          "to": "pawn_bracelet",
+          "conditions": [
+            "has:bracelet_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_hub.03",
+          "text": "有没有工钱不错的活？",
+          "to": "pawn_job",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_hub.04",
+          "text": "你为什么摆那么多戒指？",
+          "to": "pawn_rings",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_hub.05",
+          "text": "你知道 D-37？",
+          "to": "pawn_d37",
+          "conditions": [
+            "has:d37_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_hub.06",
+          "text": "告辞。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_hub.07",
+          "text": "交付找回的封箱。",
+          "to": "pawn_box_return",
+          "conditions": [
+            "has:sealed_box",
+            "lacks:pawn_paid"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_trade",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "我收可以转手的，不收会带来第三个人的。刀刃有锈，按铁价；沾新鲜血，要么先擦干净，要么把价格降下来。你没有信誉的时候，血不是勋章，是风险。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_trade.01",
+          "text": "打开交易。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:trade_pawn"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_trade.02",
+          "text": "问点别的。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_job",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "一位客人寄存在我的箱子留给了他的女儿，后来他死了三次。第一次是实际死了，第二次系统说他死了，第三次他老婆给我打电话说他对她来说早就死了。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "箱子被搬进仓库，七十块钱取回来。原封不动。人没钱时会卖掉很多东西，我想至少让他女儿收到一样有名字的物件。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_job.01",
+          "text": "接受委托。",
+          "to": "END",
+          "conditions": [
+            "lacks:pawn_job"
+          ],
+          "effects": [
+            "flag:pawn_job"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_job.02",
+          "text": "为什么不让黑灯的人去？",
+          "to": "pawn_job_reason",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_job.03",
+          "text": "暂时不接。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_job_reason",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "黑灯的人会把仓库门踹坏，然后说里面根本没有那件东西。安保队会拍照存证，再把东西列入待处理清单，十年后给我一张销毁通知书。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "你现在还没学会哪两种语言，我愿意赌一次。输的是我的钱，别拿你的命抵押。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_job_reason.01",
+          "text": "好。",
+          "to": "END",
+          "conditions": [
+            "lacks:pawn_job"
+          ],
+          "effects": [
+            "flag:pawn_job"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_job_reason.02",
+          "text": "算了。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_bracelet",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "腕带？你们这行什么时候开始拿病房垃圾当古董了？"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她笑了半秒，随后不是看你的手，而是看门外倒映进来的影子。你第一次看到她的指甲剪得很短，桌底有一枚和腕带同样制式的扣环。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_bracelet.01",
+          "text": "把老秦的腕带放在桌面。",
+          "to": "pawn_bracelet_offer",
+          "conditions": [
+            "has:bracelet"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_bracelet.02",
+          "text": "你不像第一次见它。",
+          "to": "pawn_bracelet_detail",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "observe",
+            "dc": 12,
+            "fail": "pawn_bracelet_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "pawn_bracelet.03",
+          "text": "不继续打听。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_bracelet_detail",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "我认识这种卡扣。十年前医疗债务还没转给下城区管理局之前，它是术后病人的东西。后来有个程序员改了数据库，腕带变成了一个钥匙，能在柜台上刷出全部财产的剩余价值。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "你拿到的不是宝藏，是一扇门。门后面的东西未必属于你。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_bracelet_detail.01",
+          "text": "记住这句话。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [
+            "flag:aliases"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_bracelet_fail",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "你的眼睛很忙。要是你能从我脸上看出发财的办法，不如给自己买一面镜子。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_bracelet_fail.01",
+          "text": "把话题收回来。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [
+            "rel:pawn:-1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_bracelet_offer",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "五十。你现在给我，我现在给你钱。你明天不会再见到这东西。"
+        },
+        {
+          "speaker": "野心",
+          "text": "五十够吃四顿饭。你可以把一个不知道从哪来的麻烦变成四顿确定能吃的饭。"
+        },
+        {
+          "speaker": "同理心",
+          "text": "老秦就是为了这一块铁差点被打死。别太轻易替他决定它的意义。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_bracelet_offer.01",
+          "text": "卖掉腕带。",
+          "to": "pawn_hub",
+          "conditions": [
+            "has:bracelet",
+            "lacks:bracelet_sold"
+          ],
+          "effects": [
+            "consume:bracelet",
+            "clear:bracelet",
+            "flag:bracelet_sold",
+            "money:+50"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_bracelet_offer.02",
+          "text": "只让她辨认，不卖。",
+          "to": "pawn_bracelet_detail",
+          "conditions": [],
+          "effects": [
+            "flag:bracelet_identified",
+            "rel:pawn:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_bracelet_offer.03",
+          "text": "收回腕带。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_rings",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "有一对住户每个月交不上房租，就轮流把结婚戒指押过来。十年了，同一对。我偶尔问他们是否考虑分手，因为分手比较省戒指。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "太太说她婚姻最值钱的地方不是丈夫永远在，而是有一枚戒指能在这个城市换到三天时间。后来丈夫过世，戒指还在我这，赎期过了，我没有把它上架。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_rings.01",
+          "text": "你又为什么留着？",
+          "to": "pawn_rings_why",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_rings.02",
+          "text": "这算不上好生意。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_rings_why",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "当初我妹妹也过了赎期。她不欠钱，她只是某个星期没有按时回来拿东西。我后来明白，东西留在柜台上不等于一个人留在世界上。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "但还有别人相信两回事一样。我不打算把这点信仰卖给她们。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_rings_why.01",
+          "text": "我欠你的箱子消息。",
+          "to": "pawn_job",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_rings_why.02",
+          "text": "我先走。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:pawn:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_d37",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "没有。你这号要是上柜，我得先问租房的和治病的，最后问拿钱收税的。你明白为什么我不做这种买卖了吗？"
+        },
+        {
+          "speaker": "观察",
+          "text": "她没有否认自己知道编号，只是否认了交易。柜台夹层里露出一角盖红章的纸。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_d37.01",
+          "text": "你能给我看章的样子吗？",
+          "to": "pawn_stamp",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "observe",
+            "dc": 11,
+            "fail": "pawn_bracelet_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "pawn_d37.02",
+          "text": "知道了。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_stamp",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "印章是假的，纸是真的。许多不同的印章只要落在同一份记录上，就能制造一条完全合法的谎言。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "灰队保管仓库。去找谁签的收条，别找谁盖的章。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_stamp.01",
+          "text": "记下印章缺口。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [
+            "flag:stamp_hint",
+            "flag:aliases"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_box_return",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "她先摸了箱子下沿的刮痕，然后把它摇了一下，不像一个鉴定古董的人，倒像在哄一个睡在臂弯里的孩子。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "你没打开？好。打开了也不一定怎样。里面放的是一盘录音带，有个女孩还没学会的曲子。如果她父亲知道我们会这样折腾，他早该拿手机录。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_box_return.01",
+          "text": "领七十，告辞。",
+          "to": "END",
+          "conditions": [
+            "has:sealed_box",
+            "lacks:pawn_paid"
+          ],
+          "effects": [
+            "consume:sealed_box",
+            "clear:sealed_box",
+            "flag:pawn_paid",
+            "money:+70",
+            "rel:pawn:+2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "pawn_box_return.02",
+          "text": "问那个女孩去哪儿了。",
+          "to": "pawn_box_girl",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "pawn_box_girl",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "尹澄。她在酒吧弹琴。你别想把录音带当一件证明什么的东西，她也有权不听。一个人活不活，不应该由她父亲留下的声音决定。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "pawn_box_girl.01",
+          "text": "我记下来。",
+          "to": "pawn_box_return",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_hub",
+      "character": "许弦",
+      "location": "修理摊／義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "电源拔了没？你别动。机器看你不动它不会以为你怕它，人有时候会。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他将手臂拆成两截放在工作台，像维修一件日常用品。袖口旧得发亮。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "义体维修、装备调试。想让我帮你改造那颗心，先拿出证明你能承担第二次手术的钱。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_hub.01",
+          "text": "陆医生让我取滤芯。",
+          "to": "repair_filter",
+          "conditions": [
+            "has:medicine_job",
+            "lacks:filter_paid"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "repair_hub.02",
+          "text": "你能检查我的心脏吗？",
+          "to": "repair_heart",
+          "conditions": [
+            "has:heart_hint"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "repair_hub.03",
+          "text": "你怎么看装备熟练度？",
+          "to": "repair_skill",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "repair_hub.04",
+          "text": "有零件能卖给你。",
+          "to": "repair_trade",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "repair_hub.05",
+          "text": "你这只手是自己的？",
+          "to": "repair_hand",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "repair_hub.06",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "repair_hub.07",
+          "text": "请你读取带回来的终端模块。",
+          "to": "repair_terminal",
+          "conditions": [
+            "has:terminal_module",
+            "lacks:ledger_copy"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_filter",
+      "character": "许弦",
+      "location": "修理摊",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "哦，陆荷。她永远会在我最穷的时候来催最便宜的货。我留着新的不用，等她来，我自己用旧的。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "别让人打开滤芯盒。别人闻到这里面有药，空盒也能抢。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_filter.01",
+          "text": "收下滤芯。",
+          "to": "END",
+          "conditions": [
+            "lacks:filter",
+            "lacks:filter_paid"
+          ],
+          "effects": [
+            "reward:filter",
+            "flag:filter"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "repair_filter.02",
+          "text": "先聊别的。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_heart",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "老泵。压控机械，几乎修不坏，因为没有几个地方允许你换。看见这根接缝？它并不认你的身体。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "我给你做一次无损读数，只能告诉你序号，不签新合同。不要相信自动保修，保的是它，不是你。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_heart.01",
+          "text": "请他检查。",
+          "to": "repair_check",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "tech",
+            "dc": 10,
+            "fail": "repair_check_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "repair_heart.02",
+          "text": "我不愿让别人动我的身体。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [
+            "rel:repair:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_check",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "登记名字是 D-37。奇怪，这序号我上月修过。那位是个年轻女人，走的时候一边抱怨低温一边哼歌。你的指纹对不上，但系统说两个终端共享同一份债权。"
+        },
+        {
+          "speaker": "技术",
+          "text": "这不是故障。旧机器只需要合同存在就能继续工作，真正活着的人反而不重要。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "这数据可以跟灰队的表格对照。但先别把它交给灰队。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_check.01",
+          "text": "保存本地读数。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [
+            "flag:heart_serial",
+            "flag:aliases",
+            "flag:d37_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_check_fail",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "你太紧张，读数飘了。以后再来。要拿可信结果，就把旧型腕带带来。我看过一块，和这个接口是同一个年代的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_check_fail.01",
+          "text": "我会找腕带。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [
+            "flag:bracelet_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_skill",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "换武器别换脑子。有些人的长枪握得像一把大刀，挥刀却想着刺穿一整条街，最后输给一个拿餐刀的人。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "你如果能看出对方脚尖朝哪，挡的时候就不会老看刀锋。拿矛去开阔地，双短刀去逼近，别把兵器当换了个颜色的图标。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_skill.01",
+          "text": "我想试一件新武器。",
+          "to": "weapon_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "repair_skill.02",
+          "text": "我先练熟手里的。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_trade",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "没烧坏的芯片、有完整定位孔的连接板。我只收零件，人的胳膊不要带来，除非本人也来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_trade.01",
+          "text": "交易。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:trade_repair"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "repair_trade.02",
+          "text": "回去。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_hand",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "工厂把我手指夹扁以后，送给我一只会在十二点自动上锁的手。夜班长喜欢这个功能，等我付完贷款才允许拆掉。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "后来我们一起罢工，工厂全体发了一次赔偿，我用赔偿付了手尾款。他们在工资条上写的是「员工福利」。有时你要感谢别人把你原来就有的东西还给你。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_hand.01",
+          "text": "那你现在自由了吗？",
+          "to": "repair_freedom",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "repair_hand.02",
+          "text": "别再说了，我懂。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [
+            "rel:repair:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_freedom",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "我现在能把自己的手放进热水里，不用先问机器厂。有些自由不大，只有一盆热水那么大。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "我还在努力把别人的盆也弄热一点。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_freedom.01",
+          "text": "谢谢。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:repair:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "weapon_hub",
+      "character": "鹤生",
+      "location": "武器店",
+      "lines": [
+        {
+          "speaker": "鹤生",
+          "text": "东西没有好坏，握着它的手有轻重。有钱买喜欢的，没钱买你能带着跑的。你看上什么，先试试距离。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "一柄重刃吊在梁上。店老板用油布擦刀，不看倒影，显然很久不靠刀欣赏自己了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "weapon_hub.01",
+          "text": "买武器。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:trade_weapon"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "weapon_hub.02",
+          "text": "请你教我练一招。",
+          "to": "weapon_training",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "weapon_hub.03",
+          "text": "你是哪边的人？",
+          "to": "weapon_past",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "weapon_hub.04",
+          "text": "有人用同样的伤口来找过你吗？",
+          "to": "weapon_wounds",
+          "conditions": [
+            "has:ledger_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "weapon_hub.05",
+          "text": "告辞。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "weapon_training",
+      "character": "鹤生",
+      "location": "武器店",
+      "lines": [
+        {
+          "speaker": "鹤生",
+          "text": "人害怕不是错，拿怕当命令才是错。你可以来试。练习不等于送死，我会停，你也得学会停。"
+        },
+        {
+          "speaker": "鹤生",
+          "text": "你今天只选一件兵器练吧。人在学会走之前，没必要研究跑得有多漂亮。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "weapon_training.01",
+          "text": "直刀对练。",
+          "to": "weapon_result",
+          "conditions": [],
+          "effects": [
+            "encounter:spar_blade"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "weapon_training.02",
+          "text": "长矛对练。",
+          "to": "weapon_result",
+          "conditions": [],
+          "effects": [
+            "encounter:spar_spear"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "weapon_training.03",
+          "text": "双匕对练。",
+          "to": "weapon_result",
+          "conditions": [],
+          "effects": [
+            "encounter:spar_dagger"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "weapon_training.04",
+          "text": "算了。",
+          "to": "weapon_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "weapon_result",
+      "character": "鹤生",
+      "location": "武器店",
+      "lines": [
+        {
+          "speaker": "鹤生",
+          "text": "好的剑术不是把对手变成尸体，是在刀尖离开你的喉咙以前找到一个选项。换武器的时候，选项也变了。回去养伤，下次再来试别的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "weapon_result.01",
+          "text": "结束练习。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:spar_reward"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "spar_result",
+      "encounters": [
+        "spar_blade",
+        "spar_spear",
+        "spar_dagger"
+      ]
+    },
+    {
+      "id": "weapon_past",
+      "character": "鹤生",
+      "location": "武器店",
+      "lines": [
+        {
+          "speaker": "鹤生",
+          "text": "以前是灰队的陪练。我们为三个等级做了三种制式刀，越往上刃越薄，越往下刀越耐折。我问为什么。教官说，下面的人要带着刀去敲门，顶上的人只需要让它好看。"
+        },
+        {
+          "speaker": "鹤生",
+          "text": "我离开以后把三种都收回来，放在一面墙上。买哪把，你自己决定。别让我替你的人生选刀。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "weapon_past.01",
+          "text": "你认识灰队的负责人吗？",
+          "to": "weapon_guard",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "weapon_past.02",
+          "text": "以后再来。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "weapon_guard",
+      "character": "鹤生",
+      "location": "武器店",
+      "lines": [
+        {
+          "speaker": "鹤生",
+          "text": "闻峤。小时候就爱把木刀擦得干净。一句道歉可以对着墙练八遍，到真有人倒在面前的时候，却一句也说不出来。"
+        },
+        {
+          "speaker": "鹤生",
+          "text": "他不是天生恶人，别误会。最糟糕的恶人大多有很好的理由，还有同情心，恰好用在不该同情的东西上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "weapon_guard.01",
+          "text": "记下来。",
+          "to": "weapon_hub",
+          "conditions": [],
+          "effects": [
+            "flag:guard_past"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "weapon_wounds",
+      "character": "鹤生",
+      "location": "武器店",
+      "lines": [
+        {
+          "speaker": "鹤生",
+          "text": "有一种伤从右到左很平，一般人看见都会说是仇杀。但这附近那种伤更像有人始终执行一种相同的规程。他们不想让尸体难看。"
+        },
+        {
+          "speaker": "鹤生",
+          "text": "不必记我说过的话。记谁从来不必解释为什么拔刀。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "weapon_wounds.01",
+          "text": "记住观察。",
+          "to": "weapon_hub",
+          "conditions": [],
+          "effects": [
+            "flag:guard_past"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "repair_terminal",
+      "character": "许弦",
+      "location": "義體維修",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "这型号在工业区退役的时候我还没出生。你看，这个表面上的编号保存了多少次改换身份的痕迹。系统可以同时认定一个人既是死者又是债务人。人睡不着觉，系统可不会。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "我把记录导到只读介质里。别把这一份变成又一个需要付钱赎回的东西。我不拿它做设备解锁。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "repair_terminal.01",
+          "text": "收下副本，原记录保留。",
+          "to": "END",
+          "conditions": [
+            "has:terminal_module",
+            "lacks:ledger_copy"
+          ],
+          "effects": [
+            "flag:ledger_copy",
+            "reward:ledger_copy",
+            "flag:aliases",
+            "flag:audit_hint",
+            "flag:terminal_seen",
+            "rel:repair:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "repair_terminal.02",
+          "text": "不复制，暂时只拿模块。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

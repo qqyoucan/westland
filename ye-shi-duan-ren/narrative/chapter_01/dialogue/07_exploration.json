@@ -1,0 +1,1926 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "warehouse_entry",
+      "character": "旁白",
+      "location": "东北仓库外",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "卷帘门上的红色喷漆画着一张嘴，闭合处刚好是门缝。门边有一块灰色金属牌，写着「暂存，非销毁」。下面另贴着一张折扣广告，回收家电和义体不分品类。"
+        },
+        {
+          "speaker": "观察",
+          "text": "门岗的年轻人正在看一部没有声音的连续剧。他看见你，把屏幕扣在桌上。里面另有两个人在搬箱子。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_entry.01",
+          "text": "以外包委托说明来意。",
+          "to": "warehouse_check",
+          "conditions": [
+            "has:guard_job"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_entry.02",
+          "text": "说自己是取寄存物的。",
+          "to": "warehouse_pawn",
+          "conditions": [
+            "has:pawn_job"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_entry.03",
+          "text": "从侧门查看装卸区。",
+          "to": "warehouse_side",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_entry.04",
+          "text": "走过去跟门岗交涉。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_entry.05",
+          "text": "退回街上。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_check",
+      "character": "门岗陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "外包？工单上为什么没有你身份证照片？这里每个门都要刷两次卡：一次进，一次出去。没有照片，你怎么刷第二次？"
+        },
+        {
+          "speaker": "陈由",
+          "text": "我能让你看看装卸区，但内仓叫别人负责。你进去就出不来，我也得交一份报告。我刚刚才写完上一份。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_check.01",
+          "text": "只核验门锁和收货清单。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [
+            "flag:warehouse_pass"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_check.02",
+          "text": "要求进入内仓。",
+          "to": "warehouse_deep",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_check.03",
+          "text": "改走侧面。",
+          "to": "warehouse_side",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_pawn",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "寄存物分两类。过期未取的东西归保管方，移动过的东西由原主人举证。你说箱子是那个当铺的人带来的，我得先问票据。如果没有票据，不能因为东西有人喜欢就让他拿走。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_pawn.01",
+          "text": "说出她记得箱底的痕迹并描述。",
+          "to": "warehouse_box",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "observe",
+            "dc": 11,
+            "fail": "warehouse_pawn_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_pawn.02",
+          "text": "我先检查别的。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_pawn_fail",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "你知道一个箱子不能算认识它。我这里每个箱子都能讲出故事：退货，债务，死亡，清仓，丢失。它们离开时都一样，发票才是差别。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_pawn_fail.01",
+          "text": "改走正常流程。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_box",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "等一下。箱底确实有那道痕。原主人签了移交给当铺。你签一个代取名，我把封箱收条和箱子一块给你。别让我替你打开。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_box.01",
+          "text": "登记领取封箱。",
+          "to": "END",
+          "conditions": [
+            "lacks:sealed_box",
+            "lacks:pawn_paid"
+          ],
+          "effects": [
+            "flag:sealed_box",
+            "reward:sealed_box",
+            "rel:guard:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_box.02",
+          "text": "问他最后一次见付款人。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_talk",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "说正事。我今晚想早点下班，不想跟谁打架。我之前的搭档在这儿睡了三年，现在不知道搬去哪儿了，交接册只说换班。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_talk.01",
+          "text": "我可以帮你查一份人的去向。",
+          "to": "warehouse_missing",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_talk.02",
+          "text": "给你二十，进去看一眼。",
+          "to": "warehouse_bribe",
+          "conditions": [
+            "money:20"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_talk.03",
+          "text": "你最好让开。",
+          "to": "warehouse_threat",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_talk.04",
+          "text": "我走。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_talk.05",
+          "text": "我找到了李回的工牌。",
+          "to": "warehouse_report",
+          "conditions": [
+            "has:lihui_badge",
+            "lacks:badge_returned"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_missing",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "他叫李回。他下班坐公交，去旧楼附近买烟。有一天有人来告诉我，他的牌子收回来了，让我把他的名从排班表划掉。划掉之后我发现那个位置空不出来，我得值双班。"
+        },
+        {
+          "speaker": "陈由",
+          "text": "我不需要你替我揍谁。你要是见到他的东西，回来告诉我哪怕一句。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_missing.01",
+          "text": "应下。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [
+            "flag:lihui_job"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_bribe",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "我会说没看见你。二十是我吃的晚饭，你别觉得因此拥有我。你在内仓遇见安保，我可没有收你第二顿的钱。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_bribe.01",
+          "text": "付钱进装卸区。",
+          "to": "warehouse_records",
+          "conditions": [
+            "money:20"
+          ],
+          "effects": [
+            "money:-20",
+            "flag:warehouse_pass",
+            "flag:warehouse_bribed"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_bribe.02",
+          "text": "我放弃。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_threat",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "你既然已经说到这儿，我得问一句，你是想抢什么，还是只想让别人怕你？这两种人动手前看起来一模一样，动了手才有人开始区别。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_threat.01",
+          "text": "拿刀逼他，让守卫进入战斗。",
+          "to": "warehouse_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:warehouse_guards"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "warehouse_threat.02",
+          "text": "我激动了，收起刀。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_side",
+      "character": "旁白",
+      "location": "仓库侧门",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "装卸区有一条绕过岗亭的窄路。铁栅栏下面放着两个坏木箱，移开后能看见一间堆着床架的隔间。"
+        },
+        {
+          "speaker": "观察",
+          "text": "不是密室。只是人们习惯了大门有保安，就以为所有墙都是边界。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_side.01",
+          "text": "从侧面探查，保持隐蔽。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 11,
+            "fail": "warehouse_caught"
+          },
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_side.02",
+          "text": "冲进去拿东西。",
+          "to": "warehouse_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:warehouse_guards"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "warehouse_side.03",
+          "text": "先回来谈。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_caught",
+      "character": "搬运队员",
+      "location": "装卸区",
+      "lines": [
+        {
+          "speaker": "搬运队员",
+          "text": "站住，没见过你！你来找谁？你如果是来取东西的，就给我一张票；如果你是来夺东西的，至少先把刀放明白。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_caught.01",
+          "text": "举手，回到门岗。",
+          "to": "warehouse_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_caught.02",
+          "text": "逃跑，别硬拼。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:warehouse_alarm"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_caught.03",
+          "text": "留下，拔刀。",
+          "to": "warehouse_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:warehouse_guards"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_fight",
+      "character": "交战结果",
+      "location": "仓库装卸区",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "卷帘门回荡着金属相撞的声音。搬运工推倒空箱保护自己，没有人因为纸上写着某个编号就突然变得勇敢。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_fight.01",
+          "text": "胜利，检查收货区。",
+          "to": "warehouse_records",
+          "conditions": [
+            "result:warehouse_guards:win"
+          ],
+          "effects": [
+            "flag:warehouse_alarm",
+            "flag:warehouse_pass",
+            "rel:guard:-2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_fight.02",
+          "text": "撤退。",
+          "to": "END",
+          "conditions": [
+            "result:warehouse_guards:retreat"
+          ],
+          "effects": [
+            "flag:warehouse_alarm"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_fight.03",
+          "text": "倒下。",
+          "to": "defeat_clinic",
+          "conditions": [
+            "result:warehouse_guards:loss"
+          ],
+          "effects": [
+            "flag:warehouse_alarm"
+          ],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "warehouse_guards"
+      ]
+    },
+    {
+      "id": "warehouse_records",
+      "character": "旁白",
+      "location": "仓库装卸区",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "清单分两栏。左边是租赁器械，右边是持有者姓名。几条线被红笔连到同一套器械。有人为了使数据整齐，在不该有名字的位置重填了编号。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "最末一页写着「转送至西南旧址，待校验」。旁边贴了李回的旧工作牌。他是搬运员，不是医疗器械。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_records.01",
+          "text": "抄下清单，别撕走原件。",
+          "to": "warehouse_list_copy",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_records.02",
+          "text": "找到寄存封箱。",
+          "to": "warehouse_stolen_box",
+          "conditions": [
+            "has:pawn_job",
+            "lacks:sealed_box",
+            "lacks:pawn_paid"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_records.03",
+          "text": "想进入内仓确认。",
+          "to": "warehouse_deep",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_records.04",
+          "text": "捡起李回的工牌。",
+          "to": "warehouse_badge",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_records.05",
+          "text": "离开仓库。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_list_copy",
+      "character": "旁白",
+      "location": "仓库装卸区",
+      "lines": [
+        {
+          "speaker": "观察",
+          "text": "当你拍清单时，从远处听见有谁叫了一声李回的名字。你没有看见那个人，但门上明明只有一个空下来的排班格。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_list_copy.01",
+          "text": "保存清单副本。",
+          "to": "warehouse_records",
+          "conditions": [
+            "lacks:warehouse_list"
+          ],
+          "effects": [
+            "flag:warehouse_list",
+            "reward:warehouse_list",
+            "flag:ruin_hint",
+            "flag:ledger_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_list_copy.02",
+          "text": "撤回照片，不留痕迹。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_stolen_box",
+      "character": "旁白",
+      "location": "仓库装卸区",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "箱子底下有一道横向刻痕，封口贴已经被打开过一次，又被同一种胶带盖上。只凭这个箱子，很难说之前里面究竟有些什么。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_stolen_box.01",
+          "text": "带回原件，不打开。",
+          "to": "warehouse_records",
+          "conditions": [
+            "lacks:sealed_box",
+            "lacks:pawn_paid"
+          ],
+          "effects": [
+            "flag:sealed_box",
+            "reward:sealed_box",
+            "flag:box_unauthorized"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_stolen_box.02",
+          "text": "放回去。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_badge",
+      "character": "旁白",
+      "location": "仓库",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "塑料卡背后用铅笔写了几个字：「如果没有回来，饭卡借你。」落款还是李回。那句话比清单上的所有标准字段短。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_badge.01",
+          "text": "带给陈由。",
+          "to": "warehouse_records",
+          "conditions": [
+            "lacks:lihui_badge"
+          ],
+          "effects": [
+            "flag:lihui_badge",
+            "reward:lihui_badge"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_badge.02",
+          "text": "别动遗物。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_deep",
+      "character": "仓储管理员",
+      "location": "仓库内门",
+      "lines": [
+        {
+          "speaker": "仓储管理员",
+          "text": "我不知道你在人间遇见了什么事，但我们这儿没有未结清的人，只有待归档设备。你要找设备之外的东西，请回医院。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他身后有一扇封死的门，门框上贴着检查时间。下面有人用油笔写下一行反而看不清的字。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_deep.01",
+          "text": "出示合法外包单和清单。",
+          "to": "warehouse_loadout",
+          "conditions": [
+            "has:guard_job",
+            "has:warehouse_list"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_deep.02",
+          "text": "质疑谁允许把活人归档。",
+          "to": "warehouse_argument",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "empathy",
+            "dc": 12,
+            "fail": "warehouse_argument_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_deep.03",
+          "text": "不继续闯。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_argument",
+      "character": "仓储管理员",
+      "location": "仓库内门",
+      "lines": [
+        {
+          "speaker": "仓储管理员",
+          "text": "我从来没做过决定让谁失去什么。你问我为什么门上写待销毁，因为昨天他们让我们改成这个词。前天是待报废。"
+        },
+        {
+          "speaker": "仓储管理员",
+          "text": "可我知道我在做什么。我在家楼下一样有诊所。如果你有胆去西南旧址，自己看看。但别说我给你开过这个门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_argument.01",
+          "text": "记住转送地址。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [
+            "flag:ruin_hint",
+            "flag:warehouse_abuse"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_argument_fail",
+      "character": "仓储管理员",
+      "location": "仓库内门",
+      "lines": [
+        {
+          "speaker": "仓储管理员",
+          "text": "你说什么都可以。你再站在这，我只能让我的同事跟你说明工作区边界。我不愿意你把他们每个人都当成我。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_argument_fail.01",
+          "text": "走。",
+          "to": "warehouse_records",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "warehouse_argument_fail.02",
+          "text": "拔刀打进去。",
+          "to": "warehouse_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:warehouse_guards"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_loadout",
+      "character": "仓储管理员",
+      "location": "仓库内门",
+      "lines": [
+        {
+          "speaker": "仓储管理员",
+          "text": "什么？原始载具是四个病床，应该退给上家。转运签收只签了三个病床。你看签字的字母，像我们负责人但缺了一行日期。"
+        },
+        {
+          "speaker": "仓储管理员",
+          "text": "我会把这一份留给你，剩下的都是我看不见的事。请你自己分辨。记录不是我写的，人也不是我搬的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_loadout.01",
+          "text": "收下调运签记录。",
+          "to": "warehouse_records",
+          "conditions": [
+            "lacks:transport_log"
+          ],
+          "effects": [
+            "flag:transport_log",
+            "reward:transport_log",
+            "flag:ruin_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "warehouse_report",
+      "character": "陈由",
+      "location": "仓库外",
+      "lines": [
+        {
+          "speaker": "陈由",
+          "text": "工牌？你把它翻过来。那几个字他以前也写我的卡背后，叫我月底没钱用他的。"
+        },
+        {
+          "speaker": "陈由",
+          "text": "我之前骂他太懒，通知过去就没回来了。我不会再去问哪个番号代表他。你先别把它交给部门，有一天我想拿着它问他本人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "warehouse_report.01",
+          "text": "把工牌还给他。",
+          "to": "END",
+          "conditions": [
+            "has:lihui_badge",
+            "lacks:badge_returned"
+          ],
+          "effects": [
+            "consume:lihui_badge",
+            "flag:badge_returned",
+            "rel:guard:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "warehouse_report.02",
+          "text": "我仍然需要保留查案。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_entry",
+      "character": "旁白",
+      "location": "西南废楼院落",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "半幢楼被拆掉，留下八根长短不一的钢筋。风从本来应该有窗户的地方吹进来，在地面卷出一小团药盒。这里没有墙上的霓虹，但雨水里映着远远的诊所灯。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "门牌是「仁愛維護合作社」。字用最便宜的白漆写成，底下旧字还能透出来：民用器械中转。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_entry.01",
+          "text": "靠近门廊，先看看拾荒者。",
+          "to": "ruin_scavs",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_entry.02",
+          "text": "走向院内的旧终端。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_entry.03",
+          "text": "检查残楼楼梯和封条。",
+          "to": "ruin_stairs",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_entry.04",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_entry.05",
+          "text": "去找万生。",
+          "to": "wansheng_hub",
+          "conditions": [
+            "has:wansheng_location"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_scavs",
+      "character": "廖安",
+      "location": "废楼院落",
+      "lines": [
+        {
+          "speaker": "廖安",
+          "text": "退半步。这里没有保安，没有标价，地上看起来贵的东西不意味着你有权拿走。你愿意谈，咱就谈。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他手臂的空袖用一枚别针钉在肩上。身后两名拾荒者停止了翻找。你注意到他们的刀没有朝向你，脚尖却已经转过来了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_scavs.01",
+          "text": "陆医生认识你。",
+          "to": "ruin_liao",
+          "conditions": [
+            "has:liao_name"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_scavs.02",
+          "text": "我只找某个失踪的人。",
+          "to": "ruin_missing",
+          "conditions": [
+            "has:wansheng_hint"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_scavs.03",
+          "text": "我来回收一台旧终端，可以协商。",
+          "to": "ruin_deal",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_scavs.04",
+          "text": "抢先开战。",
+          "to": "ruin_scav_fight",
+          "conditions": [
+            "lacks:scav_hostile"
+          ],
+          "effects": [
+            "encounter:ruin_scavengers"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "ruin_scavs.05",
+          "text": "保持距离撤离。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_liao",
+      "character": "廖安",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "廖安",
+          "text": "陆荷？我以为她早搬走了。你看，我剩这一边肩膀，不是她动手切的。那一晚我醒来的时候，她坐在床边，脚边放了一个从急救车偷出来的铁箱子。"
+        },
+        {
+          "speaker": "廖安",
+          "text": "她是这里少数让我生气的人。因为有她活着，我没法对自己说每个人都是坏蛋。人一旦这么想，打起架来省许多心。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_liao.01",
+          "text": "转达她的问候。",
+          "to": "ruin_missing",
+          "conditions": [],
+          "effects": [
+            "flag:liao_trust",
+            "rel:scavs:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_liao.02",
+          "text": "你怎么来到这儿？",
+          "to": "ruin_liao_past",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_liao_past",
+      "character": "廖安",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "廖安",
+          "text": "没了一条胳膊，我原来送货的车也被公司收走。后来我发现有很多东西会在没有名字的时候失去所有权。我做的工作就是在它们失去名字以后给它们找个价格。"
+        },
+        {
+          "speaker": "廖安",
+          "text": "我不干抢病人，但我也没能力挨家挨户问每一块破烂从哪里来。别以为我没有做过不该做的事。你看我现在的样子，或许有些代价只是碰巧让我活下来了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_liao_past.01",
+          "text": "问终端。",
+          "to": "ruin_deal",
+          "conditions": [],
+          "effects": [
+            "flag:liao_trust"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_liao_past.02",
+          "text": "还是算了。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_missing",
+      "character": "廖安",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "廖安",
+          "text": "万生？我给一个叫铜匙的人换过止疼带，他没死，他自己编了一个死去的理由，把求职记录注销了。现在他还在里头，没人想再替谁扛刀了。"
+        },
+        {
+          "speaker": "廖安",
+          "text": "你要问他，就别带着一群人突然闯门。他的身体会认识那种脚步声。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_missing.01",
+          "text": "找本人谈。",
+          "to": "wansheng_hub",
+          "conditions": [],
+          "effects": [
+            "flag:wansheng_location"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_missing.02",
+          "text": "先问终端。",
+          "to": "ruin_deal",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_deal",
+      "character": "廖安",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "廖安",
+          "text": "你要终端，去取吧。不过那边有两名雇来的「清障员」。我不认为他们跟你是同行。他们不想把东西拆回去，想把知道东西的人也一起拆干净。"
+        },
+        {
+          "speaker": "廖安",
+          "text": "你要我帮你，就说好：里面有人还活着时不能把人当收货单。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_deal.01",
+          "text": "同意，查终端。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [
+            "flag:liao_trust",
+            "rel:scavs:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_deal.02",
+          "text": "我只拿我要的东西。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_deal.03",
+          "text": "直接抢他们的物资。",
+          "to": "ruin_scav_fight",
+          "conditions": [
+            "lacks:scav_hostile"
+          ],
+          "effects": [
+            "encounter:ruin_scavengers"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_scav_fight",
+      "character": "交战结果",
+      "location": "废楼院落",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你们在废楼的空地上交战。破墙收不走金属敲击的回声，只有人跌倒以后，那声音才开始变得孤零零。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_scav_fight.01",
+          "text": "胜利，停止追击并检查院落。",
+          "to": "ruin_terminal",
+          "conditions": [
+            "result:ruin_scavengers:win"
+          ],
+          "effects": [
+            "flag:scav_hostile",
+            "rel:scavs:-3"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_scav_fight.02",
+          "text": "撤退。",
+          "to": "END",
+          "conditions": [
+            "result:ruin_scavengers:retreat"
+          ],
+          "effects": [
+            "flag:scav_hostile"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_scav_fight.03",
+          "text": "倒下。",
+          "to": "defeat_clinic",
+          "conditions": [
+            "result:ruin_scavengers:loss"
+          ],
+          "effects": [
+            "flag:scav_hostile"
+          ],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "ruin_scavengers"
+      ]
+    },
+    {
+      "id": "wansheng_hub",
+      "character": "万生",
+      "location": "废楼 · 残墙内侧",
+      "lines": [
+        {
+          "speaker": "万生",
+          "text": "你来催哪份债？我还一份，还有第二份。我不打算再出去。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他手腕上空空的，却像有根绳子一直由里面拽着肉。他把外套卷成一块枕头，背后靠的是一根被截断的楼梯柱。"
+        },
+        {
+          "speaker": "万生",
+          "text": "他们说我注销手续完了。我的名字死了，骨头还在。我第一次感觉自己能睡一个整觉，是那个不用大声证明自己正在活着的晚上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "wansheng_hub.01",
+          "text": "黑燈找你。他们想确认你活着。",
+          "to": "wansheng_choice",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "wansheng_hub.02",
+          "text": "我不认为你欠他们归队。",
+          "to": "wansheng_leave",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "wansheng_hub.03",
+          "text": "问谁在替他承担债务。",
+          "to": "wansheng_debt",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "wansheng_hub.04",
+          "text": "不打扰。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "wansheng_choice",
+      "character": "万生",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "万生",
+          "text": "阎七对我是有恩。我跟着他收过一次债，一个小店的老板把妻子的戒指捧出来，说先拿它。我就拿了。我以为拿完会和过去那个自己不一样。"
+        },
+        {
+          "speaker": "万生",
+          "text": "后来我们一起庆功，没有一个人记得那枚戒指。我想回去还给他，店已经关了。我现在还不明白后来那间空屋是我帮着关的，还是我根本没能力救它。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "wansheng_choice.01",
+          "text": "你可以自己决定是否回去。",
+          "to": "wansheng_leave",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "wansheng_choice.02",
+          "text": "跟我回去，别再逃了。",
+          "to": "wansheng_forced",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "wansheng_leave",
+      "character": "万生",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "万生",
+          "text": "你可以告诉他我活着，不用告诉他我住在这里。我还想去东边找活，不碰别人身上的债条。我会自己去给他写封信。给我一点时间。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "wansheng_leave.01",
+          "text": "同意转达、不透露住址。",
+          "to": "END",
+          "conditions": [
+            "lacks:wansheng_free"
+          ],
+          "effects": [
+            "flag:wansheng_free",
+            "flag:wansheng_evidence",
+            "rel:scavs:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "wansheng_leave.02",
+          "text": "我必须拿凭据。",
+          "to": "wansheng_debt",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "wansheng_forced",
+      "character": "万生",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "万生",
+          "text": "我不回去。你要用刀逼我，至少不要再说你是来帮忙的。有一天别人找你的时候，也许你也想有权从门里走出来，而不是被抬回去。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "wansheng_forced.01",
+          "text": "放手，让他留下。",
+          "to": "wansheng_leave",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "wansheng_forced.02",
+          "text": "只取旧工牌当证明。",
+          "to": "wansheng_debt",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "wansheng_forced.03",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:wansheng_pressure",
+            "rel:scavs:-1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "wansheng_debt",
+      "character": "万生",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "万生",
+          "text": "终端给了我一条免责记录，条件是另一个名字接收同样的本金。你问是不是合法，我不知道。我签的时候让他们等我读完，有个人把时间显示调到最后一分钟。"
+        },
+        {
+          "speaker": "万生",
+          "text": "我没拿他们给的钱。我要的只是不用每晚给一张通知叫醒。后来我发现我的下一任「我」，可能比我更穷。我愿意把这个号码提供给你，但不知道怎么向他道歉。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "wansheng_debt.01",
+          "text": "收下自愿证词。",
+          "to": "END",
+          "conditions": [
+            "lacks:wansheng_evidence"
+          ],
+          "effects": [
+            "flag:wansheng_evidence",
+            "flag:aliases",
+            "flag:ledger_hint",
+            "reward:wansheng_statement"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "wansheng_debt.02",
+          "text": "不记录他的私人病史。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:scavs:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_stairs",
+      "character": "旁白",
+      "location": "废楼残梯",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "残楼下层没有门。扶手上有人用粉笔写了四个字「回来吃饭」。你看见空注射器和几份旧药品清单，不远处是两袋没有拆封的面粉。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_stairs.01",
+          "text": "检查药盒下压着的纸。",
+          "to": "ruin_note",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_stairs.02",
+          "text": "搜索可出售的废料。",
+          "to": "ruin_loot",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_stairs.03",
+          "text": "朝终端方向移动。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_stairs.04",
+          "text": "拔刀警戒，听见脚步声。",
+          "to": "ruin_cleanup",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_stairs.05",
+          "text": "回到院子。",
+          "to": "ruin_entry",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_note",
+      "character": "旁白",
+      "location": "废楼残梯",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "这是一张空白「本人同意」表格，右下角签名已经打印好，左上角的编号位置没有填。附件规定了个人在失去行为能力时，由设备托管方代为表达意见。"
+        },
+        {
+          "speaker": "技术",
+          "text": "表格没有问人活着的时候愿意不愿意，只规定人不能说话的时候由谁替他说。你想起那些自动扣款的订阅协议，可能你以前也签过一种形式近似的合同。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_note.01",
+          "text": "把空白表带走。",
+          "to": "ruin_stairs",
+          "conditions": [
+            "lacks:consent_form"
+          ],
+          "effects": [
+            "flag:consent_form",
+            "reward:consent_form",
+            "flag:ledger_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_note.02",
+          "text": "原地保留。",
+          "to": "ruin_stairs",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_loot",
+      "character": "旁白",
+      "location": "废楼残梯",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "破碎电路板、线圈、半袋螺丝、塑封绷带，还有一个空镜框。你可以捡有用的，其他东西不因你放弃就成了垃圾。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_loot.01",
+          "text": "收集一袋废料和绷带。",
+          "to": "ruin_stairs",
+          "conditions": [
+            "lacks:ruin_looted"
+          ],
+          "effects": [
+            "flag:ruin_looted",
+            "reward:scrap_bag",
+            "action:bandage"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_loot.02",
+          "text": "留给后来的拾荒者。",
+          "to": "ruin_stairs",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_terminal",
+      "character": "旁白",
+      "location": "废楼东侧空地",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "屏幕亮着一小块蓝光。屏幕上的系统时间永远晚四秒。旁边有几只氧气瓶形状的旧电源和一张被撕去名字的收货条。"
+        },
+        {
+          "speaker": "技术",
+          "text": "L-8 的本地记录仍然可以读取。管理员账户被人删除过，备份却没有一起清除。你可以尝试读取，或把读取器带出去请人协助。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_terminal.01",
+          "text": "当场读取记录。",
+          "to": "ruin_read",
+          "conditions": [
+            "lacks:ledger_copy"
+          ],
+          "effects": [],
+          "check": {
+            "skill": "tech",
+            "dc": 12,
+            "fail": "ruin_read_fail"
+          },
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_terminal.02",
+          "text": "取走终端模块，再请许弦读取。",
+          "to": "ruin_module",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_terminal.03",
+          "text": "遭遇清障员时先交涉。",
+          "to": "ruin_cleanup",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_terminal.04",
+          "text": "返回院子。",
+          "to": "ruin_entry",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_terminal.05",
+          "text": "读取模块已有副本，带着证据离开。",
+          "to": "END",
+          "conditions": [
+            "has:ledger_copy"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_read",
+      "character": "旁白",
+      "location": "废楼东侧",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "屏幕上滚动出一组表。名字、器械序号、债权转移、复核日期。你一眼看见熟悉的编号，接着意识到其中不止一个熟悉名字。这不是单个人的错误。"
+        },
+        {
+          "speaker": "观察",
+          "text": "有些记录确实标为死者，有些人在终端显示的死亡日期之后还缴过租金。最后一张表注明：「到期执行地点：夜市外环」。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_read.01",
+          "text": "导出本地备份。",
+          "to": "ruin_terminal",
+          "conditions": [
+            "lacks:ledger_copy"
+          ],
+          "effects": [
+            "flag:ledger_copy",
+            "reward:ledger_copy",
+            "flag:aliases",
+            "flag:audit_hint",
+            "flag:terminal_seen"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_read.02",
+          "text": "删除屏幕会话，不碰记录。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_read_fail",
+      "character": "旁白",
+      "location": "废楼东侧",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "屏幕黑了一次，随后显示「未经授权的访问」。你停止操作，没有把记录误删。旁边的电源发出一阵嗡鸣。"
+        },
+        {
+          "speaker": "技术",
+          "text": "你不必把不知道的东西当作死胡同。许弦会知道该看什么字段。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_read_fail.01",
+          "text": "将模块带给许弦。",
+          "to": "ruin_module",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_read_fail.02",
+          "text": "等一会儿再走。",
+          "to": "ruin_cleanup",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_module",
+      "character": "旁白",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "模块不重，磨损的边角仍粘着半张资产标签。你用布包住它，而不是把它当战利品高举。将它搬出去意味着你把这里的一段历史领出了门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_module.01",
+          "text": "收好终端模块。",
+          "to": "END",
+          "conditions": [
+            "lacks:terminal_module",
+            "lacks:ledger_copy"
+          ],
+          "effects": [
+            "flag:terminal_module",
+            "reward:terminal_module"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_module.02",
+          "text": "留在原处。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_cleanup",
+      "character": "清障组长",
+      "location": "废楼东侧空地",
+      "lines": [
+        {
+          "speaker": "清障组长",
+          "text": "该区域已列入临时清理，个人不得带走设施内的物品。你不用知道为什么。也不用向我解释你来这里的理由。离开。现在。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他身后两个成年雇员都很年轻，其中一人的护甲没有扣好。地上有一把椅子，椅背写着「等候」。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_cleanup.01",
+          "text": "出示异议单，让他确认有效性。",
+          "to": "ruin_authority",
+          "conditions": [
+            "has:dispute"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_cleanup.02",
+          "text": "说你只带走个人遗物。",
+          "to": "ruin_negotiate",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 12,
+            "fail": "ruin_cleanup_fail"
+          },
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_cleanup.03",
+          "text": "保留证据，迎战清障队。",
+          "to": "ruin_cleanup_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:ruin_cleanup"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "ruin_cleanup.04",
+          "text": "暂时放弃，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_authority",
+      "character": "清障组长",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "清障组长",
+          "text": "你有正式异议，但我没有暂停作业的命令。我可以等你拿走个人物品，不可以让你带走公司资产。"
+        },
+        {
+          "speaker": "清障组长",
+          "text": "你们都喜欢让我决定什么是人。一回头，上司说我只能负责货物。把问题缩小一点，我还能给你三分钟。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_authority.01",
+          "text": "拿到记录后撤退。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [
+            "flag:cleanup_truce"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_authority.02",
+          "text": "让他们站在一边，别靠近活人。",
+          "to": "ruin_negotiate",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_negotiate",
+      "character": "清障组长",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "清障组长",
+          "text": "我不认识你。你保证我没看见不属于我的东西，你也别把我的脸带到下一份通告上。这里面的人，你们有力气就自己带走。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他挪开了半步。那半步不代表他是善人，只说明他暂时不想为规则送命。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_negotiate.01",
+          "text": "遵守停战约定。",
+          "to": "ruin_terminal",
+          "conditions": [],
+          "effects": [
+            "flag:cleanup_truce"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_cleanup_fail",
+      "character": "清障组长",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "清障组长",
+          "text": "你跟我讲道理的时间算在我没有完成工作的时间里。离开就能活，别要求我证明这是一项恩赐。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_cleanup_fail.01",
+          "text": "撤。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_cleanup_fail.02",
+          "text": "拔刀。",
+          "to": "ruin_cleanup_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:ruin_cleanup"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ruin_cleanup_fight",
+      "character": "交战结果",
+      "location": "废楼",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "照明忽暗忽亮，废楼的墙把你们的回声带到另一头。战斗结束后，那个写着「等候」的椅子倒在地上。它等的人也许永远不会回来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ruin_cleanup_fight.01",
+          "text": "胜利，检查终端但不补刀。",
+          "to": "ruin_terminal",
+          "conditions": [
+            "result:ruin_cleanup:win"
+          ],
+          "effects": [
+            "flag:cleanup_defeated",
+            "rel:guard:-1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ruin_cleanup_fight.02",
+          "text": "撤退，继续探索可在康复后进行。",
+          "to": "END",
+          "conditions": [
+            "result:ruin_cleanup:retreat"
+          ],
+          "effects": [
+            "flag:cleanup_alarm"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ruin_cleanup_fight.03",
+          "text": "负伤倒地。",
+          "to": "defeat_clinic",
+          "conditions": [
+            "result:ruin_cleanup:loss"
+          ],
+          "effects": [
+            "flag:cleanup_alarm"
+          ],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "ruin_cleanup"
+      ]
+    }
+  ]
+}

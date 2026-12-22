@@ -1,0 +1,1679 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "bar_hub",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "今天没人点歌。空闲的时间我按杯卖，一杯十二，客人可以把难听的话说得好听些。你是来喝酒、找人，还是来把麻烦喝下去？"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他擦杯子的动作像很慢的磨刀。柜台尽头有一架电子琴，琴谱沾酒的地方已经发胀。角落一名穿银色外套的成年女人在独饮。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_hub.01",
+          "text": "喝杯酒。",
+          "to": "bar_drink",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_hub.02",
+          "text": "找位愿意干活的伙伴。",
+          "to": "bar_recruit",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_hub.03",
+          "text": "找弹琴的尹澄。",
+          "to": "musician_hub",
+          "conditions": [
+            "has:musician_hint"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_hub.04",
+          "text": "向角落的女人搭话。",
+          "to": "ling_hub",
+          "conditions": [
+            "lacks:ling_closed"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_hub.05",
+          "text": "最近有什么麻烦？",
+          "to": "bar_rumours",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_hub.06",
+          "text": "看看公告板。",
+          "to": "bar_board",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_hub.07",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_hub.08",
+          "text": "召集有关的人坐下来谈。",
+          "to": "assembly_hub",
+          "conditions": [
+            "has:ledger_copy",
+            "lacks:resolution"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_hub.09",
+          "text": "我看到一份失踪人员记录。",
+          "to": "gang_report",
+          "conditions": [
+            "has:gang_job",
+            "has:wansheng_evidence",
+            "lacks:gang_paid"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_hub.10",
+          "text": "报告回收任务，展示读取器或读数。",
+          "to": "bar_salvage_done",
+          "conditions": [
+            "has:salvage_job",
+            "any:terminal_module,terminal_seen",
+            "lacks:salvage_paid"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_drink",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "你付的是酒钱，不是沉默的使用费。喝完之后想说就说，不想说就走。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "酒不怎么烈，但杯底的橘色灯反光像是夕阳。这里也有人花钱买一种不是从屏幕里出来的温暖。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_drink.01",
+          "text": "付十二。",
+          "to": "END",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [
+            "money:-12",
+            "action:drink_alcohol"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "bar_drink.02",
+          "text": "我不喝。",
+          "to": "bar_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_rumours",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "灰队今天在数仓库的锁。黑灯的人在数自己的兄弟。岑婆在数空房间。做买卖的人都喜欢数东西，最可怕的时候是他们一块儿开始数同一件东西。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "西边那个院子以前叫回收站，现在有人把临时牌子写成「仁爱」。我没见过仁爱两个字值多少钱，但我见过它们被喷在防弹门上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_rumours.01",
+          "text": "去灰队问问检查。",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [
+            "flag:audit_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_rumours.02",
+          "text": "听说仁爱是诊所？",
+          "to": "bar_mercy",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_rumours.03",
+          "text": "为什么黑灯的人在数兄弟？",
+          "to": "bar_gang_hint",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_rumours.04",
+          "text": "还有别的？",
+          "to": "bar_board",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_mercy",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "不算诊所，人进去的时候能走，出来的时候有些不能。有人为了省一笔房租去那里打工，后来账上写的是「本人自愿解除租赁」。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "你要是真的要去，把名字告诉让我信得过的人。我不喜欢空掉的椅子。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_mercy.01",
+          "text": "记下位置。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:ruin_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_gang_hint",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "黑灯队长喜欢在广播上讲家人。他有十七个家人，每个都有用处。上周少了三个，他开了三次会，没有人见他哭。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "等他把你叫做家人，你问问他，家庭开支谁报销。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_gang_hint.01",
+          "text": "去见黑灯队长。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [
+            "flag:gang_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_gang_hint.02",
+          "text": "我不想加入。",
+          "to": "bar_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_board",
+      "character": "公告板",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "一张旧纸覆在新纸上，新的广告也已经发黄。有几封寻人启事没有电话，写的是每天夜里来酒吧问。还有三份赏金已经过期，签了字的债却没有。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_board.01",
+          "text": "夜路护送：单人配送员需要短途护卫。",
+          "to": "escort_brief",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_board.02",
+          "text": "收旧终端：一枚完整的身份读取器可换钱。",
+          "to": "salvage_brief",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_board.03",
+          "text": "看看两封无署名寻人信。",
+          "to": "bar_letters",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_board.04",
+          "text": "回到桌边。",
+          "to": "bar_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "salvage_brief",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "旧终端在西边残楼。有人只想要机器，有人要机器里的记录。你捡回来可以选择交给谁，不一定卖给我。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "别因为我说得好听就当我不是个生意人。你把东西放到桌上，我也会想值多少钱。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "salvage_brief.01",
+          "text": "接回收活。",
+          "to": "END",
+          "conditions": [
+            "lacks:salvage_job"
+          ],
+          "effects": [
+            "flag:salvage_job",
+            "flag:ruin_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "salvage_brief.02",
+          "text": "算了。",
+          "to": "bar_board",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_letters",
+      "character": "公告板",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "第一封写：「父亲戴灰色脖套，认识他请告诉他，女儿已经会骑自行车。」"
+        },
+        {
+          "speaker": "旁白",
+          "text": "第二封写：「寻找一台 L-8 型终端。里面的东西不是你想象的那样。勿拆。」"
+        },
+        {
+          "speaker": "观察",
+          "text": "字迹差很多，纸却来自同一个公文袋。第二封的边缘有一行很淡的印章，比起寻人启事，更像待签收回单。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_letters.01",
+          "text": "记下 L-8。",
+          "to": "bar_board",
+          "conditions": [],
+          "effects": [
+            "flag:ledger_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "bar_letters.02",
+          "text": "把第一封抄进日志。",
+          "to": "bar_board",
+          "conditions": [],
+          "effects": [
+            "flag:missing_father"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_hub",
+      "character": "阿绫",
+      "location": "酒吧侧桌",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "我不接免费试聊。不是每一句话都需要价码，但是每个人都得学会尊重别人的时间。你如果想问路，直接问；想找人陪你，先问我有没有兴趣。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她把搪瓷烟盒推向桌子另一侧。手腕贴着不起眼的塑料防过敏布。她没有摆出一个想被你发现的姿势。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_hub.01",
+          "text": "陆医生让我带来药。",
+          "to": "ling_medicine",
+          "conditions": [
+            "has:medicine_job",
+            "has:medicine_parcel"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ling_hub.02",
+          "text": "你做什么工作？",
+          "to": "ling_work",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ling_hub.03",
+          "text": "你认识尹澄吗？",
+          "to": "ling_musician",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ling_hub.04",
+          "text": "我只想找个人坐一会儿。",
+          "to": "ling_company",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ling_hub.05",
+          "text": "对不起，打扰了。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_medicine",
+      "character": "阿绫",
+      "location": "酒吧侧桌",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "这次是正规的？包装没破。谢谢。我不需要你拆开给我讲什么剂量，我自己知道。我比客人更清楚自己身体里有多少不属于我的东西。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "你如果哪天又来了，别带着道德优越感。把我当一个认识的成年人就好。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_medicine.01",
+          "text": "交给她，不问隐私。",
+          "to": "END",
+          "conditions": [
+            "has:medicine_parcel",
+            "lacks:medicine_delivered"
+          ],
+          "effects": [
+            "consume:medicine_parcel",
+            "flag:medicine_delivered",
+            "rel:ling:+2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ling_medicine.02",
+          "text": "问她为什么需要药。",
+          "to": "ling_med_private",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_med_private",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "如果我告诉你，你会帮我还是帮自己变成好人？是我的药，我的身体。别让一个跑腿的活变成审讯。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_med_private.01",
+          "text": "道歉并交药。",
+          "to": "END",
+          "conditions": [
+            "has:medicine_parcel",
+            "lacks:medicine_delivered"
+          ],
+          "effects": [
+            "consume:medicine_parcel",
+            "flag:medicine_delivered",
+            "rel:ling:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ling_med_private.02",
+          "text": "收回药包，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:ling:-2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_work",
+      "character": "阿绫",
+      "location": "酒吧侧桌",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "工作？我陪人吃饭，喝酒，聊天。有时候我也接自愿的成人亲密服务。我们有成年人的规则，你听懂了吗？我讨厌有人花了钱就认为可以买断另一人的时间、身体和委屈。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "以前我在上城区售楼，从来没穿过便宜鞋。男人买一个三十年贷款的房子，要求销售员微笑到午夜，那个时候别人说这是体面。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "现在我能拒绝一个客人。代价是第二天也许没钱买药。到底哪个职业更自由，我不急着写在宣传册上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_work.01",
+          "text": "你有没有想过退出？",
+          "to": "ling_exit",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ling_work.02",
+          "text": "你最希望客人明白什么？",
+          "to": "ling_rules",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ling_work.03",
+          "text": "我没有资格评价你的生活。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [
+            "rel:ling:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ling_work.04",
+          "text": "所以钱可以买到任何东西。",
+          "to": "ling_contempt",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_exit",
+      "character": "阿绫",
+      "location": "酒吧侧桌",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "有时候想转行。有时候就是想放假。我希望自己可以辞职，不是别人发现我是个怎样的女人之后，把我赶进另一种牢房。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "你问我梦想，我想拥有一扇门，开关由我决定。我不着急把它写成诗。我想要真的门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_exit.01",
+          "text": "如果有工作机会，我会告诉你。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [
+            "flag:ling_options"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ling_exit.02",
+          "text": "我可以付钱让你离开这里。",
+          "to": "ling_no_saviour",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ling_exit.03",
+          "text": "聊点别的。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_rules",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "别因为我不是你心目中的好人，就觉得别人对我做坏事不算坏事。也别因为你认为我可怜，就代表我签任何合同。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "我认识一个女人，从一份糟糕的婚姻走出来，十年后仍然在向别人解释她没有爱上另一个男人。我想她的婚姻已经结束了，但所有人还在当她的法官。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_rules.01",
+          "text": "你不需要向我解释。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [
+            "rel:ling:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ling_rules.02",
+          "text": "难道规则不就是给人打破的？",
+          "to": "ling_contempt",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_contempt",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "你把话说得很省力。你的客人将来会很累。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她从椅子上站起，收好烟盒，从此桌边有一个你无法强制开启的对话。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_contempt.01",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:ling_closed",
+            "rel:ling:-3"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_no_saviour",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "你想给我钱，可以按我真正做过的工作付。你想让我答应成为另一个人的人生，那不在报价单上。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "别急着为我决定未来。先活到自己不用对钱说谎的年纪。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_no_saviour.01",
+          "text": "明白。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_musician",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "小尹？她知道每个客人走进门喜欢听的曲子。她没有学会愿意为自己弹哪一首。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "有人给她的工作合同里有一句「以继续维持账户为条件」。那个账户不是工资账户，是她的医疗名额。她想辞职的时候，发现不能把自己从雇佣合同里拿出来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_musician.01",
+          "text": "我想听她本人说。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "ling_musician.02",
+          "text": "这些人是谁？",
+          "to": "ling_debt",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ling_musician.03",
+          "text": "不打扰她。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_debt",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "你能问债主是谁，不一定能问到受益人是谁。两者不总是一个名字。拿钱坐在这儿的人不一定最富，有时只是最敢站在柜台前。"
+        },
+        {
+          "speaker": "阿绫",
+          "text": "灰队有文件，黑灯有武器，而我们有记性。有些人在你面前用自己的血换一张收据，你以为收据就是他们唯一的证据？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_debt.01",
+          "text": "你愿意作证吗？",
+          "to": "ling_witness",
+          "conditions": [
+            "has:ledger_copy"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "ling_debt.02",
+          "text": "我记住了。",
+          "to": "ling_hub",
+          "conditions": [],
+          "effects": [
+            "flag:ledger_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_witness",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "我愿意以自己的名字说我看见的事，不愿意让你把我的工作和身体写成公开的证据。我不是你那份案卷的装饰品。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_witness.01",
+          "text": "尊重匿名边界。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:ling_witness",
+            "rel:ling:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ling_witness.02",
+          "text": "拒绝条件，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:ling_pressure",
+            "rel:ling:-2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "ling_company",
+      "character": "阿绫",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "阿绫",
+          "text": "你想坐着可以。酒你自己付。不问我的电话号码，不摸我，不借钱。我们可以听完这首歌。你也可以对我说一句实话，但不用报上所有伤疤。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "两个人都没有说话。你听见冰块撞在玻璃壁上，窗外有人移走一只漏水的桶。这是今夜少有的不需要赢过谁的五分钟。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "ling_company.01",
+          "text": "付自己的酒钱，保持距离。",
+          "to": "END",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [
+            "money:-12",
+            "flag:ling_company",
+            "rel:ling:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "ling_company.02",
+          "text": "礼貌道别。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_hub",
+      "character": "尹澄",
+      "location": "酒吧 · 电子琴",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "别点那首我练了十年的曲子。你只会听到十年里面最熟悉的部分。剩下的都是我半夜醒来反复忘掉的东西。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她用左手弹一个极轻的和弦。手腕上的 IDs 标记被一条深绿色绸带遮住。"
+        },
+        {
+          "speaker": "观察",
+          "text": "旋律中间少了一拍，并不是弹错了。她似乎在等待另一个人的呼吸。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_hub.01",
+          "text": "为什么要在这里弹琴？",
+          "to": "musician_music",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_hub.02",
+          "text": "问 D-37。",
+          "to": "musician_number",
+          "conditions": [
+            "has:d37_hint"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_hub.03",
+          "text": "岑婆守着你留的档案。",
+          "to": "musician_locker",
+          "conditions": [
+            "has:key_hint"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_hub.04",
+          "text": "问她是否愿意加入队伍。",
+          "to": "musician_recruit",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_hub.05",
+          "text": "安静听完。",
+          "to": "musician_song",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_hub.06",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_music",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "我在上城区教过钢琴。我教一个女孩怎么把很悲伤的曲子弹得不悲伤，因为她妈妈认为悲伤会让人丢工作。我有时候想，孩子会不会长大了还不会听出自己的难过。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "现在台下的人很糟，牌局输掉的醉汉，雇佣枪手，刚从诊所退出来的人。他们不懂和弦，会告诉我这曲子让他想起某个冬天。至少他们是在听。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_music.01",
+          "text": "你想弹什么给自己？",
+          "to": "musician_song",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "musician_music.02",
+          "text": "你的工作合同怎么回事？",
+          "to": "musician_debt",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "musician_music.03",
+          "text": "我不懂音乐。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_song",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "她弹了一段没有结束的曲子。开头像某个人在敲三零七房门，后来变成雨水从生锈的水管里掉下去。最后一个音没有响起来，你的双手却下意识想鼓掌。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "不要鼓掌。剩一点没给客人的东西，我还留给自己。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_song.01",
+          "text": "不鼓掌，把位置让出来。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:song_heard",
+            "rel:musician:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "musician_song.02",
+          "text": "留十块小费，不要求返场。",
+          "to": "END",
+          "conditions": [
+            "money:10",
+            "lacks:musician_tip"
+          ],
+          "effects": [
+            "money:-10",
+            "flag:musician_tip",
+            "rel:musician:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_number",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "你从谁那里听到的？"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她没有立刻取下腕带。鞋尖碰着桌腿，像是在确认自己仍然站在一件可以离开的家具旁边。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "我可以告诉你一些事。不能把我原来的名字、我的病、我的住处一起打印成传单。你只问哪一件？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_number.01",
+          "text": "我的设备也用 D-37。",
+          "to": "musician_shared",
+          "conditions": [
+            "has:heart_serial"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "musician_number.02",
+          "text": "你是谁，我不是问法律上的名字。",
+          "to": "musician_self",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "musician_number.03",
+          "text": "你想结束债务合同吗？",
+          "to": "musician_debt",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "musician_number.04",
+          "text": "不问了。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_self",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "尹澄。一个曾把自己名字写进结婚申请又涂掉的人，一个拿薪水教过琴也曾在过期面包袋里找吃的人，一个今天没死也不想明天死的人。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "我的身份不只是一段故事。你不需要替我找一个听起来合适的起点。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_self.01",
+          "text": "说得对。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [
+            "rel:musician:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_shared",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "我一直以为账上只有我。原来它只是在找更多人缴钱。你身体里的东西不是我偷的，也不是我的东西被你抢走了。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "我想结束合同，但不想用你的死交换我的自由。你也不要把两个人的心跳变成只有一把钥匙的游戏。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_shared.01",
+          "text": "我会找另一种办法。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [
+            "flag:shared_promise",
+            "rel:musician:+2"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_shared.02",
+          "text": "先说好，我们各顾各的。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [
+            "flag:shared_self",
+            "rel:musician:-1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_debt",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "我家里早年收养一个女孩，我父亲给她报了自己的保险。后来她走了，他得了病，医疗系统仍认她是他名下的被保险人。公司不用承认一个家庭，只要承认一份合同。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "我签了第一份表，没看明白第二份的连带责任。你可以说我傻，但如果有人拿着呼吸罩来问你要按哪个键，你可能也不会仔细查合同字号。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_debt.01",
+          "text": "你想让我怎么帮你？",
+          "to": "musician_locker",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "musician_debt.02",
+          "text": "联系医生，看看能不能解除租赁。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_debt.03",
+          "text": "我不一定能帮你。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_locker",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "岑婆那里只有我的一份旧账单、一张照片和一件衣服。这些是我唯一可以从合同里取走的部分。我同意你拿账单去找别的付款记录，不同意你拿走照片。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "如果你觉得找到记录以后就知道该怎么做，我想提醒你，知道事情是真的和知道该做什么，是两件事。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_locker.01",
+          "text": "接受委托，只拿账单。",
+          "to": "END",
+          "conditions": [
+            "lacks:musician_consent"
+          ],
+          "effects": [
+            "flag:musician_consent",
+            "flag:key_hint",
+            "rel:musician:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "musician_locker.02",
+          "text": "我不想保证。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_recruit",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "不是所有在城市里无处可去的人都应该跟随第一个给她挣钱机会的人。我会辨认声音，会记谱，也可以学短刀。但我暂时不需要一个新的债主。"
+        },
+        {
+          "speaker": "尹澄",
+          "text": "等我们的账单不再是同一份，有一天我们可以谈谈另外的约定。先让明天有可能属于自己。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_recruit.01",
+          "text": "不勉强。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "musician_recruit.02",
+          "text": "问她现在是否愿意一起旅行。",
+          "to": "musician_join",
+          "conditions": [
+            "has:musician_free"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "musician_join",
+      "character": "尹澄",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "尹澄",
+          "text": "我想试着把琴收起来，带一把刀出远门。不是为了报恩。你得答应我，哪天我说要走，别像那群签合同的人一样给我开一份罚单。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "musician_join.01",
+          "text": "伙伴关系，随时可离开。",
+          "to": "END",
+          "conditions": [
+            "lacks:musician_joined"
+          ],
+          "effects": [
+            "flag:musician_joined",
+            "action:recruit_musician"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "musician_join.02",
+          "text": "你必须听我的。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:musician:-2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_recruit",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "有一个叫桑榆的女人，原来给公司训练新人。她身上有一道不该有的旧伤，想找个能一起干活的伴。还有一个修理学徒叫钟六，打架不好看，但会把你的刀擦到今晚还能用。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "你不要把他们当装备。装备不会在你决定冲进一间房之前问一句「为什么」。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_recruit.01",
+          "text": "见桑榆。",
+          "to": "sang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "bar_recruit.02",
+          "text": "见钟六。",
+          "to": "zhong_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "bar_recruit.03",
+          "text": "先自己混。",
+          "to": "bar_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "sang_hub",
+      "character": "桑榆",
+      "location": "酒吧角落",
+      "lines": [
+        {
+          "speaker": "桑榆",
+          "text": "拿刀的方式说明你靠什么活下来的，不一定说明你未来能靠什么活下去。你要找队友？先说要做什么。不喜欢老板式的指挥，我已经帮他们争过一次工伤。"
+        },
+        {
+          "speaker": "桑榆",
+          "text": "我是盾手。有人让我拿盾防别人，我问他能不能挡我背后的工资条。他笑了，说我把训练变成了政治，后来我的门卡过不了公司大门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "sang_hub.01",
+          "text": "临时合作，参与一次废楼探索。",
+          "to": "sang_trial",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "sang_hub.02",
+          "text": "给你四十五的预付，长期合作。",
+          "to": "sang_join",
+          "conditions": [
+            "money:45"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "sang_hub.03",
+          "text": "你不怕我先死？",
+          "to": "sang_fear",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "sang_hub.04",
+          "text": "不准备招人。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "sang_trial",
+      "character": "桑榆",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "桑榆",
+          "text": "好。条件是你说撤，我要能走；我说撤，你也得听见。不要等我倒下才体会两个人一起打架的意思。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "sang_trial.01",
+          "text": "同意一次护卫合作。",
+          "to": "END",
+          "conditions": [
+            "lacks:sang_trial"
+          ],
+          "effects": [
+            "flag:sang_trial",
+            "action:recruit_sang_trial"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "sang_trial.02",
+          "text": "我不愿意接受同级关系。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:sang:-2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "sang_join",
+      "character": "桑榆",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "桑榆",
+          "text": "四十五不是买断金，是第一段时间我们不必担心吃饭的钱。我不是你的武器。我可以保护你，但不能替你决定伤谁，也不能被你命令去屠杀没举刀的人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "sang_join.01",
+          "text": "接受规则，招募。",
+          "to": "END",
+          "conditions": [
+            "money:45",
+            "lacks:sang_joined"
+          ],
+          "effects": [
+            "money:-45",
+            "flag:sang_joined",
+            "action:recruit_sang"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "sang_join.02",
+          "text": "我需要一个完全服从的人。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:sang:-2"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "sang_fear",
+      "character": "桑榆",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "桑榆",
+          "text": "当然怕。只不过我不再害怕别人说我胆小。你要是一个急着证明自己的人，我不会站你身后，因为你会转身用我的命证明你做对了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "sang_fear.01",
+          "text": "我愿意先了解你。",
+          "to": "sang_hub",
+          "conditions": [],
+          "effects": [
+            "rel:sang:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "zhong_hub",
+      "character": "钟六",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "钟六",
+          "text": "师傅让我出来找个正常点的活，晚上十点前回去。我修过三百根电线，拆过六种阀，没有一个人愿意为我修好的东西写祝福。"
+        },
+        {
+          "speaker": "钟六",
+          "text": "我可以当你的维修工，学打斗。我不想永远跟着一个人走，但是我没钱出去读书。你能不能给我一个可以离开的机会？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "zhong_hub.01",
+          "text": "四十块预付，请他做队伍维修。",
+          "to": "zhong_join",
+          "conditions": [
+            "money:40"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "zhong_hub.02",
+          "text": "你想学什么？",
+          "to": "zhong_learning",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "zhong_hub.03",
+          "text": "不招募。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "zhong_learning",
+      "character": "钟六",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "钟六",
+          "text": "我想学怎么做出不需要把身体抵押给厂商的东西。师傅说，东西做得好未必有人愿意买，能买的人都签了大公司的用货协议。"
+        },
+        {
+          "speaker": "钟六",
+          "text": "你可以觉得我幼稚。但你不是一开始就知道整个世界怎么坏掉的，我也不想一开始就放弃。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "zhong_learning.01",
+          "text": "继续聊合作。",
+          "to": "zhong_hub",
+          "conditions": [],
+          "effects": [
+            "rel:zhong:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "zhong_join",
+      "character": "钟六",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "钟六",
+          "text": "四十？好。那我会记账，也会问你为什么不是三十九。如果你以后开始不喜欢别人问问题，我先在这里告诉你，我会离开。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "zhong_join.01",
+          "text": "同意合作。",
+          "to": "END",
+          "conditions": [
+            "money:40",
+            "lacks:zhong_joined"
+          ],
+          "effects": [
+            "money:-40",
+            "flag:zhong_joined",
+            "action:recruit_zhong"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "zhong_join.02",
+          "text": "改天再说。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "bar_salvage_done",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "看见了。你不用把原来的东西交给我，我请人找机器，不是请你把机器存过的人一并卖给我。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "五十五，算这次清账。剩下的那些数字归你自己判断。我希望哪天你喝酒的时候，能把杯子放在桌面，而不是把它握成一把武器。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "bar_salvage_done.01",
+          "text": "领取回收委托酬金。",
+          "to": "END",
+          "conditions": [
+            "has:salvage_job",
+            "lacks:salvage_paid",
+            "any:terminal_module,terminal_seen"
+          ],
+          "effects": [
+            "flag:salvage_paid",
+            "money:+55",
+            "rel:bar:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "bar_salvage_done.02",
+          "text": "不收酬金。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

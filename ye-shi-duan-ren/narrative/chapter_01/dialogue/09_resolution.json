@@ -1,0 +1,1250 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "assembly_hub",
+      "character": "唐青",
+      "location": "中央广场 · 夜间临时桌",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "你叫了人来，他们会带着各自的欠款、钥匙和伤疤坐下。你不可以替他们讲自己的故事，也不可以许诺你管不了的事。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他将四张凳子放到长桌边，桌上有一根没点的蜡烛。人群没有停止做生意。十几步外，面馆的细小塑料风扇仍在转动。"
+        },
+        {
+          "speaker": "观察",
+          "text": "桌上没有一把刀。桌子下面可能有六把。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_hub.01",
+          "text": "查看证据怎么使用。",
+          "to": "assembly_evidence",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_hub.02",
+          "text": "请愿意出声的人准备。",
+          "to": "assembly_people",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_hub.03",
+          "text": "寻找能让各方暂缓复核的方案。",
+          "to": "assembly_moratorium",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_hub.04",
+          "text": "把记录交给一个能够负担后果的人。",
+          "to": "assembly_exchange",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_hub.05",
+          "text": "撕掉单据并退出这场纠纷。",
+          "to": "assembly_burn",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_hub.06",
+          "text": "我还没准备好，先走。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_evidence",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "你手里有好几种东西。表格是名字和数字，终端证明同一份记录压在不同的人身上，声明是有人自愿把自己看见的事情交出来。三者不一样。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "这些材料也都能卖钱。最有可能付钱的人未必最需要答案。你拿多少钱，它们就从此只能有多少钱的价值了吗？不一定。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_evidence.01",
+          "text": "用医疗设备读数建立身份重复。",
+          "to": "assembly_readings",
+          "conditions": [
+            "has:heart_serial"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_evidence.02",
+          "text": "把匿名的调运清单和原件对照。",
+          "to": "assembly_forms",
+          "conditions": [
+            "has:original_form",
+            "has:warehouse_list"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_evidence.03",
+          "text": "询问缺少哪些材料。",
+          "to": "assembly_missing",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_evidence.04",
+          "text": "回到桌边。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_readings",
+      "character": "许弦",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "许弦",
+          "text": "两套设备，一份账户。把所有姓名都盖住，留下签署时间、设备数量、债务重复的字段。一件事要经得起反复查验，不应该靠当事人可怜来证明。"
+        },
+        {
+          "speaker": "许弦",
+          "text": "我没保证他们以后不找到别的收费办法。我只是能保证这一次设备上的数字和他们说的数字对不上。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_readings.01",
+          "text": "记录可匿名核验的技术意见。",
+          "to": "assembly_evidence",
+          "conditions": [],
+          "effects": [
+            "flag:technical_proof"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_forms",
+      "character": "旁白",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "同一枚印章缺了一块角。原件落款的日期比终端上的入库时间晚七个星期。一件器械不可能在它还没有被签收的日子就完成了两次转移。"
+        },
+        {
+          "speaker": "观察",
+          "text": "你之前一直以为欠费的是你，现在第一次确信账目确实有问题。至于每个人为什么同意不去查，还是一个没有答案的问题。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_forms.01",
+          "text": "登记文书矛盾。",
+          "to": "assembly_evidence",
+          "conditions": [],
+          "effects": [
+            "flag:document_proof"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_missing",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "证据不必是全收集的奖章。你有终端备份，可以去许弦那确认设备读数；去仓库查签收清单；问尹澄愿不愿把她保存的原件交出来；或者请愿意作证的人在啤酒杯后说话。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "至少要让两种互相独立的证据站在桌上，别让一整条街只靠你说话的口气来决定谁应该活下来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_missing.01",
+          "text": "去许弦那里。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_missing.02",
+          "text": "去仓库。",
+          "to": "warehouse_entry",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_missing.03",
+          "text": "去找尹澄。",
+          "to": "musician_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_missing.04",
+          "text": "回到桌边。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_people",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "请这些人来不是把他们收成队伍的人头。每个人有拒绝的自由。先征得本人同意，再请他坐下。她说不能讲名字，就不要打印她的名字。你必须在事情结束后还敢回到她的店里买东西。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_people.01",
+          "text": "请陆医生自愿作证。",
+          "to": "clinic_witness",
+          "conditions": [
+            "has:ledger_copy"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_people.02",
+          "text": "请岑婆私下核验。",
+          "to": "hotel_witness",
+          "conditions": [
+            "has:original_form"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_people.03",
+          "text": "请阿绫说明看见的事。",
+          "to": "ling_witness",
+          "conditions": [
+            "lacks:ling_closed"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_people.04",
+          "text": "请黑灯代表。",
+          "to": "gang_witness",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_people.05",
+          "text": "问闻峤愿不愿签现场证明。",
+          "to": "guard_witness",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_people.06",
+          "text": "回去准备。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_exchange",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "记录是权力，但权力不必留在你手上。有人能花钱买它，有人能用武器护住它，有人能用公章让它一夜之间不再存在。你需要知道每一种承诺的代价。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_exchange.01",
+          "text": "交给黑燈。",
+          "to": "gang_ledger",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_exchange.02",
+          "text": "交给灰隊。",
+          "to": "guard_ledger",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_exchange.03",
+          "text": "找当铺老板谈匿名出售。",
+          "to": "assembly_sell",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "assembly_exchange.04",
+          "text": "重新考虑。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_sell",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "购买方愿意付二百五十，但有个条件，所有你现在还没有看完的名字都得归他们。没人会向你证明数过多少人。你也不能再让别人来问我。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "我希望你明白这不是一般的转手。钱包会突然变厚，而桌上那个被叫成账本的东西不会因此变轻一点。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_sell.01",
+          "text": "拿钱并出让副本独占权。",
+          "to": "end_sale",
+          "conditions": [
+            "has:ledger_copy",
+            "lacks:resolution"
+          ],
+          "effects": [
+            "consume:ledger_copy",
+            "clear:ledger_copy",
+            "flag:resolution",
+            "flag:ending_sale",
+            "money:+250",
+            "action:resolve_sale"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_sell.02",
+          "text": "不卖。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_burn",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "烧掉它？真正的原始记录可能还有另外二十份。你烧掉的是手上这个副本，也许还有几个人还能依靠它做人证的能力。你可以退出。不要把退出叫作解放所有人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_burn.01",
+          "text": "放弃副本，不参与争议。",
+          "to": "end_burn",
+          "conditions": [
+            "has:ledger_copy",
+            "lacks:resolution"
+          ],
+          "effects": [
+            "consume:ledger_copy",
+            "clear:ledger_copy",
+            "flag:resolution",
+            "flag:ending_burn",
+            "action:resolve_burn"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_burn.02",
+          "text": "收起副本，继续过自己的日子。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_burn.03",
+          "text": "回去。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_moratorium",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "你要的是停掉审核，不是杀光收费的人。那需要找能承担风险的人，能查验的材料，还得让今晚的街上不出现一堆让意见更不值钱的尸体。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "有人会把这当成软弱。你要知道自己在为谁争取时间，而不是让任何人以为你找到了永远不必缴钱的办法。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_moratorium.01",
+          "text": "召集公开但匿名化的临时听证。",
+          "to": "assembly_hearing",
+          "conditions": [
+            "has:technical_proof",
+            "has:document_proof",
+            "any:doctor_witness,hotel_witness,ling_witness,gang_witness,guard_witness",
+            "lacks:resolution"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_moratorium.02",
+          "text": "只有部分材料，先争取短期缓缴。",
+          "to": "assembly_partial",
+          "conditions": [
+            "has:ledger_copy",
+            "any:technical_proof,document_proof",
+            "lacks:resolution"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_moratorium.03",
+          "text": "继续私下走证据线。",
+          "to": "assembly_evidence",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_moratorium.04",
+          "text": "暂时不表态。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_partial",
+      "character": "闻峤",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "我可以启动一份临时异议，七十二小时内暂停处理名单中已核验的冲突设备。它不是全面取消债务，也不会替没有来申报的人解决身份证明。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "七十二小时至少是三个晚上。只要还有人在这儿守着，就有三次机会去找人谈。你愿意把剩下的时间留给谁？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_partial.01",
+          "text": "接受临时异议，保留持续调查。",
+          "to": "end_delay",
+          "conditions": [
+            "lacks:resolution"
+          ],
+          "effects": [
+            "flag:resolution",
+            "flag:ending_delay",
+            "action:resolve_delay"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_partial.02",
+          "text": "不够，再补证据。",
+          "to": "assembly_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_hearing",
+      "character": "闻峤与阎七",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "人们把桌子挪到夜市最亮的地方。投影上每一行姓名都被遮去，你听见阿盐在人群外向父亲解释，今晚留在这里是为了看看别人以后还有没有能留住的家。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "我可以签下「记录存在重复」。签这个不是承认每一个说法，而是拒绝让一个错误在没人说话时继续执行。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "我不会让追债的人今天在这片桌子旁拿刀，你也别让我发现灰队先拔出来。"
+        },
+        {
+          "speaker": "观察",
+          "text": "有人正从东街过来，制服是没有标志的。桌脚一只灯被踢翻了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_hearing.01",
+          "text": "站在桌旁护住撤离通道，先交涉。",
+          "to": "assembly_mediator",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_hearing.02",
+          "text": "提前疏散摊主，拒绝在这里斗殴。",
+          "to": "assembly_evacuate",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_hearing.03",
+          "text": "直接带队迎战闯入者。",
+          "to": "assembly_fight",
+          "conditions": [
+            "lacks:resolution"
+          ],
+          "effects": [
+            "encounter:assembly_intruders"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_mediator",
+      "character": "清障组长",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "清障组长",
+          "text": "我不负责听证。我拿到的是临时清理命令。你们把桌子摆在道路上，造成交通风险。按照规程，我现在有理由将这里所有待校验设备转送。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "你看见他身后的人第一次停下来听他的措辞。那些人也有自己的账单，只是衣服把它们盖住了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_mediator.01",
+          "text": "出示两份独立证明，以及灰队签名。",
+          "to": "assembly_standdown",
+          "conditions": [
+            "has:guard_witness",
+            "has:technical_proof",
+            "has:document_proof"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_mediator.02",
+          "text": "让自愿证人说明事实，保护匿名。",
+          "to": "assembly_standdown",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "empathy",
+            "dc": 13,
+            "fail": "assembly_failed_talk"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "assembly_mediator.03",
+          "text": "让人退到店里，承认今天先不强行扣押。",
+          "to": "assembly_evacuate",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_mediator.04",
+          "text": "战斗只为保持撤退通道。",
+          "to": "assembly_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:assembly_intruders"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_failed_talk",
+      "character": "清障组长",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "清障组长",
+          "text": "我没有权利执行你们的提议。我有权把我的跟班和你身边的人都算进一次行动报告。你要是想证明你说的话，就得在事情发生前先给我一个能让我回去的理由。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_failed_talk.01",
+          "text": "疏散桌边的人，延后签证。",
+          "to": "assembly_evacuate",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_failed_talk.02",
+          "text": "拔刀，争取停止扣押。",
+          "to": "assembly_fight",
+          "conditions": [],
+          "effects": [
+            "encounter:assembly_intruders"
+          ],
+          "transition": "encounter"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_evacuate",
+      "character": "唐青",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "走！摊位先关，别拿碗去挡刀。拿着副本的人散开，明天再碰面。今天他们可以收走桌子，不该因此收走桌子周围的人。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "闻峤在一张写坏的点菜单背面签了名。不是盖章的公文，没有人能保证上级承认它。它能证明他今晚曾经站在这里。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_evacuate.01",
+          "text": "接受暂缓，保全见证者。",
+          "to": "end_delay",
+          "conditions": [
+            "lacks:resolution"
+          ],
+          "effects": [
+            "flag:assembly_evacuated",
+            "flag:resolution",
+            "flag:ending_delay",
+            "action:resolve_delay"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_evacuate.02",
+          "text": "保留证据不签任何方案。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:assembly_evacuated"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_fight",
+      "character": "交战结果",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "几张凳子已经摔坏，大家终于不再假装害怕的是丢失文件。你对面的成年人也有人握刀时手抖。真正重要的是保留撤离通道及尚未倒下的人，不是刷满一排击杀。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_fight.01",
+          "text": "保住出口，冲突者撤退后继续听证。",
+          "to": "assembly_standdown",
+          "conditions": [
+            "result:assembly_intruders:win"
+          ],
+          "effects": [
+            "flag:assembly_defended",
+            "rel:market:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_fight.02",
+          "text": "护住身边的人撤离，不谋求胜利。",
+          "to": "assembly_evacuate",
+          "conditions": [
+            "result:assembly_intruders:retreat"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_fight.03",
+          "text": "倒下，听证被迫中断。",
+          "to": "assembly_defeat",
+          "conditions": [
+            "result:assembly_intruders:loss"
+          ],
+          "effects": [
+            "flag:assembly_interrupted"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "assembly_intruders"
+      ]
+    },
+    {
+      "id": "assembly_defeat",
+      "character": "旁白",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你没有看清最后谁把你拖走。等你再次听见那台琴，灯还亮着，但桌子已经被收到了墙根。有人贴回了被撕掉的公告，有人把自己的名字写到另一张单据边上。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "这件事情并不因为你输了一架就突然成为别人的故事。你还有办法补偿那些已经付过代价的人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_defeat.01",
+          "text": "醒来，保留真实伤势与中断状态。",
+          "to": "defeat_clinic",
+          "conditions": [],
+          "effects": [],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "assembly_standdown",
+      "character": "众人",
+      "location": "中央广场",
+      "lines": [
+        {
+          "speaker": "闻峤",
+          "text": "把现场证明、文书矛盾和设备记录分开保存。每一家店只保留匿名的对照信息。原始住客名单仍由本人选择交给谁。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "今晚不收医用债。保护费我也暂停三晚。别为此鼓掌。我手底下有人在算，少的钱明天怎么发工资。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "先把伤员带过来。名字我不问，先问哪里疼。所有人都一样。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "assembly_standdown.01",
+          "text": "签署有限的联合暂停与独立复核。",
+          "to": "end_joint",
+          "conditions": [
+            "lacks:resolution",
+            "has:technical_proof",
+            "has:document_proof"
+          ],
+          "effects": [
+            "flag:resolution",
+            "flag:ending_joint",
+            "flag:musician_free",
+            "action:resolve_joint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_standdown.02",
+          "text": "不代表整个街区签字，只接受临时异议。",
+          "to": "end_delay",
+          "conditions": [
+            "lacks:resolution"
+          ],
+          "effects": [
+            "flag:resolution",
+            "flag:ending_delay",
+            "action:resolve_delay"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "assembly_standdown.03",
+          "text": "我不愿把权力交给这张桌子，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "end_joint",
+      "character": "地方结算",
+      "location": "中央夜市 · 次日",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "第二天早上有人换了公告，旧的没有撕下来，而是在上面盖了一张小纸，写着「暂缓执行，分项复核」。你从来没有见过这样小的一句话让那么多人站在门口读了又读。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "债没有消失。部分名字从同一个账户拆开，不能确认归属的部分被冻结；只要当事人愿意，他们可以带原始资料申诉。黑灯的几个人抱怨没有收入，医生要重新安排手术，灰队少了一名负责人。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "你自己的泵没有停，另一颗心也仍然跳着。没有人把这叫奇迹。他们把它叫明天，于是不约而同地回去准备今天的饭。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "end_joint.01",
+          "text": "离开，城市继续运行。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "epilogue"
+    },
+    {
+      "id": "end_delay",
+      "character": "地方结算",
+      "location": "中央夜市 · 三天以内",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "临时异议被盖上章。不是债务取消，而是审核暂缓。一份证明贴在店铺门口，下面有人另外用纸写出了到期时间。大家都在数这张纸能给他们带来几个晚上。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "在这些晚上，有人换了一份工作，有人把欠款凑齐，有人干脆离开。没有人知道三天后来收账的会是谁。你能帮到的人比昨天多一点，你仍有理由不相信明天。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "end_delay.01",
+          "text": "离开，保留长期追查与争取自由的路线。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "epilogue"
+    },
+    {
+      "id": "end_gang",
+      "character": "地方结算",
+      "location": "中央夜市 · 黑燈辖区",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "阎七替几个家庭把欠费的有效状态改作「争议」。作为条件，他们要从黑灯的工作队里报名，或者从每月收入里拿出一部分供组织继续保护他们。"
+        },
+        {
+          "speaker": "阎七",
+          "text": "我没说过从此没有人欠债，我只说暂时不必欠那个不认识你的人。你可以把它当进步，也可以把它叫作换了一把锁。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "当天夜里，有人把他的照片挂在店铺后面；第二天又有人将它转过来。你收到一笔钱，夜市的人开始根据你和哪一块布带站得更近来称呼你。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "end_gang.01",
+          "text": "收好回单，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "epilogue"
+    },
+    {
+      "id": "end_guard",
+      "character": "地方结算",
+      "location": "灰隊公示处",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "投递窗口打印出一张很薄的回单。闻峤亲自在下面写下签收人名字。你的材料在表格最上面，在它下方是另一沓等候了很久的文件。你不确定你这一份会不会比别人更快。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "几天内，灰队冻结了一小部分高风险账户，对相关个人组织逐一复核。本地的公开对话被替换成叫号。有些人因记录规范而获益，有些人因为不敢报出私名选择不再回家。"
+        },
+        {
+          "speaker": "闻峤",
+          "text": "我不能保证每一个人自由。我只负责确保我签这个字的时候，知道它下面会有人的名字。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "end_guard.01",
+          "text": "拿走回单，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "epilogue"
+    },
+    {
+      "id": "end_sale",
+      "character": "地方结算",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "二百五十被数完，就像一阵雨滴的个数很容易计算。副本交给了匿名买方。柜台上空出来一块地方，你第一次发现一张桌子显得如此宽。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "我不问你将来有没有办法忘记它。钱在这里。买方已经确认取走，别再让我把你介绍成那个救了很多人的人。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "几天之后，武器店同样价格的装备多出了一件，旅馆的欠费单少了几张，诊所有人带着一份号码来问你认不认识。你可以买得起一把好刀了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "end_sale.01",
+          "text": "收好酬劳，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "epilogue"
+    },
+    {
+      "id": "end_burn",
+      "character": "地方结算",
+      "location": "废楼外",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你选择销毁自己的副本。纸不会因为被火舔到就大声说话，电子介质也只是慢慢变黑。城市里其余能查到你是谁的机器仍在工作。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "天亮以后，有一个人问你是不是找到了什么。他问完没等回答就去赶车了。你后来记住的不是火焰，而是他把没得到的回答带去了一整天的工作里。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "end_burn.01",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "epilogue"
+    },
+    {
+      "id": "after_joint_clinic",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "我接到了设备归属重新核验的通知。有些人的泵终于不必每天检查一次自己是否还具有合法使用权。账面差的费用还得有人付，我们正在想怎么处理。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "你来，我先查伤势。别因为办了一件不错的事就以为自己从此不需要睡觉。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "after_joint_clinic.01",
+          "text": "按平常价钱治疗。",
+          "to": "clinic_treatment",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "after_joint_clinic.02",
+          "text": "问她医生的未来。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "after_joint_clinic.03",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "after_gang_market",
+      "character": "洪姨",
+      "location": "麵館",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "黑灯说三晚不收钱，你现在成了他们比较愿意听的人。我谢谢你替我们争了一点时间，也希望下次他们看见我挑剔面价的时候不会觉得我忘恩负义。"
+        },
+        {
+          "speaker": "洪姨",
+          "text": "拿碗去。你坐下以后还是十二块，不是因为我看不见你做的事，是因为你在我这里仍然该是个客人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "after_gang_market.01",
+          "text": "按原价买面。",
+          "to": "market_meal",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "after_gang_market.02",
+          "text": "我不需要特殊待遇。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "after_guard_hotel",
+      "character": "岑婆",
+      "location": "旅館",
+      "lines": [
+        {
+          "speaker": "岑婆",
+          "text": "今天他们来查了三个房间。我先告诉他们这里有住客，不是机器库。他们要我签字，我只签自己看见的东西。有人已经搬走，钥匙仍放在我这一格。"
+        },
+        {
+          "speaker": "岑婆",
+          "text": "你自己住到什么时候，我照原租约记账。但下一次有人抬着公章来，我希望他们记得公章不是钥匙。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "after_guard_hotel.01",
+          "text": "问住客是否安全。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "after_guard_hotel.02",
+          "text": "告辞。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "after_sale_pawn",
+      "character": "莫蘅",
+      "location": "當舖",
+      "lines": [
+        {
+          "speaker": "莫蘅",
+          "text": "有个人给我留话，说买方还可以收你的下一份发现。你愿意我可以给你另一张报价单。我也愿意假装没听见这个建议。"
+        },
+        {
+          "speaker": "莫蘅",
+          "text": "你现在不缺第一顿饭了。人少缺一点东西的时候，就会需要另一种理由起床。我希望你的理由不只是钱。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "after_sale_pawn.01",
+          "text": "打开普通交易，不接新案。",
+          "to": "pawn_trade",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "after_sale_pawn.02",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "after_burn_bar",
+      "character": "唐青",
+      "location": "酒吧",
+      "lines": [
+        {
+          "speaker": "唐青",
+          "text": "有一天那份记录还会从别人手里回来。或者不会。你可以继续来喝酒，只是别拿已经付出的沉默当一件证明你清白的东西。"
+        },
+        {
+          "speaker": "唐青",
+          "text": "还是十二一杯。今天你想点什么？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "after_burn_bar.01",
+          "text": "喝酒。",
+          "to": "bar_drink",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "after_burn_bar.02",
+          "text": "不喝。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "after_delay_street",
+      "character": "旁白",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "第一个晚上，摊主们开始把新鲜的饭菜留到最后；第二个晚上，岑婆把备用床整理出来；第三个晚上，有人在临时公告的到期处贴上一张写着「不要忘记」的小纸片。"
+        },
+        {
+          "speaker": "观察",
+          "text": "时间并没有变便宜。城市里却有越来越多的人不想把自己的最后一天交给同一个计时器。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "after_delay_street.01",
+          "text": "继续生活并追查尚未处理的债务。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

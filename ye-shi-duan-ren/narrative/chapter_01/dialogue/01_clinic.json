@@ -1,0 +1,1031 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "start_gate",
+      "character": "开场",
+      "location": "夜市入口",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你是在晚班换班的铃声里来到下城区的。街口的电子钟跳过了四秒，然后恢复正常；没有人抬头。你有六十块钱，一把连刀鞘都合不严的廉价直刀，两卷绷带，还有一张昨晚塞进门缝的缴费通知。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "通知使用了很亲切的措辞：请在第三日凌晨以前确认您仍有意继续使用本住址及已安装的生命维持组件。"
+        },
+        {
+          "speaker": "生存本能",
+          "text": "先找个地方吃饭。一个人饿的时候，任何主义都比不上肉汤的香气。"
+        },
+        {
+          "speaker": "观察",
+          "text": "通知上的签收人不是你的名字。门牌却是对的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "start_gate.01",
+          "text": "摸摸口袋里的通知，再去看看诊所。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "flag:notice"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "start_gate.02",
+          "text": "先找住处，弄清租金怎么算。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:notice"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "start_gate.03",
+          "text": "去夜市。我要先知道钱是怎么挣的。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [
+            "flag:notice"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "start_gate.04",
+          "text": "把通知折起来，往暗处走。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:notice"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_hub",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "先说最贵的部分。喘得上气，手脚还在，视线没有出现红边，挂号二十。缺什么再另外报价。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她把一次性手套翻过来，看里面还有没有刚才那位病人的汗。墙上挂着一面镶银边的镜子，裂纹恰好把人脸分成两半。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "别介意这面镜子。人一进这里，反而喜欢看着自己到底还剩多少。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_hub.01",
+          "text": "我想看看这张通知。",
+          "to": "clinic_notice",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.02",
+          "text": "我付得起吗？",
+          "to": "clinic_price",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.03",
+          "text": "你以前干什么的？",
+          "to": "clinic_past",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.04",
+          "text": "这是哪一家的生命组件？",
+          "to": "clinic_device",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.05",
+          "text": "找你治伤。",
+          "to": "clinic_treatment",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.06",
+          "text": "问问那个用别人名字挂号的人。",
+          "to": "clinic_false_name",
+          "conditions": [
+            "has:aliases"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.07",
+          "text": "我得走了。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.08",
+          "text": "交回许弦的滤芯。",
+          "to": "clinic_return",
+          "conditions": [
+            "has:filter",
+            "lacks:filter_paid"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_hub.09",
+          "text": "结清目前的诊所欠费。",
+          "to": "END",
+          "conditions": [
+            "can:debt_pay"
+          ],
+          "effects": [
+            "action:pay_clinic_debt"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_notice",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "房租一百二十，维护费另算。你可以不付房租，你可以睡在垃圾桶后面；维护费不一样。人可以忍着没有床，但不能忍着没有心跳。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她把纸倒过来。那里是一个极小的绿印，编号为 D-37。她没有马上还给你。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "这是旧公司的表格。公司已经破产，债务没有。你见过尸体腐烂以后还会长大的东西吗？就是利息。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_notice.01",
+          "text": "借款到底是谁签的？",
+          "to": "clinic_signature",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_notice.02",
+          "text": "这东西能拆下来吗？",
+          "to": "clinic_device",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_notice.03",
+          "text": "我不欠死人的钱。",
+          "to": "clinic_refuse",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_notice.04",
+          "text": "拿回通知。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_signature",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "这不是身体的合同，这是名字的合同。签字的人死了，合同不会自动死。只要账本上还有人能够缴钱，他们就有理由说你是他。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "有些人在上城区出生，身份证比心脏更先跳动。有些人在这里出生，得等别人死了才能有名字。"
+        },
+        {
+          "speaker": "观察",
+          "text": "她说的是「他们」，从没提过一个公司名称。那张纸她留得比脉搏测得久。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_signature.01",
+          "text": "你认识 D-37？",
+          "to": "clinic_d37",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "observe",
+            "dc": 11,
+            "fail": "clinic_d37_fail"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "clinic_signature.02",
+          "text": "怎么证明自己是自己？",
+          "to": "clinic_proof",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_signature.03",
+          "text": "你也用假名字？",
+          "to": "clinic_past",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_signature.04",
+          "text": "不再追问。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_d37",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "一个住旅馆的人。她活着，但系统认定她的心脏属于一具三年前登记的遗体。你要找她，问岑婆，别说是我告诉你。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "另外，不要把这个编号念给穿灰制服的人。某些号码在他们嘴里不是称呼，是命令。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_d37.01",
+          "text": "记下来。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "flag:d37_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_d37_fail",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你盯着她太久，反而把自己的好奇心写在脸上。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "这附近死过太多人。我不会把患者的记录交给一个口袋里只有账单的人。你要是想帮我，先替我送一份药。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_d37_fail.01",
+          "text": "送药能赚多少？",
+          "to": "clinic_errand",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_d37_fail.02",
+          "text": "那就不问了。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_proof",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "证明你是你？拿一张纸，盖章，给另一个拿纸的人钱。他就能替你证明。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "要是在晚上失去那张纸，你得找一个愿意喊你名字的人。好在这里还有这样的笨蛋。坏在有时他们比纸便宜。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_proof.01",
+          "text": "我可以帮你做点什么。",
+          "to": "clinic_errand",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_proof.02",
+          "text": "这种城市不值得活。",
+          "to": "clinic_refuse",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_proof.03",
+          "text": "回到其他话题。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_refuse",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "挺好。保持生气有助于循环。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "不过听我一句，你可以恨债主，不要拿自己身上的肉来做抗议的标语。不管标语写得多好，伤口感染的时候，你还是会来找我。"
+        },
+        {
+          "speaker": "生存本能",
+          "text": "她没有劝你服从。她只是知道疼。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_refuse.01",
+          "text": "有什么能挣钱的？",
+          "to": "clinic_errand",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_refuse.02",
+          "text": "知道了。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_device",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "租赁泵，老款。正常工作时你听见的咚咚声，一半是活物，一半是机械。里面还有个计时器，理论上逾期后会限制增压。它不是会立刻停跳的玩具。"
+        },
+        {
+          "speaker": "观察",
+          "text": "她指腹压着一个已经生锈的连接处，没让你看见另一只手的颤抖。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "别让人免费升级你的心脏。免费的东西往往最后一次性收费。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_device.01",
+          "text": "我想找义体维修师问清楚。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [
+            "flag:heart_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "clinic_device.02",
+          "text": "我想知道我的风险。",
+          "to": "clinic_price",
+          "conditions": [],
+          "effects": [
+            "flag:heart_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_device.03",
+          "text": "结束。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:heart_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_price",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "轻伤二十。伤到活动关节四十五。要是你把自己打成一袋需要重新分装的东西，那我得叫第二个人帮忙。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "你没钱我也能治。前提是你允许我在欠账纸上写下今天的日期。免费和赊账是两件事，我希望它们还没有被混淆到只剩一个词。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_price.01",
+          "text": "有钱，治伤。",
+          "to": "clinic_treatment",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_price.02",
+          "text": "赊账，先保住命。",
+          "to": "clinic_credit",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_price.03",
+          "text": "有没有活让我还债？",
+          "to": "clinic_errand",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_price.04",
+          "text": "先不治。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_treatment",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "现在，坐。别在我旁边比划刀。刀能解决一部分债务，但通常会给我增加另外一部分。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她拿住你的手腕，动作很轻。你突然意识到这里还有不以压制为目的的触碰。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_treatment.01",
+          "text": "同意按实际伤势计费。",
+          "to": "END",
+          "conditions": [
+            "can:heal"
+          ],
+          "effects": [
+            "action:clinic_heal"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_treatment.02",
+          "text": "我再想想。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_credit",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "我先治，然后把费用记在纸上。你别对着我发誓，誓言没有抵抗感染的作用。我希望你今后还钱，也希望你活到有钱可还的一天。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_credit.01",
+          "text": "接受赊治。",
+          "to": "END",
+          "conditions": [
+            "can:injured"
+          ],
+          "effects": [
+            "action:clinic_credit"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_credit.02",
+          "text": "不，还是先走。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_past",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "我原来给海景公寓的住户做义体评估。有个男人每月来更换面部神经接口，怕他妻子发现他哭过。他付款从不拖延，诊疗费足够给这里的五十个人接上手指。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "后来有个快递员在楼下出了事。没人能给我授权。我进了救护箱，把他救回来了。他没有什么可以证明自己身份的设备。机构说我使用了保险外的耗材。最后下岗的是我，截肢的是他。"
+        },
+        {
+          "speaker": "同理心",
+          "text": "她说「截肢的是他」的时候，手上的镊子停了一拍。她永远不会知道那个青年后来用左手还是右手开门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_past.01",
+          "text": "你后悔吗？",
+          "to": "clinic_regret",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_past.02",
+          "text": "你认识那个快递员的名字吗？",
+          "to": "clinic_courier",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_past.03",
+          "text": "以后我有钱会帮你。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "rel:doctor:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_past.04",
+          "text": "这不关我的事。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "rel:doctor:-1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_regret",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "后悔的是我当时还以为能解释清楚。要是知道他们不会听，我会把那箱纱布也拿走。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "记住，一间诊所的门必须能从里面打开。否则不管装修多好，它都是一间监牢。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_regret.01",
+          "text": "我会记住。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "flag:doctor_door"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_courier",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "廖安。很多人叫他「半扇」。你在废楼遇到一个缺了一边肩甲的男人，别急着拔刀。他不是好人，但也不是一开始就是坏人。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_courier.01",
+          "text": "我会认出他。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [
+            "flag:liao_name"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_errand",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "修理铺的许弦欠我一组滤芯，酒吧后门的阿绫欠我一份药。欠的是货，不是人情。你从修理铺取滤芯给我，再把空包交给阿绫，她自己知道怎么处理。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "三十五。走主街就行。要是路上有人阻拦你，别把药当武器扔出去。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_errand.01",
+          "text": "接下送药的活。",
+          "to": "END",
+          "conditions": [
+            "lacks:medicine_job"
+          ],
+          "effects": [
+            "flag:medicine_job",
+            "reward:medicine_parcel"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_errand.02",
+          "text": "我不想欠你的。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_return",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "滤芯到了？给我。你手里留下来的这点油渍都是许弦的签名。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她将钱点在桌面，没有用施舍的眼神看你。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_return.01",
+          "text": "领取工钱并确认下一步。",
+          "to": "clinic_hub",
+          "conditions": [
+            "has:filter",
+            "lacks:filter_paid"
+          ],
+          "effects": [
+            "consume:filter",
+            "flag:filter_paid",
+            "money:+35",
+            "rel:doctor:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_return.02",
+          "text": "我还有事。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_false_name",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "名字可以抵押，肉身也可以。不过如果只允许一个人活在一个名字里，我们这里早就塞不下那么多人了。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "要是去揭发他们，记得先想想医院是谁开的、账是谁管的。你拿到的证据未必会替你作证。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_false_name.01",
+          "text": "我会自己处理。",
+          "to": "clinic_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_false_name.02",
+          "text": "我需要你当证人。",
+          "to": "clinic_witness",
+          "conditions": [
+            "has:ledger_copy"
+          ],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "clinic_witness",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "好。但我要先把药柜锁起来，病人转给一个能接手的医生。我不能为了证明自己是个好人，就让他们在病床上等死。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "clinic_witness.01",
+          "text": "同意等她安排。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:doctor_witness",
+            "rel:doctor:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "clinic_witness.02",
+          "text": "现在就走，别拖。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:doctor_pressure",
+            "rel:doctor:-1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "defeat_clinic",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你重新睁开眼睛。伤口已经压住了，你的衣服不完整。钱袋比上一次拿在手里时轻。街外有人吵架，你本能地想起刀，但手没有伸过去。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "醒了？放心，你的肾还在。它们不值几个钱。送你来的人把口袋翻得很干净，但至少没把你扔进排水沟。现在这样的人已经不多了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "defeat_clinic.01",
+          "text": "多少钱？",
+          "to": "defeat_cost",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "defeat_clinic.02",
+          "text": "是谁送我来的？",
+          "to": "defeat_rescuer",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "defeat_clinic.03",
+          "text": "你为什么救一个付不起钱的人？",
+          "to": "defeat_reason",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "defeat_clinic.04",
+          "text": "下次别救我。",
+          "to": "defeat_no",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "defeat_cost",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "我按真正用掉的药和时间收。我不会另外收你昏过去占床的精神损失费。欠款留在账上，你暂时不用拿命赔。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "defeat_cost.01",
+          "text": "打开欠费记录。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:show_debt"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "defeat_cost.02",
+          "text": "我会想办法还。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "defeat_rescuer",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "你没看清？你不必猜一个英雄的脸。我看见有人提着你的衣领跑过来，吓得话都说不全。我让他先喝水，回过头他已经走了。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "不要把每一个没留下姓名的好人都想成你下一段人生的债主。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "defeat_rescuer.01",
+          "text": "好。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:rescued_unknown"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "defeat_reason",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "以前我在上城区工作。那里的人花钱让自己活得更久，这里的人花钱让自己活到明天。"
+        },
+        {
+          "speaker": "陆荷",
+          "text": "做的其实是同一份工作。只是现在我知道，明天值多少钱。"
+        },
+        {
+          "speaker": "同理心",
+          "text": "她说得很简单，很像一个人把某个句子练了很多年，终于不需要再忍着哭。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "defeat_reason.01",
+          "text": "坐一会儿，再回到街上。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:doctor_reason"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "defeat_no",
+      "character": "陆荷",
+      "location": "夜診所",
+      "lines": [
+        {
+          "speaker": "陆荷",
+          "text": "你可以选择危险。但我不会在一个人昏迷的时候用他醒来后可能说的话替他签放弃治疗。我也不是你的亡命伙伴。我只是做我的工作。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "defeat_no.01",
+          "text": "离开，先保住命。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}

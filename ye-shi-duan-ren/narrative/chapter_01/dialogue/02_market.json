@@ -1,0 +1,1383 @@
+{
+  "schema_version": 1,
+  "chapter": "chapter_01",
+  "nodes": [
+    {
+      "id": "market_hub",
+      "character": "洪姨",
+      "location": "中央夜市 · 麵館",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "面十二。汤免费加一次。不要问第二次加汤为什么钱就出来了，我这儿的面和银行是合伙人吗？"
+        },
+        {
+          "speaker": "旁白",
+          "text": "在她说话时有根烧焦的竹筷被折断。她将另一截放在炉子边沿，像是在给一件还没死透的东西收拾遗容。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_hub.01",
+          "text": "来碗面。",
+          "to": "market_meal",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_hub.02",
+          "text": "我想找工作。",
+          "to": "market_work",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_hub.03",
+          "text": "这里是谁的地盘？",
+          "to": "market_protection",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_hub.04",
+          "text": "这几天有谁失踪了吗？",
+          "to": "market_missing",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_hub.05",
+          "text": "去别的摊位看看。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_hub.06",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "market_hub.07",
+          "text": "我把车带回来了。",
+          "to": "market_cart_done",
+          "conditions": [
+            "has:cart_return_ready",
+            "lacks:cart_paid"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_hub.08",
+          "text": "和被救出来的老秦谈。",
+          "to": "qin_hub",
+          "conditions": [
+            "has:qin_saved"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_meal",
+      "character": "洪姨",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "你还年轻，把鸡蛋吃了。不要学我老头，非要把鸡蛋留到最后，汤凉了，人也走了。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "她把碗推过来，看着你一口一口喝下去才走开。座位底下贴着一张旧收据，日期在纸质货币作废之前。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_meal.01",
+          "text": "付钱吃饭。",
+          "to": "END",
+          "conditions": [
+            "money:12"
+          ],
+          "effects": [
+            "money:-12",
+            "action:meal"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "market_meal.02",
+          "text": "我突然不饿了。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_work",
+      "character": "洪姨",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "后街收废纸的老秦今天没来。我的送面车过巷子，被三个人要了七十块「过路费」。我不会再付。跟我去把车推回来，或者你自己去跟他们讲。"
+        },
+        {
+          "speaker": "洪姨",
+          "text": "三十块，拿回车再给三十。别打死人。我们一家都在这里做生意，死人也算房东的损失，最后他从我身上找。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_work.01",
+          "text": "接下取车委托。",
+          "to": "END",
+          "conditions": [
+            "lacks:cart_job"
+          ],
+          "effects": [
+            "flag:cart_job",
+            "money:+30"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "market_work.02",
+          "text": "我可以跟收保护费的人谈。",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [
+            "flag:cart_interest"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_work.03",
+          "text": "听起来会得罪人。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_protection",
+      "character": "洪姨",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "穿橙色布带的是黑灯。穿灰衣服的是安保。黑灯收钱帮你打另外收钱的人，灰衣服收钱保证你被打的时候有一份正式文件。"
+        },
+        {
+          "speaker": "洪姨",
+          "text": "两边都有人吃过我家的面，谁见了谁也不敢承认。有时晚上两伙人打得一点不剩，第二天又要我多煮三碗。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_protection.01",
+          "text": "黑灯的人在哪里？",
+          "to": "gang_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_protection.02",
+          "text": "灰衣服的负责人？",
+          "to": "guard_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_protection.03",
+          "text": "有没有不加入任何一边的办法？",
+          "to": "market_neutral",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_neutral",
+      "character": "洪姨",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "有啊。你不交两边的钱，两边就都来找你。或者你把自己活成大家都觉得不可替代的人。"
+        },
+        {
+          "speaker": "洪姨",
+          "text": "别小看做面。再厉害的刀客也得坐下吃饭，不然他的刀就是一根拖着他倒下去的铁。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_neutral.01",
+          "text": "记住了。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_missing",
+      "character": "洪姨",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "老秦。收破烂那个。还有旅館一个靠弹琴挣钱的女人。我不知道她是不是失踪，人有时候为了少挨一顿打，会先从租约上消失。"
+        },
+        {
+          "speaker": "观察",
+          "text": "她说女人的时候避开了后街酒吧。不是怕那里的人听见，是怕自己说了不该说的事。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_missing.01",
+          "text": "问老秦的车。",
+          "to": "market_work",
+          "conditions": [],
+          "effects": [
+            "flag:qin_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "market_missing.02",
+          "text": "在旅館问问。",
+          "to": "hotel_hub",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_missing.03",
+          "text": "不继续打听。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_stalls",
+      "character": "摊主们",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "七盏篷灯像七颗颜色不一样的牙，把夜市撕开了一道口。串烧的油火，修理摊的焊锡，酒水摊落进啤酒杯的气泡。每个摊主都知道附近一百步发生的事，没人知道整个城市的事。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_stalls.01",
+          "text": "串燒摊。",
+          "to": "stall_bbq",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_stalls.02",
+          "text": "飲料摊。",
+          "to": "stall_drinks",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_stalls.03",
+          "text": "雜貨摊。",
+          "to": "stall_grocery",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_stalls.04",
+          "text": "酒水摊。",
+          "to": "stall_liquor",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_stalls.05",
+          "text": "補給摊。",
+          "to": "stall_supply",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_stalls.06",
+          "text": "修理摊。",
+          "to": "repair_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "market_stalls.07",
+          "text": "回到麵館。",
+          "to": "market_hub",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_bbq",
+      "character": "阿炭",
+      "location": "串燒",
+      "lines": [
+        {
+          "speaker": "阿炭",
+          "text": "七块两串。十块三串。小心，两个人吃的时候近一点，这么吃才不会分到更少的东西。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他翻起串签，手腕上的机械套筒发出钝响。"
+        },
+        {
+          "speaker": "阿炭",
+          "text": "我以前在夜班装卸队，从来没人问我累不累，只有码头问今天有没有卸完二十车货。现在我每天喂一百个人，终于有人会问我明天开不开门。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_bbq.01",
+          "text": "你看见什么人去了仓库吗？",
+          "to": "stall_bbq_hint",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_bbq.02",
+          "text": "买三串。",
+          "to": "END",
+          "conditions": [
+            "money:10"
+          ],
+          "effects": [
+            "money:-10",
+            "action:meal"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_bbq.03",
+          "text": "转身。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_bbq_hint",
+      "character": "阿炭",
+      "location": "串燒",
+      "lines": [
+        {
+          "speaker": "阿炭",
+          "text": "昨晚有人运出去四张折叠床，空的。回来的时候只剩床脚上拖着的绳子。问我怎么知道是四张？因为我见过四次同一张。"
+        },
+        {
+          "speaker": "阿炭",
+          "text": "我还见过有人看别人吃东西，眼睛里不光是饿，是在数你咀嚼了多少下。你自己去想。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_bbq_hint.01",
+          "text": "记下路线。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [
+            "flag:warehouse_beds"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_drinks",
+      "character": "小芫",
+      "location": "飲料",
+      "lines": [
+        {
+          "speaker": "小芫",
+          "text": "不要拿左边绿色那瓶，五块钱买到的是颜色，不是果汁。右边虽然也是色素，好歹有糖。"
+        },
+        {
+          "speaker": "小芫",
+          "text": "年纪大的客人都喝热水，说记得人类第一次把碳酸装进玻璃瓶的年份。年轻人想忘记年份，买能让眼睛发光的东西。我两种都卖。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_drinks.01",
+          "text": "你认识一个弹琴的人吗？",
+          "to": "stall_drinks_song",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_drinks.02",
+          "text": "买瓶水。",
+          "to": "END",
+          "conditions": [
+            "money:5"
+          ],
+          "effects": [
+            "money:-5",
+            "action:drink"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_drinks.03",
+          "text": "去其他摊。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_drinks_song",
+      "character": "小芫",
+      "location": "飲料",
+      "lines": [
+        {
+          "speaker": "小芫",
+          "text": "尹澄。她教我识字，收我一杯水。我写她名字时总写错最后那个字，她说不要紧，反正她的名字在不同地方有不同拼法。"
+        },
+        {
+          "speaker": "小芫",
+          "text": "她不欠我钱。有人说她欠了公司一辈子，我不知道一辈子值多少钱。我只是知道如果她不来喝水了，我会留一瓶到关店。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_drinks_song.01",
+          "text": "我去找她。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [
+            "flag:musician_hint",
+            "rel:market:+1"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_grocery",
+      "character": "顾三",
+      "location": "雜貨",
+      "lines": [
+        {
+          "speaker": "顾三",
+          "text": "别挑了，你付十块，不是挑一件十块的东西，是挑一个能凑足十块的组合。裤子、针线、旧罐头，人人都一样。"
+        },
+        {
+          "speaker": "顾三",
+          "text": "我最喜欢有人把不同颜色的纽扣配成一套。穷人的美学是没有一样东西是原配，但看上去像故意的。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_grocery.01",
+          "text": "能用什么换东西？",
+          "to": "stall_trade",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_grocery.02",
+          "text": "你从哪儿进货？",
+          "to": "stall_grocery_supply",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_grocery.03",
+          "text": "回去。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_trade",
+      "character": "顾三",
+      "location": "雜貨",
+      "lines": [
+        {
+          "speaker": "顾三",
+          "text": "螺丝、没烧坏的电瓶、完整电路板。带有病人号码的东西不收。我不是怕法律，我怕有一天号牌上的名字来找我。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_trade.01",
+          "text": "跟他交易普通材料。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "action:trade_grocery"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_trade.02",
+          "text": "回去。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_grocery_supply",
+      "character": "顾三",
+      "location": "雜貨",
+      "lines": [
+        {
+          "speaker": "顾三",
+          "text": "通常是回收站。从西边废楼出来的东西常常很好卖，因为拆下它们的人不知道原来的主人拿它做什么。"
+        },
+        {
+          "speaker": "顾三",
+          "text": "有一批腕带上刻号码，不是病人自己刻的。昨天当铺收过一个，老板娘后来把柜台关了半小时。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_grocery_supply.01",
+          "text": "到當舖问问。",
+          "to": "pawn_hub",
+          "conditions": [],
+          "effects": [
+            "flag:bracelet_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "stall_grocery_supply.02",
+          "text": "不想惹麻烦。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_liquor",
+      "character": "余叔",
+      "location": "酒水",
+      "lines": [
+        {
+          "speaker": "余叔",
+          "text": "以前一瓶酒能喝一个下午，现在一瓶喝五分钟就没了。不是酒少，是大家的下午变短了。"
+        },
+        {
+          "speaker": "余叔",
+          "text": "我原来替市政开车，送表格和档案。签收单上一个人的名字从来不等于一个人，他还可能是一项折旧。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_liquor.01",
+          "text": "你看到过旧表格吗？",
+          "to": "stall_liquor_forms",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_liquor.02",
+          "text": "来一点便宜酒。",
+          "to": "END",
+          "conditions": [
+            "money:8"
+          ],
+          "effects": [
+            "money:-8",
+            "action:drink_alcohol"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_liquor.03",
+          "text": "走开。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_liquor_forms",
+      "character": "余叔",
+      "location": "酒水",
+      "lines": [
+        {
+          "speaker": "余叔",
+          "text": "比如 D 类回收单。上面的意思是债权从死者转到生者，那个生者如果名字不对，系统照样承认。"
+        },
+        {
+          "speaker": "余叔",
+          "text": "纸不会说谎？纸不能说谎。是握笔的人也能用纸擦嘴。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_liquor_forms.01",
+          "text": "问问编号 D-37。",
+          "to": "stall_liquor_d37",
+          "conditions": [
+            "has:d37_hint"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_liquor_forms.02",
+          "text": "记下旧表格的样子。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [
+            "flag:form_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_liquor_d37",
+      "character": "余叔",
+      "location": "酒水",
+      "lines": [
+        {
+          "speaker": "余叔",
+          "text": "D-37 的原件以前在灰制服手里。后来被运进旅館的一个柜子，没有签收，只有一枚钥匙。要是我知道柜子在哪，现在就不是卖酒的了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_liquor_d37.01",
+          "text": "继续找钥匙。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:key_hint"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_supply",
+      "character": "唐砾",
+      "location": "補給",
+      "lines": [
+        {
+          "speaker": "唐砾",
+          "text": "绷带、干粮、旧电池。你要去西边？买绷带。你要去东边？还是买绷带。你要在这里不动？不要紧，迟早会有人给你创造消费需求。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他给每卷绷带编了号码，拆封的东西永远放到自己面前。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_supply.01",
+          "text": "便宜一点？",
+          "to": "stall_supply_bargain",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 10,
+            "fail": "stall_supply_no"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "stall_supply.02",
+          "text": "买一卷。",
+          "to": "END",
+          "conditions": [
+            "money:15"
+          ],
+          "effects": [
+            "money:-15",
+            "action:bandage"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_supply.03",
+          "text": "你以前是战地医护吗？",
+          "to": "stall_supply_past",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "stall_supply.04",
+          "text": "回去。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "stall_supply.05",
+          "text": "我带阿盐来签收。",
+          "to": "escort_finish",
+          "conditions": [
+            "has:escort_active",
+            "has:escort_arrived",
+            "lacks:escort_paid"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_supply_bargain",
+      "character": "唐砾",
+      "location": "補給",
+      "lines": [
+        {
+          "speaker": "唐砾",
+          "text": "十一。你刚刚扯价用的是我以前带班长的口气，他也总说下一批会一起买。当然，下一批他没活到。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_supply_bargain.01",
+          "text": "买。",
+          "to": "END",
+          "conditions": [
+            "money:11"
+          ],
+          "effects": [
+            "money:-11",
+            "action:bandage"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_supply_bargain.02",
+          "text": "不买。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_supply_no",
+      "character": "唐砾",
+      "location": "補給",
+      "lines": [
+        {
+          "speaker": "唐砾",
+          "text": "十五。你要吃亏的地方很多，至少别在这儿假装赚便宜。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_supply_no.01",
+          "text": "买。",
+          "to": "END",
+          "conditions": [
+            "money:15"
+          ],
+          "effects": [
+            "money:-15",
+            "action:bandage"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "stall_supply_no.02",
+          "text": "算了。",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "stall_supply_past",
+      "character": "唐砾",
+      "location": "補給",
+      "lines": [
+        {
+          "speaker": "唐砾",
+          "text": "算不上。我就在安保队供应车里，扛人、擦车。上头说牺牲的人都有名字，可我见了太多写着「无名」的封袋。"
+        },
+        {
+          "speaker": "唐砾",
+          "text": "在战场上知道自己今天没死就够了。回来以后才知道没死不是胜利，只是被多算进一份成本。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "stall_supply_past.01",
+          "text": "你能告诉我巡逻班次吗？",
+          "to": "market_stalls",
+          "conditions": [],
+          "effects": [
+            "flag:patrol_hint"
+          ],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "stall_supply_past.02",
+          "text": "我先走。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_alley",
+      "character": "欠费者",
+      "location": "西支路 · 手推车",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你看见洪姨的车倒靠墙边。车里的面早就冷掉，汤汁从轮轴滴落。有三名成年混混围着一位受伤的收废品工。一个人拿着铁管，正用它拨开车底的东西。"
+        },
+        {
+          "speaker": "小九",
+          "text": "哟。你来收破烂还是想变成破烂？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_alley.01",
+          "text": "我是洪姨派来的，车和人都给我。",
+          "to": "cart_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "cart_alley.02",
+          "text": "直接抢车，准备交战。",
+          "to": "cart_combat",
+          "conditions": [
+            "lacks:cart_recovered"
+          ],
+          "effects": [
+            "encounter:cart_thugs"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "cart_alley.03",
+          "text": "绕开，观察他们在找什么。",
+          "to": "cart_search",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "observe",
+            "dc": 10,
+            "fail": "cart_spotted"
+          },
+          "transition": "walk_if_different_zone"
+        },
+        {
+          "id": "cart_alley.04",
+          "text": "今天没必要拼命，离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_talk",
+      "character": "小九",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "小九",
+          "text": "车可以拿走。老头要留，他偷了我们的东西。我们也不是慈善机构。"
+        },
+        {
+          "speaker": "旁白",
+          "text": "他的袖口有四道线，其实是用白线补好的四次裂痕；不像一个可以随手换衣服的阔少。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_talk.01",
+          "text": "他偷的东西值多少？我付。",
+          "to": "cart_pay",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "cart_talk.02",
+          "text": "你给黑灯收钱，却不给店铺保护。",
+          "to": "cart_logic",
+          "conditions": [],
+          "effects": [],
+          "check": {
+            "skill": "street",
+            "dc": 11,
+            "fail": "cart_spotted"
+          },
+          "transition": "local"
+        },
+        {
+          "id": "cart_talk.03",
+          "text": "动手。",
+          "to": "cart_combat",
+          "conditions": [],
+          "effects": [
+            "encounter:cart_thugs"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "cart_talk.04",
+          "text": "我只拿车，不管人。",
+          "to": "cart_take",
+          "conditions": [],
+          "effects": [
+            "flag:qin_abandoned",
+            "flag:cart_recovered"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_pay",
+      "character": "小九",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "小九",
+          "text": "三十。老头的命比他的手推车贵一半。不准明天再找我要回来。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_pay.01",
+          "text": "付三十，带人和车走。",
+          "to": "cart_take",
+          "conditions": [
+            "money:30"
+          ],
+          "effects": [
+            "money:-30",
+            "flag:qin_saved",
+            "flag:cart_recovered",
+            "rel:gang:+1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "cart_pay.02",
+          "text": "不接受。",
+          "to": "cart_talk",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_logic",
+      "character": "小九",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "小九",
+          "text": "你觉得我不知道？每晚我在你脚下站四个钟，剩下的四个钟都在想为什么是我在给别人看门。"
+        },
+        {
+          "speaker": "小九",
+          "text": "行。车推走，老头你也带走。不过别把这事说成我怕你。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_logic.01",
+          "text": "接受条件。",
+          "to": "cart_take",
+          "conditions": [],
+          "effects": [
+            "flag:qin_saved",
+            "flag:cart_recovered",
+            "rel:gang:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_search",
+      "character": "旁白",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你从他们肩膀间的空隙看见一条腕带。不锈钢，编号的地方反复被砂纸磨过。老秦坐在墙角，他没有求你，只是用手背指向那辆车。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_search.01",
+          "text": "抓住他们分神的空隙带车和老秦离开。",
+          "to": "cart_take",
+          "conditions": [],
+          "effects": [
+            "flag:qin_saved",
+            "flag:cart_recovered",
+            "flag:bracelet_hint"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "cart_search.02",
+          "text": "抢下腕带。",
+          "to": "cart_combat",
+          "conditions": [],
+          "effects": [
+            "encounter:cart_thugs",
+            "flag:bracelet_hint"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "cart_search.03",
+          "text": "撤退。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_spotted",
+      "character": "小九",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "小九",
+          "text": "偷听够了没？你知道人家说穷人的时间不值钱，怎么连我的也一块儿占？"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_spotted.01",
+          "text": "试着付钱解决。",
+          "to": "cart_pay",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "cart_spotted.02",
+          "text": "拔刀。",
+          "to": "cart_combat",
+          "conditions": [],
+          "effects": [
+            "encounter:cart_thugs"
+          ],
+          "transition": "encounter"
+        },
+        {
+          "id": "cart_spotted.03",
+          "text": "转身走开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_combat",
+      "character": "交战结果",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "刀起之前，油灯还泛着一圈暖光。巷子里每个人的脚步都在找能站稳的位置。你不会因为有正义就多出一条命。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_combat.01",
+          "text": "我赢了，先扶老秦。",
+          "to": "cart_take",
+          "conditions": [
+            "result:cart_thugs:win"
+          ],
+          "effects": [
+            "flag:qin_saved",
+            "flag:cart_recovered",
+            "rel:gang:-1"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "cart_combat.02",
+          "text": "我逃了。",
+          "to": "cart_retreat",
+          "conditions": [
+            "result:cart_thugs:retreat"
+          ],
+          "effects": [],
+          "transition": "local"
+        },
+        {
+          "id": "cart_combat.03",
+          "text": "我倒下了。",
+          "to": "defeat_clinic",
+          "conditions": [
+            "result:cart_thugs:loss"
+          ],
+          "effects": [
+            "flag:cart_failed"
+          ],
+          "transition": "rescue"
+        }
+      ],
+      "kind": "combat_result",
+      "encounters": [
+        "cart_thugs"
+      ]
+    },
+    {
+      "id": "cart_retreat",
+      "character": "旁白",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "你回头看时，车还在那里。比起胜负，老秦的眼神更让你难受。他没有埋怨你，甚至没等你走出视野就低下了头。"
+        },
+        {
+          "speaker": "生存本能",
+          "text": "你活下来了。下一步先治伤。回去并不等于这件事已经结束。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_retreat.01",
+          "text": "离开。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:cart_attempt"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "cart_take",
+      "character": "旁白",
+      "location": "西支路",
+      "lines": [
+        {
+          "speaker": "旁白",
+          "text": "车轮轴很歪。老秦如果还能走，就默默用一块破布绑紧轴承。他的头发像在灰烬里留下来的银线。"
+        },
+        {
+          "speaker": "老秦",
+          "text": "别问我该不该拿那块铁。你要是先吃得饱，才有闲工夫问贫穷到底是不是犯罪。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "cart_take.01",
+          "text": "把车推回洪姨那里。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "flag:cart_return_ready"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "market_cart_done",
+      "character": "洪姨",
+      "location": "中央夜市",
+      "lines": [
+        {
+          "speaker": "洪姨",
+          "text": "车回来了。你先别动，我给你找一块干布擦一下。钱先收好，别让人看见。"
+        },
+        {
+          "speaker": "洪姨",
+          "text": "这城市最讨厌的地方，是每一件普通的好事都贵得像奢侈品。但做都做了，别不好意思拿工钱。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "market_cart_done.01",
+          "text": "领剩下的工钱。",
+          "to": "END",
+          "conditions": [
+            "has:cart_return_ready",
+            "lacks:cart_paid"
+          ],
+          "effects": [
+            "flag:cart_paid",
+            "money:+30",
+            "rel:market:+2"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "market_cart_done.02",
+          "text": "问老秦的下落。",
+          "to": "qin_hub",
+          "conditions": [
+            "has:qin_saved"
+          ],
+          "effects": [],
+          "transition": "walk_if_different_zone"
+        }
+      ],
+      "kind": "dialogue"
+    },
+    {
+      "id": "qin_hub",
+      "character": "老秦",
+      "location": "中央夜市边缘",
+      "lines": [
+        {
+          "speaker": "老秦",
+          "text": "你看这双手，有一天它们也会像旧电线一样被称斤论两。我不怕卖掉它们，我怕卖掉以后还得替人干活。"
+        },
+        {
+          "speaker": "老秦",
+          "text": "腕带是废楼里捡的。里面有一层刻字没磨干净。你要看，就看吧，反正一块破铁比我好多了。"
+        }
+      ],
+      "choices": [
+        {
+          "id": "qin_hub.01",
+          "text": "收下腕带。",
+          "to": "END",
+          "conditions": [
+            "lacks:bracelet"
+          ],
+          "effects": [
+            "flag:bracelet",
+            "reward:bracelet"
+          ],
+          "transition": "local"
+        },
+        {
+          "id": "qin_hub.02",
+          "text": "你自己留着。",
+          "to": "END",
+          "conditions": [],
+          "effects": [
+            "rel:market:+1"
+          ],
+          "transition": "local"
+        }
+      ],
+      "kind": "dialogue"
+    }
+  ]
+}
