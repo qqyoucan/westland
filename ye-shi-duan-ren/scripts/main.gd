@@ -96,6 +96,12 @@ var demodeath_step := 0
 var demodeath_t := 0.0
 var death_test := false
 var retarget_test := false
+var exit_test := false
+var exit_step := 0
+var exit_t := 0.0
+var exit_i := 0
+var exit_log: Array = []
+var exit_mark := {}
 var switch_test := false
 var rigs: Array = [] # {rig, actor}
 
@@ -4053,6 +4059,7 @@ func _ready() -> void:
 	demodeath = "--demodeath" in args
 	death_test = "--deathtest" in args
 	retarget_test = "--retargettest" in args
+	exit_test = "--exittest" in args
 	switch_test = "--switchtest" in args
 	demostalls = "--demostalls" in args
 	if demostalls:
@@ -6115,9 +6122,15 @@ func face_toward(e: Dictionary, target: Vector3, delta: float, rate := 10.0) -> 
 # 不用 NavigationRegion 烘焙: 本工程碰撞本就是 2D 矩形表, 网格与碰撞同源,
 # 不会出现导航面与碰撞不一致; 静态地图一次生成, 单次寻路实测见 nav_stats。
 const NAV_CELL := 0.25
-const NAV_ORIGIN := Vector2(-72.0, -52.0) # 网格原点 (世界 x,z)
-const NAV_SIZE := Vector2i(464, 360) # 覆盖 x[-72,44] z[-52,38] (含西北篮球场)
 const NAV_RADIUS := 0.34 # 角色半径膨胀
+# 世界边界单一数据源 (Hao验收 ddd1324: collide Z上限22.7与出口24.8
+# 不一致, 角色到不了出口): = 下方 WALK_RECTS 并集外包矩形
+# x[-70,36] z[-50,29]。寻路网格范围与 collide 移动钳制都由它派生,
+# 不再各写一份; build_nav 启动时校验并集==本矩形且双出口在界内可走。
+# 不扩大地图: 矩形即现有可走区外包, 只是把旧钳制对齐到它。
+const WORLD_BOUNDS := Rect2(-70.0, -50.0, 106.0, 79.0)
+var nav_origin := Vector2.ZERO # build_nav 由 WORLD_BOUNDS 派生 (外扩2m)
+var nav_size := Vector2i.ZERO
 # 道路可走区: 中央夜市广场 + 南北主街(西/东) + 东西支路(北/南) + 窄巷 + 废墟院落
 # + 店前空地 + 双出口街口 (西出口南街西端/东出口南街东端, 通向下一街区)
 const WALK_RECTS := [
@@ -6155,34 +6168,50 @@ func _point_blocked(p2: Vector2, grow: float) -> bool:
 	return false
 
 func build_nav() -> void:
+	# 网格范围由 WORLD_BOUNDS 派生 (外扩2m留边), 与 collide 同源
+	nav_origin = WORLD_BOUNDS.position - Vector2(2.0, 2.0)
+	nav_size = Vector2i(
+		int(ceil((WORLD_BOUNDS.size.x + 4.0) / NAV_CELL)),
+		int(ceil((WORLD_BOUNDS.size.y + 4.0) / NAV_CELL)))
+	# 校验: WALK_RECTS 并集外包 == WORLD_BOUNDS (改可走区必须同步改边界)
+	var union_r: Rect2 = WALK_RECTS[0]
+	for r in WALK_RECTS:
+		union_r = union_r.merge(r)
+	print("[bounds] world=", WORLD_BOUNDS, " walk_union=", union_r,
+		" match=", union_r == WORLD_BOUNDS, " nav_origin=", nav_origin,
+		" nav_size=", nav_size)
 	nav_grid = AStarGrid2D.new()
-	nav_grid.region = Rect2i(0, 0, NAV_SIZE.x, NAV_SIZE.y)
+	nav_grid.region = Rect2i(0, 0, nav_size.x, nav_size.y)
 	nav_grid.cell_size = Vector2(NAV_CELL, NAV_CELL)
-	nav_grid.offset = NAV_ORIGIN + Vector2(NAV_CELL, NAV_CELL) * 0.5 # 路径点=格心世界坐标
+	nav_grid.offset = nav_origin + Vector2(NAV_CELL, NAV_CELL) * 0.5 # 路径点=格心世界坐标
 	nav_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	nav_grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	nav_grid.update()
 	var solid := 0
-	for gy in range(NAV_SIZE.y):
-		for gx in range(NAV_SIZE.x):
-			var c := NAV_ORIGIN + Vector2((gx + 0.5) * NAV_CELL, (gy + 0.5) * NAV_CELL)
+	for gy in range(nav_size.y):
+		for gx in range(nav_size.x):
+			var c := nav_origin + Vector2((gx + 0.5) * NAV_CELL, (gy + 0.5) * NAV_CELL)
 			if _point_blocked(c, NAV_RADIUS):
 				nav_grid.set_point_solid(Vector2i(gx, gy), true)
 				solid += 1
-	nav_stats = {"cells": NAV_SIZE.x * NAV_SIZE.y, "solid": solid,
-		"walkable": NAV_SIZE.x * NAV_SIZE.y - solid,
+	nav_stats = {"cells": nav_size.x * nav_size.y, "solid": solid,
+		"walkable": nav_size.x * nav_size.y - solid,
 		"last_ms": 0.0, "max_ms": 0.0, "queries": 0}
-	print("[nav] grid=", NAV_SIZE, " cell=", NAV_CELL, " walkable=",
+	print("[nav] grid=", nav_size, " cell=", NAV_CELL, " walkable=",
 		nav_stats["walkable"], "/", nav_stats["cells"], " obstacles=",
 		OBSTACLES.size() + obstacles.size())
+	for ex in EXIT_POINTS: # 双出口必须在界内且格可走 (验收项)
+		print("[bounds] exit=", ex, " in_bounds=", WORLD_BOUNDS.has_point(Vector2(ex.x, ex.z)),
+			" walkable=", not _point_blocked(Vector2(ex.x, ex.z), NAV_RADIUS),
+			" collide_z_max=", WORLD_BOUNDS.end.y - NAV_RADIUS)
 
 func _nav_cell(p: Vector3) -> Vector2i:
-	return Vector2i(clampi(int(floor((p.x - NAV_ORIGIN.x) / NAV_CELL)), 0, NAV_SIZE.x - 1),
-		clampi(int(floor((p.z - NAV_ORIGIN.y) / NAV_CELL)), 0, NAV_SIZE.y - 1))
+	return Vector2i(clampi(int(floor((p.x - nav_origin.x) / NAV_CELL)), 0, nav_size.x - 1),
+		clampi(int(floor((p.z - nav_origin.y) / NAV_CELL)), 0, nav_size.y - 1))
 
 func _cell_world(c: Vector2i) -> Vector3:
-	return Vector3(NAV_ORIGIN.x + (c.x + 0.5) * NAV_CELL, 0,
-		NAV_ORIGIN.y + (c.y + 0.5) * NAV_CELL)
+	return Vector3(nav_origin.x + (c.x + 0.5) * NAV_CELL, 0,
+		nav_origin.y + (c.y + 0.5) * NAV_CELL)
 
 ## 目标落在建筑/摊位/界外时, 螺旋找最近可走点 (点击建筑=走到其边缘)
 func nearest_walkable(p: Vector3) -> Vector3:
@@ -6202,7 +6231,7 @@ func nearest_walkable(p: Vector3) -> Vector3:
 				if maxi(absi(dx), absi(dy)) != rad:
 					continue
 				var c := c0 + Vector2i(dx, dy)
-				if c.x < 0 or c.y < 0 or c.x >= NAV_SIZE.x or c.y >= NAV_SIZE.y:
+				if c.x < 0 or c.y < 0 or c.x >= nav_size.x or c.y >= nav_size.y:
 					continue
 				if nav_grid.is_point_solid(c):
 					continue
@@ -6231,7 +6260,7 @@ func nearest_walkable_for(from_p: Vector3, to_p: Vector3) -> Vector3:
 				if maxi(absi(dx), absi(dy)) != rad:
 					continue
 				var c := c0 + Vector2i(dx, dy)
-				if c.x < 0 or c.y < 0 or c.x >= NAV_SIZE.x or c.y >= NAV_SIZE.y:
+				if c.x < 0 or c.y < 0 or c.x >= nav_size.x or c.y >= nav_size.y:
 					continue
 				if not nav_grid.is_point_solid(c):
 					cands.append(c)
@@ -6328,9 +6357,11 @@ func ensure_path(e: Dictionary, dest: Vector3, force := false) -> int:
 
 
 func collide(pos: Vector3) -> Vector3:
-	# v0.9 拆除硬编码街区边界: 只留世界软边界(出口街口之外), 可达性由寻路图决定
-	pos.x = clampf(pos.x, -69.2, 35.2) # 西北篮球场扩建区
-	pos.z = clampf(pos.z, -49.2, 22.7)
+	# 移动边界与寻路同源: WORLD_BOUNDS 内缩角色半径 (旧硬编码
+	# z<=22.7 把 z=24.8 双出口钳在界外, Hao验收指出; 现 z<=28.66)
+	var b := WORLD_BOUNDS.grow(-NAV_RADIUS)
+	pos.x = clampf(pos.x, b.position.x, b.end.x)
+	pos.z = clampf(pos.z, b.position.y, b.end.y)
 	for r in OBSTACLES + obstacles:
 		var rect: Rect2 = r
 		var p2 := Vector2(pos.x, pos.z)
@@ -6470,84 +6501,257 @@ func auto_engage(victim: Dictionary, attacker: Dictionary, reason: String) -> vo
 		log_msg("被「%s」盯上，自动对峙反击（点地面可撤退）" % attacker["name"])
 		print("[auto-engage] hero -> ", attacker["name"], " reason=", reason, " count=", auto_engage_count)
 
-## ---------- 倒地动画 (Hao: 不要瞬发平躺, 按最后一击方向倒) ----------
+## ---------- 倒地动画 (Hao: 不要瞬发平躺, 按最后一击方向倒;
+## 追加: 侧卧太生硬, 倒地人物应瘫软而不是维持姿势) ----------
 ## 正面受击向后仰倒(背落地)/背后受击向前扑倒(脸胸朝下)/侧面受击
-## 向侧倒(侧卧); 重击/巨剑/盾击击飞滑行翻滚; 突刺捂伤后仰倒下。
-## 过程: 失衡踉跄(膝软沉髋+滑步)->倾倒加速->落地弹一下滑行减速
-## ->静止。四肢摊开带随机小变化, 不全员同姿势。dead 立即置位:
+## 向侧倒; 重击/巨剑/盾击击飞滑行翻滚; 突刺捂伤倒下。
+## 瘫软过程(非刚体翻倒): 失衡踉跄 -> 膝盖先软塌/髋部下沉跪坐 ->
+## 躯干逐节弯折(腰->胸->头依次塌, 各关节相位错开) -> 手臂垂落拖地
+## 无支撑 -> 肩/背/胸着地 -> 头最后垂落贴地 -> 四肢自然摊放
+## (一腿伸一腿弯/一臂举过头一臂摊身侧) -> 落地软弹二次晃动衰减
+## -> 完全静止(死人不动, 无呼吸)。终态姿势本身是蜷瘫的(髋低/
+## 躯干扭折/头侧垂), 不是站姿整块旋转90度。dead 立即置位:
 ## 动画期间不可再被打(hurt早退)、不挡路(分离跳过尸体), 搜刮/清理不变。
 func _death_pose_stagger(d: Dictionary) -> Dictionary:
+	# 失衡瞬间: 还想撑住但已经软了, 膝微沉/臂挥一半就垂
 	var mode := str(d["dir_mode"])
 	var ss := float(d["side_sign"])
 	var r: Array = d["r"]
-	var torso_rot := Vector3(-0.34, 0.10, 0.06) # 后仰失衡
-	var wr_r := Vector3(0.52, 1.42, -0.22) # 双臂向后挥找平衡
-	var wr_l := Vector3(-0.50, 1.30, -0.18)
-	var ank_r := Vector3(0.20, 0.09, -0.48) # 踉跄后撤步
-	var ank_l := Vector3(-0.18, 0.09, 0.08)
+	var torso_rot := Vector3(-0.30, 0.10, 0.08) # 后仰失衡
+	var wr_r := Vector3(0.50, 1.30, -0.20) # 双臂向后挥找平衡(挥一半)
+	var wr_l := Vector3(-0.48, 1.20, -0.14)
+	var ank_r := Vector3(0.22, 0.09, -0.44) # 踉跄后撤步
+	var ank_l := Vector3(-0.18, 0.09, 0.10)
 	if mode == "front":
-		torso_rot = Vector3(0.48, -0.08, -0.05)
-		wr_r = Vector3(0.42, 0.86, 0.52) # 双手前探撑地
-		wr_l = Vector3(-0.40, 0.94, 0.46)
-		ank_r = Vector3(0.20, 0.09, 0.50)
-		ank_l = Vector3(-0.18, 0.09, -0.06)
+		torso_rot = Vector3(0.44, -0.08, -0.06)
+		wr_r = Vector3(0.44, 0.82, 0.50) # 双手前探想撑
+		wr_l = Vector3(-0.42, 0.90, 0.44)
+		ank_r = Vector3(0.20, 0.09, 0.48)
+		ank_l = Vector3(-0.18, 0.09, -0.04)
 	elif mode == "side":
-		torso_rot = Vector3(0.06, 0.08, ss * 0.42)
-		wr_r = Vector3(0.58, 1.18, 0.10)
-		wr_l = Vector3(-0.58, 1.34, 0.06)
-		ank_r = Vector3(0.34, 0.09, -0.10)
-		ank_l = Vector3(-0.34, 0.09, 0.14)
+		torso_rot = Vector3(0.10, 0.08, ss * 0.38)
+		wr_r = Vector3(0.56, 1.10, 0.12)
+		wr_l = Vector3(-0.56, 1.26, 0.08)
+		ank_r = Vector3(0.32, 0.09, -0.08)
+		ank_l = Vector3(-0.32, 0.09, 0.16)
 	if str(d["style"]) == "stab": # 突刺捂伤: 双手按腹, 身体蜷起
-		torso_rot = Vector3(0.30, 0.12, 0.10)
-		wr_r = Vector3(0.10, 0.98, 0.26)
-		wr_l = Vector3(-0.06, 1.06, 0.28)
-	return P({"hips": Vector3(0, 0.70, 0), "torso": Vector3(0, 0.88, 0.02),
-		"head": Vector3(0, 1.32, 0.04), "torso_rot": torso_rot,
-		"head_rot": Vector3(-0.20 if mode == "back" else 0.28, 0.25 * (float(r[0]) - 0.5), ss * 0.22),
-		"sh_r": Vector3(0.24, 1.22, 0.02), "el_r": Vector3(0.44, 1.02, 0.0), "wr_r": wr_r,
-		"sh_l": Vector3(-0.24, 1.22, 0.02), "el_l": Vector3(-0.44, 1.04, 0.0), "wr_l": wr_l,
-		"hip_r": Vector3(0.11, 0.68, -0.02), "knee_r": Vector3(0.26, 0.36, 0.22), "ank_r": ank_r,
-		"hip_l": Vector3(-0.11, 0.68, 0.02), "knee_l": Vector3(-0.24, 0.38, 0.26), "ank_l": ank_l,
-		"grip": wr_r, "blade_dir": Vector3(0.5, -0.4, 0.6).normalized(),
-		"grip2": wr_l, "blade_dir2": Vector3(-0.5, -0.4, 0.6).normalized()})
+		torso_rot = Vector3(0.34, 0.12, 0.12)
+		wr_r = Vector3(0.10, 0.94, 0.26)
+		wr_l = Vector3(-0.06, 1.02, 0.28)
+	if str(d["style"]) == "launch": # 击飞: 四肢被甩开拖在身后, 无控制
+		torso_rot = Vector3(-0.42, 0.35, 0.30)
+		wr_r = Vector3(0.62, 1.52, -0.34)
+		wr_l = Vector3(-0.58, 1.34, -0.40)
+		ank_r = Vector3(0.30, 0.42, -0.30)
+		ank_l = Vector3(-0.26, 0.30, -0.44)
+	return P({"hips": Vector3(0, 0.74, 0), "torso": Vector3(0, 0.92, 0.02),
+		"head": Vector3(0, 1.34, 0.06), "torso_rot": torso_rot,
+		"head_rot": Vector3(-0.16 if mode == "back" else 0.30, 0.3 * (float(r[0]) - 0.5), ss * 0.30),
+		"sh_r": Vector3(0.24, 1.26, 0.02), "el_r": Vector3(0.46, 1.04, 0.0), "wr_r": wr_r,
+		"sh_l": Vector3(-0.24, 1.26, 0.02), "el_l": Vector3(-0.46, 1.06, 0.0), "wr_l": wr_l,
+		"hip_r": Vector3(0.11, 0.72, -0.02), "knee_r": Vector3(0.28, 0.38, 0.26), "ank_r": ank_r,
+		"hip_l": Vector3(-0.11, 0.72, 0.02), "knee_l": Vector3(-0.26, 0.40, 0.30), "ank_l": ank_l,
+		"grip": wr_r, "blade_dir": Vector3(0.5, -0.55, 0.6).normalized(),
+		"grip2": wr_l, "blade_dir2": Vector3(-0.5, -0.55, 0.6).normalized()})
 
+## 瘫塌中间态: 膝软跪塌/髋沉到近地面, 躯干弯折, 头垂, 臂拖地。
+## 这是瘫软感的关键帧: 先塌成一团, 再被倾倒带躺, 不是整块翻。
+func _death_pose_collapse(d: Dictionary) -> Dictionary:
+	var mode := str(d["dir_mode"])
+	var ss := float(d["side_sign"])
+	var r: Array = d["r"]
+	var r0 := float(r[0])
+	if mode == "side":
+		# 膝软跪塌 -> 髋向倒侧坐沉 -> 上身侧塌 -> 头垂向地面侧
+		# ss=攻方在右/向左倒, 倒侧为局部 -ss 方向; 上侧肢体为 ss 侧
+		var hips := Vector3(-ss * 0.17, 0.40, 0.0)
+		var torso := Vector3(-ss * 0.25, 0.60, 0.05)
+		var head := Vector3(-ss * 0.36, 0.80, 0.12)
+		var sh_up := Vector3(-ss * 0.10, 0.78, 0.06)
+		var sh_low := Vector3(-ss * 0.44, 0.60, 0.04)
+		var wr_up := Vector3(-ss * 0.02, 0.34, 0.36) # 上侧臂垂搭身前拖地
+		var wr_low := Vector3(-ss * 0.56, 0.10, 0.20) # 下侧臂先触地摊开
+		var knee_up := Vector3(ss * 0.04, 0.30, 0.32) # 上侧腿弯着拖
+		var ank_up := Vector3(ss * 0.30, 0.08, -0.06)
+		var knee_low := Vector3(-ss * 0.32, 0.12, 0.24) # 下侧膝跪塌
+		var ank_low := Vector3(-ss * 0.40, 0.08, -0.30)
+		var sh_r := sh_up if ss > 0.0 else sh_low
+		var sh_l := sh_low if ss > 0.0 else sh_up
+		var wr_r := wr_up if ss > 0.0 else wr_low
+		var wr_l := wr_low if ss > 0.0 else wr_up
+		var knee_r := knee_up if ss > 0.0 else knee_low
+		var knee_l := knee_low if ss > 0.0 else knee_up
+		var ank_r := ank_up if ss > 0.0 else ank_low
+		var ank_l := ank_low if ss > 0.0 else ank_up
+		return P({"hips": hips, "torso": torso, "head": head,
+			"torso_rot": Vector3(0.22, 0.12, ss * 0.64),
+			"head_rot": Vector3(0.38, 0.25 * (r0 - 0.5), ss * 0.85),
+			"sh_r": sh_r, "el_r": sh_r.lerp(wr_r, 0.5) + Vector3(0, -0.10, 0.10), "wr_r": wr_r,
+			"sh_l": sh_l, "el_l": sh_l.lerp(wr_l, 0.5) + Vector3(0, -0.08, 0.08), "wr_l": wr_l,
+			"hip_r": hips + Vector3(0.11, -0.02, -0.02), "knee_r": knee_r, "ank_r": ank_r,
+			"hip_l": hips + Vector3(-0.11, -0.02, 0.02), "knee_l": knee_l, "ank_l": ank_l,
+			"grip": wr_r, "blade_dir": Vector3(0.3, -0.85, 0.4).normalized(),
+			"grip2": wr_l, "blade_dir2": Vector3(-0.3, -0.85, 0.4).normalized()})
+	if mode == "front":
+		# 双膝跪塌 -> 手撑地撑不住 -> 胸腹塌向地面, 头垂
+		return P({"hips": Vector3(0.02, 0.42, -0.10), "torso": Vector3(0.02, 0.64, 0.08),
+			"head": Vector3(0.08, 0.84, 0.28), "torso_rot": Vector3(0.74, -0.06, -0.08),
+			"head_rot": Vector3(0.72, -0.35, 0.18),
+			"sh_r": Vector3(0.24, 0.80, 0.16), "el_r": Vector3(0.44, 0.44, 0.38), "wr_r": Vector3(0.42, 0.10, 0.60),
+			"sh_l": Vector3(-0.22, 0.82, 0.14), "el_l": Vector3(-0.42, 0.48, 0.34), "wr_l": Vector3(-0.38, 0.12, 0.52),
+			"hip_r": Vector3(0.13, 0.40, -0.12), "knee_r": Vector3(0.26, 0.12, 0.32), "ank_r": Vector3(0.28, 0.08, -0.32),
+			"hip_l": Vector3(-0.09, 0.40, -0.08), "knee_l": Vector3(-0.24, 0.12, 0.28), "ank_l": Vector3(-0.26, 0.08, -0.36),
+			"grip": Vector3(0.42, 0.10, 0.60), "blade_dir": Vector3(0.4, -0.3, 0.85).normalized(),
+			"grip2": Vector3(-0.38, 0.12, 0.52), "blade_dir2": Vector3(-0.4, -0.3, 0.85).normalized()})
+	# back / stab: 膝软 -> 髋向后坐沉 -> 躯干先前折再被后仰带倒, 臂垂身后拖地
+	var wr_r2 := Vector3(0.44, 0.14, -0.40)
+	var wr_l2 := Vector3(-0.46, 0.18, -0.34)
+	if str(d["style"]) == "stab": # 捂伤: 一手还按着腹, 另一手垂地
+		wr_r2 = Vector3(0.12, 0.52, 0.24)
+	return P({"hips": Vector3(0, 0.40, -0.16), "torso": Vector3(0, 0.62, -0.04),
+		"head": Vector3(0.04, 0.88, 0.10), "torso_rot": Vector3(0.46, 0.08, 0.10),
+		"head_rot": Vector3(0.58, 0.35 * (r0 - 0.5), 0.24),
+		"sh_r": Vector3(0.24, 0.78, 0.0), "el_r": Vector3(0.42, 0.46, -0.20), "wr_r": wr_r2,
+		"sh_l": Vector3(-0.24, 0.80, 0.02), "el_l": Vector3(-0.44, 0.50, -0.16), "wr_l": wr_l2,
+		"hip_r": Vector3(0.11, 0.38, -0.18), "knee_r": Vector3(0.32, 0.50, 0.26), "ank_r": Vector3(0.36, 0.08, 0.02),
+		"hip_l": Vector3(-0.11, 0.38, -0.14), "knee_l": Vector3(-0.30, 0.46, 0.22), "ank_l": Vector3(-0.32, 0.08, -0.02),
+		"grip": wr_r2, "blade_dir": Vector3(0.5, -0.7, -0.4).normalized(),
+		"grip2": wr_l2, "blade_dir2": Vector3(-0.5, -0.7, -0.4).normalized()})
+
+## 终态瘫姿: 本身蜷瘫扭折(髋低/躯干折/头侧垂/四肢摊放不对称),
+## rig 倾角只负责躺平方向。局部系: y=身长轴, 背躺时+z朝上,
+## 扑倒时+z入地, 侧躺时 ss*x 朝上。
 func _death_pose_final(d: Dictionary) -> Dictionary:
 	var mode := str(d["dir_mode"])
 	var ss := float(d["side_sign"])
 	var r: Array = d["r"]
 	var r0 := float(r[0]); var r1 := float(r[1]); var r2 := float(r[2]); var r3 := float(r[3])
-	# 四肢摊开随机: 一臂上举一臂侧摊, 一腿伸直一腿弯曲 (每具尸体不同)
-	var wr_r := Vector3(0.60, 1.18 + r0 * 0.42, -0.16 + r1 * 0.22)
-	var wr_l := Vector3(-0.58, 0.96 + r1 * 0.36, -0.10 + r2 * 0.20)
-	var ank_r := Vector3(0.26 + r2 * 0.14, 0.09, -0.30 + r3 * 0.34)
-	var ank_l := Vector3(-0.24 - r3 * 0.12, 0.09, 0.22 - r0 * 0.30)
-	var torso_rot := Vector3(0.05, (r1 - 0.5) * 0.55, (r2 - 0.5) * 0.30)
-	var head_rot := Vector3(-0.12, (r0 - 0.5) * 0.9, (r3 - 0.5) * 0.65)
-	if mode == "front": # 扑倒: 一手前伸一手压身侧, 头侧偏
-		wr_r = Vector3(0.48, 1.52 + r0 * 0.20, 0.30)
-		wr_l = Vector3(-0.52, 1.02 + r1 * 0.28, 0.24)
-		head_rot = Vector3(0.22, 0.55 + r0 * 0.4, 0.18)
-	elif mode == "side": # 侧卧: 上侧臂搭身前, 下侧臂伸出, 双腿错开弯曲
-		var up := -ss # 倒向侧的对侧为上
-		wr_r = Vector3(up * 0.34, 1.10 + r0 * 0.30, 0.34)
-		wr_l = Vector3(-up * 0.52, 1.34 + r1 * 0.24, 0.10)
-		ank_r = Vector3(0.30, 0.09, 0.26 - r2 * 0.24)
-		ank_l = Vector3(-0.28, 0.09, -0.24 + r3 * 0.26)
-		torso_rot = Vector3(0.04, (r1 - 0.5) * 0.4, ss * 0.14)
-	if str(d["style"]) == "stab": # 捂伤倒下: 一手仍按腹
-		wr_r = Vector3(0.12, 1.00, 0.28)
-	if str(d["style"]) == "launch": # 击飞翻滚后扭曲摊开
-		torso_rot = Vector3(0.08, 0.55 + r1 * 0.4, 0.28)
-		ank_r = Vector3(0.38, 0.09, 0.18)
-		ank_l = Vector3(-0.20, 0.09, -0.42)
-	return P({"hips": Vector3(0, 0.86, 0), "torso": Vector3(0, 1.03, 0.01),
-		"head": Vector3(0, 1.49, 0.03), "torso_rot": torso_rot, "head_rot": head_rot,
-		"sh_r": Vector3(0.24, 1.38, 0.02), "el_r": Vector3(0.46, 1.16, 0.02), "wr_r": wr_r,
-		"sh_l": Vector3(-0.24, 1.38, 0.02), "el_l": Vector3(-0.46, 1.18, 0.02), "wr_l": wr_l,
-		"hip_r": Vector3(0.11, 0.84, -0.02), "knee_r": Vector3(0.27, 0.45, 0.16), "ank_r": ank_r,
-		"hip_l": Vector3(-0.11, 0.84, 0.02), "knee_l": Vector3(-0.25, 0.47, 0.20), "ank_l": ank_l,
-		"grip": wr_r, "blade_dir": Vector3(0.75, 0.25 + r0 * 0.4, -0.35).normalized(),
-		"grip2": wr_l, "blade_dir2": Vector3(-0.75, 0.2 + r1 * 0.4, -0.3).normalized()})
+	if mode == "side":
+		# 侧瘫: 头垂贴地侧偏, 上侧臂搭身前地面, 下侧臂伸过头顶摊开,
+		# 上侧腿弯膝向前搭, 下侧腿伸直拖后; 躯干微蜷扭转
+		var hips := Vector3(0, 0.72, 0)
+		var torso := Vector3(ss * 0.02, 0.94, 0.04)
+		var head := Vector3(-ss * 0.15, 1.24 + r0 * 0.06, 0.12)
+		var sh_up := Vector3(ss * 0.20, 1.08, 0.05)
+		var sh_low := Vector3(-ss * 0.20, 1.06, 0.03)
+		var wr_up := Vector3(ss * 0.04, 0.86 + r1 * 0.18, 0.42) # 搭身前地面
+		var wr_low := Vector3(-ss * 0.30, 1.44 + r2 * 0.14, 0.02) # 伸过头摊开
+		var knee_up := Vector3(ss * 0.16, 0.46, 0.36) # 弯膝向前
+		var ank_up := Vector3(ss * 0.02, 0.16 + r3 * 0.10, 0.34)
+		var knee_low := Vector3(-ss * 0.16, 0.38, -0.04) # 伸直拖后
+		var ank_low := Vector3(-ss * 0.24, -0.14 - r0 * 0.08, -0.20)
+		var sh_r := sh_up if ss > 0.0 else sh_low
+		var sh_l := sh_low if ss > 0.0 else sh_up
+		var wr_r := wr_up if ss > 0.0 else wr_low
+		var wr_l := wr_low if ss > 0.0 else wr_up
+		var knee_r := knee_up if ss > 0.0 else knee_low
+		var knee_l := knee_low if ss > 0.0 else knee_up
+		var ank_r := ank_up if ss > 0.0 else ank_low
+		var ank_l := ank_low if ss > 0.0 else ank_up
+		return P({"hips": hips, "torso": torso, "head": head,
+			"torso_rot": Vector3(0.28, 0.30 + (r1 - 0.5) * 0.4, ss * 0.20),
+			"head_rot": Vector3(0.34, 0.45 + (r0 - 0.5) * 0.5, ss * 0.80),
+			"sh_r": sh_r, "el_r": sh_r.lerp(wr_r, 0.5) + Vector3(ss * 0.06, 0, 0.12), "wr_r": wr_r,
+			"sh_l": sh_l, "el_l": sh_l.lerp(wr_l, 0.5) + Vector3(-ss * 0.04, 0, -0.06), "wr_l": wr_l,
+			"hip_r": hips + Vector3(0.11, -0.02, -0.02), "knee_r": knee_r, "ank_r": ank_r,
+			"hip_l": hips + Vector3(-0.11, -0.02, 0.02), "knee_l": knee_l, "ank_l": ank_l,
+			"grip": wr_r, "blade_dir": Vector3(0.7, 0.3, -0.3).normalized(),
+			"grip2": wr_l, "blade_dir2": Vector3(-0.7, 0.3, -0.3).normalized()})
+	if mode == "front":
+		# 扑瘫: 脸侧偏, 一臂前伸过头, 一臂压在胸下, 一腿弯一腿伸
+		return P({"hips": Vector3(0.02, 0.70, 0.02), "torso": Vector3(0.05, 0.92, -0.02),
+			"head": Vector3(0.19, 1.18 + r0 * 0.06, -0.05),
+			"torso_rot": Vector3(-0.14, -0.32 + (r1 - 0.5) * 0.4, 0.20),
+			"head_rot": Vector3(0.36, -0.70 - r0 * 0.3, -0.42),
+			"sh_r": Vector3(0.26, 1.00, -0.02), "el_r": Vector3(0.48, 1.16, -0.06),
+			"wr_r": Vector3(0.52, 1.44 + r1 * 0.12, -0.04),
+			"sh_l": Vector3(-0.20, 0.98, 0.0), "el_l": Vector3(-0.40, 0.84, 0.16),
+			"wr_l": Vector3(-0.28, 0.74, 0.30), # 压胸下
+			"hip_r": Vector3(0.13, 0.64, 0.0), "knee_r": Vector3(0.46, 0.42, -0.10),
+			"ank_r": Vector3(0.40, 0.14 + r2 * 0.12, -0.16),
+			"hip_l": Vector3(-0.09, 0.64, 0.04), "knee_l": Vector3(-0.24, 0.34, -0.04),
+			"ank_l": Vector3(-0.20, -0.04 - r3 * 0.08, -0.06),
+			"grip": Vector3(0.52, 1.44 + r1 * 0.12, -0.04), "blade_dir": Vector3(0.6, 0.7, -0.2).normalized(),
+			"grip2": Vector3(-0.28, 0.74, 0.30), "blade_dir2": Vector3(-0.6, 0.4, 0.5).normalized()})
+	# back / stab / launch: 背瘫, 头扭向一侧, 一臂举过头摊开一臂身侧,
+	# 一膝弯起外翻一腿伸直; 躯干扭折不平直
+	var wr_r := Vector3(0.58, 1.38 + r0 * 0.18, 0.02)
+	var wr_l := Vector3(-0.56, 0.60 + r1 * 0.22, -0.02)
+	if str(d["style"]) == "stab": # 一手仍捂腹, 另一手摊开
+		wr_r = Vector3(0.14, 0.82, 0.26)
+	var twist := 0.38 + (r1 - 0.5) * 0.5
+	if str(d["style"]) == "launch": # 击飞翻滚后扭曲更甚
+		twist = 0.65 + r1 * 0.4
+	return P({"hips": Vector3(0.03, 0.70, -0.02), "torso": Vector3(-0.04, 0.94, 0.02),
+		"head": Vector3(-0.17, 1.22 + r0 * 0.06, 0.05),
+		"torso_rot": Vector3(0.20, twist, 0.24),
+		"head_rot": Vector3(-0.28, 0.72 + (r0 - 0.5) * 0.5, 0.58),
+		"sh_r": Vector3(0.22, 1.02, 0.02), "el_r": Vector3(0.48, 1.16, 0.06), "wr_r": wr_r,
+		"sh_l": Vector3(-0.26, 1.00, 0.0), "el_l": Vector3(-0.50, 0.82, 0.04), "wr_l": wr_l,
+		"hip_r": Vector3(0.14, 0.64, -0.04), "knee_r": Vector3(0.44, 0.40, 0.18),
+		"ank_r": Vector3(0.36, 0.10 + r2 * 0.14, 0.02),
+		"hip_l": Vector3(-0.08, 0.64, 0.0), "knee_l": Vector3(-0.26, 0.32, 0.06),
+		"ank_l": Vector3(-0.22, -0.06 - r3 * 0.08, -0.02),
+		"grip": wr_r, "blade_dir": Vector3(0.75, 0.45 + r0 * 0.3, -0.3).normalized(),
+		"grip2": wr_l, "blade_dir2": Vector3(-0.75, 0.3 + r1 * 0.3, -0.3).normalized()})
+
+## 分关节相位混合: 每组关节有自己的起止窗, 塌落顺序
+## 腿/髋先 -> 躯干 -> 手臂 -> 头最后 (失力传导, 非整块同步)
+func _death_blend(a: Dictionary, b: Dictionary, k: float, wins: Dictionary) -> Dictionary:
+	var out := a.duplicate()
+	for key in b.keys():
+		if not (a.has(key) and a[key] is Vector3 and b[key] is Vector3):
+			out[key] = b[key]
+			continue
+		var w: Vector2 = wins.get(key, Vector2(0.0, 1.0))
+		var kk := smoother(clampf((k - w.x) / maxf(w.y, 0.001), 0.0, 1.0))
+		out[key] = (a[key] as Vector3).lerp(b[key], kk)
+	return out
+
+func _death_wins(leg: Vector2, hips: Vector2, torso: Vector2, arm: Vector2, head: Vector2) -> Dictionary:
+	var w := {}
+	for kk in ["hip_r", "hip_l", "knee_r", "knee_l", "ank_r", "ank_l", "foot_rot_r", "foot_rot_l"]:
+		w[kk] = leg
+	w["hips"] = hips
+	for kk in ["torso", "torso_rot", "sh_r", "sh_l"]:
+		w[kk] = torso
+	for kk in ["el_r", "el_l", "wr_r", "wr_l", "grip", "grip2", "blade_dir", "blade_dir2"]:
+		w[kk] = arm
+	for kk in ["head", "head_rot"]:
+		w[kk] = head
+	return w
+
+## 瘫软全程姿势: 受击 -> 踉跄 -> 瘫塌(跪坐成团) -> 摊放终态,
+## 落地后软弹二次晃动衰减至静止
+func _death_pose_at(d: Dictionary, k: float) -> Dictionary:
+	var pose: Dictionary = d["start_pose"]
+	pose = _death_blend(pose, _death_pose_stagger(d), k,
+		_death_wins(Vector2(0.0, 0.16), Vector2(0.0, 0.16), Vector2(0.02, 0.16),
+			Vector2(0.04, 0.16), Vector2(0.06, 0.16)))
+	if str(d["style"]) == "launch":
+		# 击飞腾空四肢拖甩, 落地直接瘫成终态
+		pose = _death_blend(pose, _death_pose_final(d), k,
+			_death_wins(Vector2(0.38, 0.42), Vector2(0.40, 0.40), Vector2(0.44, 0.38),
+				Vector2(0.50, 0.36), Vector2(0.54, 0.34)))
+	else:
+		pose = _death_blend(pose, _death_pose_collapse(d), k,
+			_death_wins(Vector2(0.10, 0.30), Vector2(0.12, 0.32), Vector2(0.20, 0.28),
+				Vector2(0.26, 0.26), Vector2(0.30, 0.26)))
+		pose = _death_blend(pose, _death_pose_final(d), k,
+			_death_wins(Vector2(0.50, 0.36), Vector2(0.54, 0.34), Vector2(0.58, 0.32),
+				Vector2(0.66, 0.30), Vector2(0.70, 0.28)))
+	# 落地软弹: 躯干/头/四肢二次晃动衰减, k=1 归零完全静止
+	if k > 0.84 and k < 1.0:
+		var u := (k - 0.84) / 0.16
+		var amp := sin(u * PI * 2.0) * (1.0 - u) * 0.055
+		pose["torso_rot"] = (pose["torso_rot"] as Vector3) + Vector3(amp, 0, amp * 0.7)
+		pose["head_rot"] = (pose["head_rot"] as Vector3) + Vector3(amp * 1.4, amp * 0.6, amp)
+		pose["wr_r"] = (pose["wr_r"] as Vector3) + Vector3(0, amp * 0.5, 0)
+		pose["wr_l"] = (pose["wr_l"] as Vector3) + Vector3(0, -amp * 0.4, 0)
+		pose["ank_r"] = (pose["ank_r"] as Vector3) + Vector3(0, amp * 0.35, 0)
+		pose["grip"] = pose["wr_r"]
+		pose["grip2"] = pose["wr_l"]
+	return pose
 
 func start_death(e: Dictionary, from_pos: Vector3, hit_info: Dictionary) -> void:
 	var rig: Rig = e["rig"]
@@ -6597,40 +6801,35 @@ func update_death(e: Dictionary, delta: float) -> bool:
 	if mode == "back": tilt = Vector3(-1.45, 0, (float(r[2]) - 0.5) * 0.22)
 	elif mode == "front": tilt = Vector3(1.45, 0, (float(r[2]) - 0.5) * 0.22)
 	else: tilt = Vector3((float(r[1]) - 0.5) * 0.30, 0, ss * 1.42)
-	# 倾倒因子: 踉跄微倾 -> 倾倒加速 -> 落地过冲弹一下回稳
+	# 倾倒因子: 先瘫塌(k<0.32 rig 只微倾, 身体靠关节塌落),
+	# 再被重力带躺加速 -> 落地过冲软弹回稳 (非刚体整块翻倒)
 	var f := 0.0
 	if str(d["style"]) == "launch":
 		if k < 0.16: f = 0.10 * smoother(k / 0.16)
 		elif k < 0.70: f = 0.10 + 1.18 * pow((k - 0.16) / 0.54, 1.35) # 击飞翻滚过冲
 		else: f = 1.28 - 0.28 * smoother((k - 0.70) / 0.30) + sin((k - 0.70) / 0.30 * PI) * 0.05
 	else:
-		if k < 0.28: f = 0.12 * smoother(k / 0.28)
-		elif k < 0.78: f = 0.12 + 0.88 * pow((k - 0.28) / 0.50, 1.55)
-		else: f = 1.0 + sin((k - 0.78) / 0.22 * PI) * 0.045
-	# 滑行: 踉跄小步+倒下滑动减速; 击飞远滑+腾空弧线
-	var s := smoother(clampf((k - 0.12) / 0.80, 0.0, 1.0))
+		if k < 0.38: f = 0.10 * smoother(k / 0.38)
+		elif k < 0.82: f = 0.10 + 0.90 * pow((k - 0.38) / 0.44, 1.65)
+		else: f = 1.0 + sin((k - 0.82) / 0.18 * PI * 2.0) * (1.0 - (k - 0.82) / 0.18) * 0.030
+	# 滑行: 瘫塌时原地沉, 躺倒阶段才滑一小段减速; 击飞远滑+腾空弧线
+	var s := smoother(clampf((k - 0.36) / 0.54, 0.0, 1.0))
 	if str(d["style"]) == "launch":
 		s = 1.0 - pow(1.0 - k, 2.4)
 	var start_pos: Vector3 = d["start_pos"]
 	var pos := start_pos + (d["fall_dir"] as Vector3) * float(d["slide"]) * s
 	pos = collide(pos)
-	pos.y = float(d["final_y"]) * smoother(clampf((k - 0.30) / 0.48, 0.0, 1.0))
+	pos.y = float(d["final_y"]) * smoother(clampf((k - 0.44) / 0.40, 0.0, 1.0))
 	if str(d["style"]) == "launch":
 		pos.y += sin(clampf((k - 0.10) / 0.62, 0.0, 1.0) * PI) * 0.38
-	if k > 0.78:
-		pos.y += sin((k - 0.78) / 0.22 * PI) * 0.022 # 落地弹一下
+	if k > 0.82:
+		pos.y += sin((k - 0.82) / 0.18 * PI) * 0.018 # 落地软弹一下
 	rig.position = pos
 	var twist := (0.55 if str(d["style"]) == "launch" else 0.14) * (float(r[0]) - 0.5) * 2.0 * s
 	rig.rotation = Vector3(tilt.x * f, float(d["yaw"]) + twist, tilt.z * f)
-	# 姿势: 受击姿势 -> 踉跄(膝软/挥臂/捂伤) -> 摊开尸姿
-	var pose: Dictionary
-	if k < 0.28:
-		pose = blend_pose(d["start_pose"], _death_pose_stagger(d), smoother(k / 0.28))
-	else:
-		pose = blend_pose(_death_pose_stagger(d), _death_pose_final(d),
-			smoother(clampf((k - 0.28) / 0.60, 0.0, 1.0)))
-	apply_pose(e, pose)
-	if k >= 0.78 and not bool(d["landed"]):
+	# 姿势: 受击 -> 踉跄 -> 瘫塌跪坐 -> 摊放终态 (分关节相位, 头最后垂)
+	apply_pose(e, _death_pose_at(d, k))
+	if k >= 0.82 and not bool(d["landed"]):
 		d["landed"] = true
 		play_sfx("gear_leather", -11.0, 0.72, rig.position + Vector3(0, 0.3, 0)) # 落地闷响近似
 	if k >= 1.0:
@@ -6657,8 +6856,9 @@ func demodeath_setup() -> void:
 	demodeath_t = 0.0
 
 func demodeath_update(delta: float) -> void:
-	cam_ortho = 4.2 # 演示近景 (ready默认镜头会覆盖setup值)
+	cam_ortho = 3.6 # 演示近景特写看瘫软 (ready默认镜头会覆盖setup值)
 	cam_pan = Vector3(2.0, 0, 1.0) - (hero_e["rig"] as Rig).position # 镜头锁定受害者不跟攻方跳
+	cam_target = Vector3(2.0, 0.5, 1.0) # 直接钉住受害者居中, 不等lerp收敛
 	if hud_layer:
 		hud_layer.visible = false
 	demodeath_t += delta
@@ -6671,10 +6871,10 @@ func demodeath_update(delta: float) -> void:
 		return
 	# 每段: 复活摆位 -> 按方向最后一击致死 -> 看完整倒地
 	var cfgs := [
-		[Vector3(-0.7, 0, -0.7), {}], # 正面受击后仰
-		[Vector3(0.7, 0, 0.7), {}], # 背后受击前扑
-		[Vector3(0.7, 0, -0.7), {}], # 侧面受击侧倒
-		[Vector3(-0.7, 0, -0.7), {"weapon": "great", "heavy": true, "dmg": 34.0}], # 巨剑击飞
+		[Vector3(0.7, 0, -0.7), {}], # 侧面受击侧倒瘫软特写 (Hao重点)
+		[Vector3(-0.7, 0, -0.7), {}], # 正面受击后仰瘫
+		[Vector3(0.7, 0, 0.7), {}], # 背后受击前扑瘫
+		[Vector3(-0.7, 0, -0.7), {"weapon": "great", "heavy": true, "dmg": 34.0}], # 巨剑击飞瘫
 	]
 	respawn_enemy(victim, Vector3(2.0, 0, 1.0))
 	victim["parked"] = false
@@ -6714,13 +6914,26 @@ func death_audit() -> void:
 		var rig: Rig = victim["rig"]
 		var mid_tilt := maxf(absf(rig.rotation.x), absf(rig.rotation.z))
 		var start_xz := Vector3(2.0, 0, 1.0)
+		# 瘫软检查: k约0.45 时髋已塌沉(跪坐成团)而 rig 倾角还小
+		# (先塌后躺, 非刚体翻); 终态髋低/头侧垂(蜷瘫非站姿旋转)
+		var collapse_hips_y := 9.0
+		var collapse_tilt := 0.0
 		for i in range(40):
 			update_death(victim, 0.05)
+			if absf(float(d["t"]) / float(d["dur"]) - 0.45) < 0.03:
+				collapse_hips_y = ((victim["pose"] as Dictionary)["hips"] as Vector3).y
+				collapse_tilt = maxf(absf(rig.rotation.x), absf(rig.rotation.z))
 		var end_tilt := maxf(absf(rig.rotation.x), absf(rig.rotation.z))
 		var slide := Vector2(rig.position.x - start_xz.x, rig.position.z - start_xz.z).length()
-		log.append("%s mode=%s/%s mid_tilt=%.2f end_tilt=%.2f slide=%.2f y=%.2f %s" % [
-			c[0], d["dir_mode"], d["style"], mid_tilt, end_tilt, slide, rig.position.y,
-			"PASS" if mode_ok and mid_tilt < 0.45 and end_tilt > 1.30 else "FAIL"])
+		var fin: Dictionary = _death_pose_final(d)
+		var limp_ok: bool = (fin["hips"] as Vector3).y < 0.75 \
+			and absf((fin["head"] as Vector3).x) > 0.10
+		if str(d["style"]) != "launch":
+			limp_ok = limp_ok and collapse_hips_y < 0.58 and collapse_tilt < 0.55
+		log.append("%s mode=%s/%s mid_tilt=%.2f collapse_hips=%.2f collapse_tilt=%.2f end_tilt=%.2f slide=%.2f y=%.2f limp=%s %s" % [
+			c[0], d["dir_mode"], d["style"], mid_tilt, collapse_hips_y, collapse_tilt,
+			end_tilt, slide, rig.position.y, str(limp_ok),
+			"PASS" if mode_ok and mid_tilt < 0.45 and end_tilt > 1.30 and limp_ok else "FAIL"])
 	# 主角: 倒地动画后才重生, 总时长约1秒
 	hero_e["hp"] = 1.0
 	hurt(hero_e, 10.0, (hero_e["rig"] as Rig).position + Vector3(1, 0, 1))
@@ -6790,6 +7003,8 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 
 
 func start_attack(e: Dictionary, foe: Dictionary) -> void:
+	if foe.is_empty() or foe["dead"] or e["dead"]:
+		return # 绝不对已倒下目标出招 (自动锁敌验收)
 	var moves: Array = hero_moves() if e["kind"] == "hero" else enemy_moves(e["kind"])
 	var mv: Dictionary = moves[rng.randi() % moves.size()]
 	if e["kind"] == "hero" and force_move_name != "":
@@ -7188,7 +7403,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				var k := t / dur
 				var hit_k := float(act.get("hit_k_eff", mv.get("hit_k", 0.52)))
 				var is_spin: bool = bool(mv.get("spin", false))
-				if is_instance_valid(foe.get("rig")) and not is_spin:
+				if is_instance_valid(foe.get("rig")) and not is_spin and not foe["dead"]:
 					# 出手后转向惯性: 命中后转速降至35%, 不瞬间黏住目标
 					var tr := float(e["turn"]) * (1.0 if k < hit_k else 0.35)
 					face_toward(e, (foe["rig"] as Rig).position, delta, tr)
@@ -7298,6 +7513,12 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				e["recover_t"] = 0.45
 			e["act"] = {}
 			if was_attack:
+				# 自动锁敌收招结束即刻生效 (Hao验收): 目标已倒下就在
+				# 收招结束这一帧换锁身边最近敌对, 不等下一拍 update,
+				# 也不再对尸体出招; 无目标才待机
+				var cur_t: Dictionary = e.get("target", {}) if e.get("target", null) != null else {}
+				if (cur_t.is_empty() or cur_t["dead"]) and e["state"] == "combat" and not e["dead"]:
+					retarget_after_kill(e)
 				# 收招后撤拉距 (旷野): 长矛0.72/双匕0.22/其余0.45, 太刀不退
 				var is_spear: bool = e["kind"] == "spear" or (e["kind"] == "hero" and hero_weapon == "spear")
 				var is_dagger: bool = e["kind"] == "claw" or (e["kind"] == "hero" and hero_weapon == "daggers")
@@ -9398,16 +9619,39 @@ func switch_test_update(delta: float) -> void:
 					" dist=", snappedf(switch_dist0, 0.1), "->", snappedf(dist, 0.1))
 				get_tree().quit()
 
+var retarget_dead: Dictionary = {}
+var retarget_saw_recovery := false # 击倒后是否已等到收招结束(act清空)
+var retarget_corpse_attacks := 0 # 收招结束后仍对尸体出招次数(应为0)
+var retarget_wait_t := 0.0
 func retarget_test_update(delta: float) -> void:
+	# 时序对齐真实战斗 (Hao验收): 自动锁敌等当前收招结束才生效,
+	# 测试先等 act 清空(收招结束)再断言换锁, 不抢跑假等;
+	# 同时全程监控收招结束后是否还对已倒下目标出招。
 	retarget_t += delta
+	# 尸体出招监控: 收招结束(act曾清空)后再出现 foe=已倒下者的攻击=违规
+	if not retarget_dead.is_empty():
+		var act_now: Dictionary = hero_e["act"]
+		if act_now.is_empty():
+			retarget_saw_recovery = true
+		elif retarget_saw_recovery and str(act_now.get("type", "")) == "attack" \
+				and act_now.get("foe", null) == retarget_dead:
+			retarget_corpse_attacks += 1
+			retarget_saw_recovery = false # 同一招只计一次
 	match retarget_step:
 		0:
 			if retarget_t > 0.5:
+				base_time_scale = 2.5
+				Engine.time_scale = 2.5
 				start_3v3()
 				retarget_step = 1
 				retarget_t = 0.0
 		1, 2, 3:
-			if retarget_t > 0.6:
+			# 在主角收招中途(act attack已过命中点)击倒目标, 验证
+			# 换锁等收招结束即刻生效; 2.5s等不到收招则act空时击倒
+			var act_k := 0.0
+			if str(hero_e["act"].get("type", "")) == "attack":
+				act_k = float(hero_e["act"].get("t", 0.0)) / maxf(float(hero_e["act"].get("dur", 1.0)), 0.01)
+			if retarget_t > 0.6 and (act_k > 0.55 or (retarget_t > 2.5 and hero_e["act"].is_empty())):
 				var cur: Dictionary = hero_e.get("target", {}) if hero_e.get("target", null) != null else {}
 				if cur.is_empty() or cur["dead"]:
 					retarget_log.append("step%d_no_live_target" % retarget_step)
@@ -9417,18 +9661,44 @@ func retarget_test_update(delta: float) -> void:
 					var dead_name: String = cur["name"]
 					hurt(cur, 9999.0, (hero_e["rig"] as Rig).position, 0.48, hero_e)
 					cur["respawn_t"] = 999.0
-					retarget_log.append("killed_" + dead_name)
-					retarget_step += 1
+					retarget_dead = cur
+					retarget_saw_recovery = hero_e["act"].is_empty()
+					retarget_log.append("killed_" + dead_name + "_actk=%.2f" % act_k)
+					retarget_step += 10 # 进入等待换锁步 (11/12/13)
 					retarget_t = 0.0
+			elif retarget_t > 6.0:
+				retarget_log.append("step%d_recovery_timeout" % retarget_step)
+				retarget_step = 9
+				retarget_t = 0.0
+		11, 12, 13:
+			# 等收招结束(act清空)后断言: 已换锁活目标或(无目标)待机,
+			# 且目标不是刚倒下的尸体; 超时3s未换锁=FAIL
+			var cur2: Dictionary = hero_e.get("target", {}) if hero_e.get("target", null) != null else {}
+			var retargeted: bool = (not cur2.is_empty() and not cur2["dead"]) \
+				or (cur2.is_empty() and hero_e["state"] == "idle")
+			if retarget_saw_recovery and retargeted and cur2 != retarget_dead:
+				retarget_log.append("retargeted_to_" + ("idle" if cur2.is_empty() else cur2["name"])
+					+ "_wait=%.2fs" % retarget_t)
+				retarget_step = retarget_step - 9 # 11->2, 12->3, 13->4
+				retarget_t = 0.0
+			elif retarget_t > 3.0:
+				retarget_log.append("step%d_retarget_timeout target=%s state=%s" % [
+					retarget_step, "null" if cur2.is_empty() else cur2["name"], hero_e["state"]])
+				retarget_step = 9
+				retarget_t = 0.0
 		4:
-			if retarget_t > 0.8:
-				var cur2: Dictionary = hero_e.get("target", {}) if hero_e.get("target", null) != null else {}
-				var ok: bool = retarget_log.size() == 3 and cur2.is_empty() and hero_e["state"] == "idle"
+			if retarget_t > 1.2: # 全清后多观察1.2s, 确认不对尸体补刀
+				var cur3: Dictionary = hero_e.get("target", {}) if hero_e.get("target", null) != null else {}
+				var ok: bool = retarget_log.size() == 6 and cur3.is_empty() \
+					and hero_e["state"] == "idle" and retarget_corpse_attacks == 0
 				print("RETARGET_TEST ", "PASS" if ok else "FAIL", " log=", retarget_log,
-					" hero_state=", hero_e["state"], " target=", "null" if cur2.is_empty() else cur2["name"])
+					" hero_state=", hero_e["state"],
+					" target=", "null" if cur3.is_empty() else cur3["name"],
+					" corpse_attacks=", retarget_corpse_attacks)
 				get_tree().quit()
 		9:
-			print("RETARGET_TEST FAIL log=", retarget_log, " hero_state=", hero_e["state"])
+			print("RETARGET_TEST FAIL log=", retarget_log, " hero_state=", hero_e["state"],
+				" corpse_attacks=", retarget_corpse_attacks)
 			get_tree().quit()
 
 # ---------- v0.7 演示录像序列: 对峙走位5s -> 切落惯性收招 -> 格挡反击 ----------
@@ -9560,6 +9830,8 @@ func _process(delta: float) -> void:
 		demodeath_update(delta)
 	if retarget_test:
 		retarget_test_update(delta)
+	if exit_test:
+		exit_test_update(delta)
 	if switch_test:
 		switch_test_update(delta)
 	elif demo:
@@ -9666,6 +9938,74 @@ func _process(delta: float) -> void:
 				capture_idx += 1
 
 
+# ---------- 双出口验收 (Hao ddd1324): 单次真实点击到达出口并返回 ----------
+# 出口 = EXIT_POINTS (±19.5, 24.8); 旧 collide z<=22.7 时到不了。
+# 每出口: 诊所门口单次点击出口 -> 等自动到达(dist<1.1且idle)
+# -> 单次点击返回诊所 -> 等到达。记录 dist/耗时, 超时40s(游戏时)FAIL。
+func exit_test_update(delta: float) -> void:
+	exit_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match exit_step:
+		0:
+			if exit_t > 0.4:
+				base_time_scale = 5.0
+				Engine.time_scale = 5.0
+				unlock_audio()
+				_v09_park_enemies()
+				for i in range(1, entities.size()):
+					entities[i]["parked"] = true # 出口路线不被敌人打断
+				hero_e["hp"] = 999.0
+				(hero_e["rig"] as Rig).position = V09_CLINIC
+				hero_e["state"] = "idle"
+				hero_e["act"] = {}
+				exit_log.append("bounds=%s collide_z_max=%.2f exits=%s" % [
+					str(WORLD_BOUNDS), WORLD_BOUNDS.end.y - NAV_RADIUS, str(EXIT_POINTS)])
+				exit_i = 0
+				exit_step = 1
+				exit_t = 0.0
+		1: # 单次点击出口
+			var dest: Vector3 = EXIT_POINTS[exit_i]
+			var sp := _v09_click_world(dest)
+			exit_mark = {"t0": game_t, "dest": dest}
+			exit_log.append("exit%d click=(%.0f,%.0f) from=(%.1f,%.1f) dest=(%.1f,%.1f) path_pts=%d state=%s" % [
+				exit_i, sp.x, sp.y, hp.x, hp.z, dest.x, dest.z,
+				(hero_e.get("path", []) as Array).size(), hero_e["state"]])
+			exit_step = 2
+			exit_t = 0.0
+		2:
+			var dest2: Vector3 = EXIT_POINTS[exit_i]
+			var arrived: bool = hp.distance_to(dest2) < 1.1 and hero_e["state"] == "idle"
+			if arrived or exit_t > 40.0:
+				exit_log.append("exit%d %s end=(%.1f,%.1f) dist=%.2f time=%.1fs" % [
+					exit_i, "PASS" if arrived else "FAIL", hp.x, hp.z,
+					hp.distance_to(dest2), game_t - float(exit_mark["t0"])])
+				exit_step = 3
+				exit_t = 0.0
+		3: # 单次点击返回诊所
+			var sp2 := _v09_click_world(V09_CLINIC)
+			exit_mark = {"t0": game_t}
+			exit_log.append("return%d click=(%.0f,%.0f) from=(%.1f,%.1f) path_pts=%d" % [
+				exit_i, sp2.x, sp2.y, hp.x, hp.z,
+				(hero_e.get("path", []) as Array).size()])
+			exit_step = 4
+			exit_t = 0.0
+		4:
+			var arrived2: bool = hp.distance_to(V09_CLINIC) < 1.1 and hero_e["state"] == "idle"
+			if arrived2 or exit_t > 40.0:
+				exit_log.append("return%d %s end=(%.1f,%.1f) dist=%.2f time=%.1fs" % [
+					exit_i, "PASS" if arrived2 else "FAIL", hp.x, hp.z,
+					hp.distance_to(V09_CLINIC), game_t - float(exit_mark["t0"])])
+				exit_i += 1
+				exit_step = 1 if exit_i < EXIT_POINTS.size() else 5
+				exit_t = 0.0
+		5:
+			var all_pass := true
+			for line in exit_log:
+				if "FAIL" in str(line):
+					all_pass = false
+			print("EXIT_TEST ", "PASS" if all_pass else "FAIL", " ", " | ".join(exit_log))
+			get_tree().quit()
+
 # ---------- v0.9 验收: 真实点击输入六处往返 + 双出口 ----------
 # 点击经 Input.parse_input_event 注入鼠标按下/抬起, 走 _unhandled_input ->
 # handle_click -> try_interact_at/cmd_move 与玩家点按同一路径。
@@ -9679,8 +10019,8 @@ const V09_ROUTES := [
 	["bar", "酒吧", Vector3(18.3, 0, -7.55)],
 	["cyber", "義體維修", Vector3(18.2, 0, -0.75)],
 	["ruins", "废墟院落", Vector3(-17.8, 0, 6.4)],
-	["exit_w", "西街口出口", Vector3(-23.6, 0, 8.85)],
-	["exit_e", "东街口出口", Vector3(24.6, 0, 8.85)],
+	["exit_w", "西街口出口", Vector3(-19.5, 0, 24.8)],
+	["exit_e", "东街口出口", Vector3(19.5, 0, 24.8)],
 ]
 
 func _v09_click_world(world: Vector3, click_h := 0.0) -> Vector2:
