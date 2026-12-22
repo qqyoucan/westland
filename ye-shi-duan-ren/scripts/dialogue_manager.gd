@@ -277,29 +277,46 @@ func choose(choice: Dictionary) -> Dictionary:
 			else:
 				current_id = ""
 			return {"ok": true, "to": fail_to, "check": last_check}
-	# 效果预检 (事务): consume 足量 / 负金可付 (诊所赊账动作除外, 走 action)
+	# 效果预检 (事务): consume 足量 / 负金每次重新查余额
+	# (购买/餐饮/服务可重复, 绝不因已选过而免费; 幂等只限
+	# 一次性任务奖励/正金/flag/关系变化)
 	var already := applied_choices.has(cid)
+	var repeatable := false
+	var total_cost := 0
 	for e in choice.get("effects", []):
 		var es := str(e)
-		if es.begins_with("consume:"):
+		if es.begins_with("action:") \
+				and es.trim_prefix("action:") in REPEATABLE_ACTIONS:
+			repeatable = true
+		if es.begins_with("money:"):
+			var amt := int(es.trim_prefix("money:"))
+			if amt < 0:
+				total_cost += -amt
+	if total_cost > 0 and host != null and host.dlg_money() < total_cost:
+		return {"ok": false, "error": "欧元不足"}
+	for e in choice.get("effects", []):
+		var es := str(e)
+		if es.begins_with("consume:") and (repeatable or not already):
 			var item := es.trim_prefix("consume:")
 			if int(quest_items.get(item, 0)) <= 0 \
 					and not (host != null and host.dlg_bag_has(item)):
 				return {"ok": false, "error": "物品不足"}
-		if es.begins_with("money:") and not already:
-			var amt := int(es.trim_prefix("money:"))
-			if amt < 0 and host != null and host.dlg_money() < -amt:
-				return {"ok": false, "error": "欧元不足"}
-	# 提交效果: 一次性 (flag/reward/正金/关系) 幂等; 可重复动作每次执行
+	# 提交效果: 先执行可重复动作(失败不扣费), 再结算其余效果。
+	# 负金(购买/服务费)每次扣; 一次性(flag/reward/正金/关系)幂等。
 	for e in choice.get("effects", []):
 		var es := str(e)
 		if es.begins_with("action:"):
 			var act := es.trim_prefix("action:")
 			if host == null or not host.dlg_action(act):
 				return {"ok": false, "error": "动作未能执行"}
+	for e in choice.get("effects", []):
+		var es := str(e)
+		if es.begins_with("action:"):
 			continue
-		if already:
-			continue # 已做过的一次性效果不重复 (可继续对白)
+		if already and not (es.begins_with("money:")
+				and int(es.trim_prefix("money:")) < 0) \
+				and not (repeatable and es.begins_with("consume:")):
+			continue # 一次性效果不重复; 负金/可重复消耗每次结算
 		if es.begins_with("flag:"):
 			flags[es.trim_prefix("flag:")] = true
 		elif es.begins_with("clear:"):

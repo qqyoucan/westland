@@ -4329,8 +4329,13 @@ func _ready() -> void:
 	survival_test = "--survivaltest" in args
 	dialogue_test = "--dialoguetest" in args
 	quest_test = "--questtest" in args
-	if map_test or event_test or hud_test or bag_test or menu_test or survival_test or dialogue_test or quest_test:
-		save_path = "user://ye_shi_save_test.json" # 测试存档隔离, 不污染正式记录
+	growth_test = "--growthtest" in args
+	trade_test = "--tradetest" in args
+	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
+	for a4 in args:
+		if a4.begins_with("--") and a4.ends_with("test"):
+			save_path = "user://ye_shi_save_test_" + a4.trim_prefix("--") + ".json"
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
 		if a3.begins_with("--rpgshot="): hud_shot = "rpg_" + a3.trim_prefix("--rpgshot=")
@@ -4648,6 +4653,19 @@ func _ready() -> void:
 				sync_story_objectives()
 				seed_hud_demo_events()
 				open_menu("quest")
+			"growth_skills", "growth_char", "growth_event":
+				seed_rpg_demo()
+				weapon_skill = {"single": 18.4, "katana": 7.2, "daggers": 3.0}
+				defense_skill = 12.6
+				toughness_skill = 9.8
+				hero_e["armor"] = equip_def_total()
+				update_hero_prof()
+				if hud_shot == "growth_event":
+					add_event("combat", "成长：单手直刃 +0.21（命中）", "growth", 0.21)
+					add_event("combat", "成长：防御 +0.18（招架）", "growth2", 0.18)
+					refresh_event_bar()
+				else:
+					open_menu("skills" if hud_shot == "growth_skills" else "char")
 			"survival_debt":
 				seed_rpg_demo()
 				money = 42
@@ -4671,6 +4689,10 @@ func _ready() -> void:
 		await dialogue_audit()
 	if quest_test:
 		await quest_audit()
+	if growth_test:
+		growth_audit()
+	if trade_test:
+		trade_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -5184,25 +5206,35 @@ const MOVE_TIER := {"面": 0, "小手": 0, "突刺": 0, "胴": 1, "摺上打手"
 	"直刺": 0, "绕腕刺": 0, "连续刺": 1, "飞身刺": 2,
 	"盾击": 0, "盾缘斩": 0, "回旋砍": 1, "盾墙反推": 2,
 	"爪击": 0, "双爪撕裂": 1, "横扫": 1}
-func _filter_moves(moves: Array, prof: int) -> Array:
+# A轮 Kenshi式: 招式按武器熟练度(0-100连续)逐步开放, 动作池26招不变
+const MOVE_UNLOCK := {"面": 0.0, "小手": 0.0, "突刺": 8.0, "胴": 20.0,
+	"摺上打手": 35.0, "切落": 55.0,
+	"电弧突刺": 0.0, "长矛横扫": 8.0, "挑击": 25.0, "砸地": 50.0,
+	"连刺": 0.0, "交叉割": 8.0, "旋身双刃": 25.0, "割喉": 50.0,
+	"重刃横扫": 0.0, "屋顶劈": 8.0, "裂地横扫": 25.0, "剑柄锤击": 50.0,
+	"直刺": 0.0, "绕腕刺": 8.0, "连续刺": 25.0, "飞身刺": 50.0,
+	"盾击": 0.0, "盾缘斩": 8.0, "回旋砍": 25.0, "盾墙反推": 50.0,
+	"爪击": 0.0, "双爪撕裂": 20.0, "横扫": 8.0}
+const TIER_SKILL := [5.0, 25.0, 60.0] # 档位->代表熟练度(敌人/开发覆盖)
+func _filter_moves(moves: Array, skill: float) -> Array:
 	var out: Array = []
 	for mv in moves:
-		if int(MOVE_TIER.get(mv["name"], 0)) <= prof:
+		if float(MOVE_UNLOCK.get(mv["name"], 0.0)) <= skill:
 			out.append(mv)
-	return out if not out.is_empty() else moves
+	return out if not out.is_empty() else moves.slice(0, 1)
 func hero_moves() -> Array:
 	match hero_weapon:
 		"spear":
-			return _filter_moves(spear_moves(), hero_prof)
+			return _filter_moves(spear_moves(), hero_skill_value())
 		"daggers":
-			return _filter_moves(dagger_moves(), hero_prof)
+			return _filter_moves(dagger_moves(), hero_skill_value())
 		"great":
-			return _filter_moves(great_moves(), hero_prof)
+			return _filter_moves(great_moves(), hero_skill_value())
 		"single":
-			return _filter_moves(single_moves(), hero_prof)
+			return _filter_moves(single_moves(), hero_skill_value())
 		"shield":
-			return _filter_moves(shield_moves(), hero_prof)
-	return _filter_moves(katana_moves(), hero_prof)
+			return _filter_moves(shield_moves(), hero_skill_value())
+	return _filter_moves(katana_moves(), hero_skill_value())
 
 func katana_moves() -> Array:
 	# v0.8 剑道六招(移植《旷野余烬》太刀流派命名/姿态, 判定数值沿用现行):
@@ -5485,7 +5517,7 @@ func enemy_moves(kind: String) -> Array:
 					"el_l": Vector3(-0.34, 1.06, 0.36), "wr_l": Vector3(-0.10, 0.96, 0.78),
 					"grip": Vector3(0.10, 0.96, 0.78), "blade_dir": Vector3(0.1, -0.4, 0.9),
 					"grip2": Vector3(-0.10, 0.96, 0.78), "blade_dir2": Vector3(-0.1, -0.4, 0.9)})},
-		], enemy_prof)
+		], TIER_SKILL[enemy_prof])
 	return _filter_moves([
 		{"name": "电弧突刺", "dmg": 22.0, "dur": 0.56, "hit_k": 0.52, "lunge": 1.7, "reach": 3.35, "heavy": false, "stab": true,
 			"wind": P({"torso_rot": Vector3(0.10, -0.62, 0.04), "el_r": Vector3(0.46, 1.18, -0.30),
@@ -5501,7 +5533,7 @@ func enemy_moves(kind: String) -> Array:
 			"strike": P({"torso_rot": Vector3(0.18, 0.65, -0.10), "wr_r": Vector3(-0.30, 1.12, 0.55),
 				"wr_l": Vector3(-0.48, 1.26, 0.30), "el_l": Vector3(-0.50, 1.20, 0.05),
 				"grip": Vector3(-0.30, 1.12, 0.55), "blade_dir": Vector3(-0.85, 0.05, 0.52)})},
-	], enemy_prof)
+	], TIER_SKILL[enemy_prof])
 
 ## v0.8 格挡姿态(按实体/武器分流, 旧版不分实体一律按主角武器):
 ## 沉髋前倾、双腕收身前中线、武器横在身前挡线, 躯干/头/肩关节
@@ -7351,9 +7383,7 @@ func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hi
 	if e["kind"] != "hero" and int(e.get("team", 1)) == 1 \
 			and not attacker.is_empty() and int(attacker.get("team", 0)) == 0:
 		kills_total += 1
-		gain_exp(4)
-		if attacker["kind"] == "hero":
-			gain_weapon_xp(hero_weapon, 2)
+		gain_exp(4) # A轮: 击倒只给等级经验, 不给武器熟练度
 		check_quests()
 	start_death(e, from_pos, hit_info) # 按最后一击方向倒地动画, 不瞬发平躺(Hao)
 	log_msg("「%s」倒下了，点尸体搜刮（稍后街口刷新）" % e["name"] if e["kind"] != "hero" else "你倒在了夜市街上…")
@@ -7371,6 +7401,8 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 		stats["enemy_dmg"] = float(stats["enemy_dmg"]) + dmg
 		add_event("combat", "受伤", "hurt", dmg) # P2-3 连续受伤合并累计
 		apply_hero_wound(dmg) # P2-5 部位伤势真实累积
+		if not attacker.is_empty() and int(attacker.get("team", 0)) == 1:
+			gain_toughness(attacker, dmg) # A轮 受击涨韧性(封顶防刷)
 		if rng.randf() < 0.55 * (1.0 - equip_bleed_resist()) and not e["bleed"]:
 			e["bleed"] = true
 			log_msg("出血了！撤回诊所包扎")
@@ -7575,6 +7607,9 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 		if foe["kind"] == "hero": stats["hero_parry"] = int(stats["hero_parry"]) + 1
 		else: stats["enemy_parry"] = int(stats["enemy_parry"]) + 1
 		log_msg("「%s」招架！" % foe["name"])
+		if foe["kind"] == "hero":
+			gain_weapon_skill(hero_weapon, GROWTH_PARRY, att, "招架")
+			gain_defense(att, "招架")
 		auto_engage(foe, att, "招架")
 		att["inertia_vel"] = -back * 3.0 # 招架弹开更远
 		att["recover_t"] = 0.45
@@ -7602,6 +7637,9 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 		if foe["kind"] == "hero": stats["hero_block"] = int(stats["hero_block"]) + 1
 		else: stats["enemy_block"] = int(stats["enemy_block"]) + 1
 		log_msg("「%s」格挡！" % foe["name"])
+		if foe["kind"] == "hero":
+			gain_weapon_skill(hero_weapon, GROWTH_BLOCK, att, "格挡")
+			gain_defense(att, "格挡")
 		auto_engage(foe, att, "格挡")
 		# v0.7 格挡碎伤 15% (剑盾5%) + 攻方被弹开半步卸力
 		var chip := dmg * (0.05 if (foe["kind"] == "hero" and hero_weapon == "shield") else 0.15)
@@ -7642,7 +7680,11 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 		play_sfx("block_shield", -7.0, 0.92, mid)
 	hitstop(0.10 if bool(mv.get("heavy", false)) else 0.065)
 	if att["kind"] == "hero":
-		gain_weapon_xp(hero_weapon, 1) # P2-5 命中涨当前武器熟练度
+		# A轮 命中/反击分别结算 (反击命中不叠加普通命中)
+		var is_ctr: bool = bool(att.get("act", {}).get("counter", false))
+		gain_weapon_skill(hero_weapon,
+			GROWTH_COUNTER if is_ctr else GROWTH_HIT, foe,
+			"反击" if is_ctr else "命中")
 		cyber_heat = clampf(cyber_heat + 4.0, 0.0, 100.0)
 	hurt(foe, dmg, arig.position, 0.44 if att_dagger else 0.48, att,
 		{"name": str(mv.get("name", "")), "stab": bool(mv.get("stab", false)),
@@ -8172,6 +8214,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 ## P2收尾 战败送夜诊所: 承担医疗费用(基础45+伤势+出血), 钱不足进债务;
 ## 恢复50%生命/止血/伤势减半/疲劳-10, 不再免费满血
 func respawn_hero() -> void:
+	gain_defeat_growth() # A轮 战败涨防御/韧性(冷却防刷, 见函数)
 	var e := hero_e
 	var rig: Rig = e["rig"]
 	var fee := rescue_fee()
@@ -8253,6 +8296,9 @@ func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
 	e["knock_vel"] = Vector3.ZERO
 	e["cool"] = rng.randf_range(0.4, 1.0)
 	e["counter_t"] = 0.0
+	e["growth_def_gain"] = 0.0 # A轮 新一轮交战重置防御/韧性封顶计数
+	e["growth_tough_gain"] = 0.0
+	e["growth_hits_taken"] = 0
 	if hero_e.get("loot_target", {}) == e:
 		hero_e["loot_target"] = null
 		if hero_e["state"] == "loot":
@@ -9371,7 +9417,9 @@ func save_game() -> void:
 		"hero_dead": bool(hero_e.get("dead", false)), "enemies": foes,
 		"discovered": discovered_shops.keys(),
 		"money": money, "bag": bag, "equip": equip,
-		"weapon_xp": weapon_xp, "level": hero_level, "exp": hero_exp,
+		"weapon_xp": weapon_xp, "weapon_skill": weapon_skill,
+		"defense_skill": defense_skill, "toughness_skill": toughness_skill,
+		"level": hero_level, "exp": hero_exp,
 		"hunger": hunger, "fatigue": fatigue, "wounds": wounds,
 		"cyber_integrity": cyber_integrity, "kills": kills_total,
 		"quests": quests, "clues": clues, "weapon_skin": weapon_skin,
@@ -9428,6 +9476,18 @@ func load_save() -> void:
 	weapon_xp = {}
 	for k in (parsed.get("weapon_xp", {}) as Dictionary).keys():
 		weapon_xp[str(k)] = int(parsed["weapon_xp"][k])
+	# A轮 熟练度0-100; 旧档无 weapon_skill 时按旧命中次数迁移:
+	# 命中<8 -> hits/8*15 (新手区), 8-24 -> 15+(hits-8)/17*20 (熟练区),
+	# >=25 -> 35+min(20,(hits-25)*0.2) (高手入门, 不直接满级)
+	weapon_skill = {}
+	if parsed.has("weapon_skill"):
+		for k in (parsed.get("weapon_skill", {}) as Dictionary).keys():
+			weapon_skill[str(k)] = clampf(float(parsed["weapon_skill"][k]), 0.0, 100.0)
+	else:
+		for k in weapon_xp.keys():
+			weapon_skill[str(k)] = migrate_skill_from_hits(int(weapon_xp[k]))
+	defense_skill = clampf(float(parsed.get("defense_skill", 0.0)), 0.0, 100.0)
+	toughness_skill = clampf(float(parsed.get("toughness_skill", 0.0)), 0.0, 100.0)
 	hero_level = maxi(1, int(parsed.get("level", 1)))
 	hero_exp = int(parsed.get("exp", 0))
 	hunger = clampf(float(parsed.get("hunger", 82.0)), 0.0, 100.0)
@@ -9678,7 +9738,14 @@ const SLOT_NAMES := {"main": "主手", "off": "副手", "head": "头部",
 const SLOT_ORDER := ["main", "off", "head", "body", "legs", "cyber"]
 const BASE_DEF := 0.04 # 主角基础减伤; 开局装备合计 0.04, 总计 0.08 与旧 armor 一致
 const CARRY_BASE := 25.0
-const PROF_XP_TIERS := [0, 8, 25] # 武器熟练度: 新手/熟练/高手所需命中次数
+const PROF_XP_TIERS := [0, 8, 25] # 旧档命中次数档位(仅迁移用)
+# A轮成长: 基础经验(同级1倍/衰减前) 命中/招架/格挡/反击分别结算
+const GROWTH_HIT := 0.10
+const GROWTH_PARRY := 0.14
+const GROWTH_BLOCK := 0.09
+const GROWTH_COUNTER := 0.18
+const GROWTH_DEF_CAP := 1.2 # 单场交战防御成长上限(防无限招架刷)
+const GROWTH_TOUGH_CAP := 1.0 # 单场交战韧性成长上限(防无限受击刷)
 const ITEM_DEFS := {
 	"w_single_cheap": {"name": "廉价直刀", "slot": "main", "weapon": "single",
 		"quality": 0, "value": 35, "weight": 1.1, "atk": 0.92,
@@ -9743,7 +9810,11 @@ const ITEM_DEFS := {
 }
 var bag := {} # item_id -> count (含已装备件; 装备状态在 equip)
 var equip := {} # slot -> item_id (""=空)
-var weapon_xp := {} # weapon kind -> 命中次数
+var weapon_xp := {} # weapon kind -> 命中次数(旧档兼容/统计)
+var weapon_skill := {} # A轮 weapon kind -> 熟练度0-100连续数值
+var defense_skill := 0.0 # A轮 防御0-100: 减伤+0.08%/点(上限8%)
+var toughness_skill := 0.0 # A轮 韧性0-100: 出血抗性+0.15%/点, 伤势累积-0.2%/点
+var last_defeat_growth_t := -9999.0
 var dev_prof_override := -1 # 开发模式熟练度覆盖 (-1=按武器熟练度真实档)
 var hero_level := 1
 var hero_exp := 0
@@ -9762,6 +9833,8 @@ var font_test := false
 var survival_test := false
 var dialogue_test := false
 var quest_test := false
+var growth_test := false
+var trade_test := false
 
 func item_def(id: String) -> Dictionary:
 	return ITEM_DEFS.get(id, {})
@@ -9835,10 +9908,12 @@ func equip_atk_mult() -> float:
 	return m
 
 func equip_def_total() -> float:
-	return BASE_DEF + equip_stat("def")
+	# A轮 防御成长真实生效: +0.08%/点, 100点=+8%减伤
+	return BASE_DEF + equip_stat("def") + defense_skill * 0.0008
 
 func equip_bleed_resist() -> float:
-	return clampf(equip_stat("bleed_res"), 0.0, 0.85)
+	# A轮 韧性真实生效: 出血抗性+0.15%/点
+	return clampf(equip_stat("bleed_res") + toughness_skill * 0.0015, 0.0, 0.85)
 
 func move_speed_mult() -> float:
 	var m := (1.0 + equip_stat("speed")) * overweight_factor()
@@ -9851,26 +9926,134 @@ func move_speed_mult() -> float:
 func equipped_weapon_kind() -> String:
 	return str(item_def(str(equip.get("main", ""))).get("weapon", "single"))
 
+func skill_of(kind: String) -> float:
+	return clampf(float(weapon_skill.get(kind, 0.0)), 0.0, 100.0)
+
+func hero_skill_value() -> float:
+	# 开发模式覆盖档位时按代表熟练度开放招式(测试用, 不改真实数值)
+	return TIER_SKILL[dev_prof_override] if dev_prof_override >= 0 \
+		else skill_of(hero_weapon)
+
+func skill_tier(v: float) -> int:
+	return 2 if v >= 50.0 else (1 if v >= 20.0 else 0)
+
 func weapon_prof_tier(kind: String) -> int:
-	var xp := int(weapon_xp.get(kind, 0))
-	if xp >= PROF_XP_TIERS[2]:
-		return 2
-	if xp >= PROF_XP_TIERS[1]:
-		return 1
-	return 0
+	return skill_tier(skill_of(kind))
 
 func update_hero_prof() -> void:
 	hero_prof = dev_prof_override if dev_prof_override >= 0 \
 		else weapon_prof_tier(hero_weapon)
 
+func migrate_skill_from_hits(hits: int) -> float:
+	if hits <= 0:
+		return 0.0
+	if hits < 8:
+		return float(hits) / 8.0 * 15.0
+	if hits < 25:
+		return 15.0 + float(hits - 8) / 17.0 * 20.0
+	return 35.0 + minf(20.0, float(hits - 25) * 0.2)
+
+## 敌我能力差: 敌人战力 = 种类基础(claw10/spear18) + 档位修正
+## (新手-5/熟练0/高手+16) + 护甲x40; 差 = 战力 - 玩家当前武器熟练度
+func enemy_power(e: Dictionary) -> float:
+	var base: float = {"claw": 10.0, "spear": 18.0}.get(str(e.get("kind", "")), 14.0)
+	return base + [-5.0, 0.0, 16.0][enemy_prof] + float(e.get("armor", 0.0)) * 40.0
+
+## 能力差倍率(分段线性): 差-30->0.15, -20->0.3, -10->0.6, 0->1,
+## +10->1.5, +20->2.2, +35->3.0; 钳制0.1-3.0
+func growth_mult(diff: float) -> float:
+	var pts := [[-40.0, 0.10], [-30.0, 0.15], [-20.0, 0.30], [-10.0, 0.60],
+		[0.0, 1.0], [10.0, 1.5], [20.0, 2.2], [35.0, 3.0], [60.0, 3.0]]
+	for i in range(pts.size() - 1):
+		if diff <= float(pts[i + 1][0]):
+			var t := (diff - float(pts[i][0])) / (float(pts[i + 1][0]) - float(pts[i][0]))
+			return clampf(lerpf(float(pts[i][1]), float(pts[i + 1][1]), t), 0.1, 3.0)
+	return 3.0
+
+## 低快高慢衰减: (1 - 熟练度/115), 0级1.0/25级0.78/50级0.57/85级0.26
+func growth_decay(v: float) -> float:
+	return clampf(1.0 - v / 115.0, 0.12, 1.0)
+
+func gain_weapon_skill(kind: String, base: float, foe: Dictionary,
+		label: String) -> float:
+	var cur := skill_of(kind)
+	if cur >= 100.0:
+		return 0.0
+	var mult := 1.0
+	if not foe.is_empty():
+		mult = growth_mult(enemy_power(foe) - cur)
+	var gain := base * mult * growth_decay(cur)
+	weapon_skill[kind] = clampf(cur + gain, 0.0, 100.0)
+	weapon_xp[kind] = int(weapon_xp.get(kind, 0)) + 1 # 命中统计兼容
+	var crossed := int(cur / 5.0) < int(weapon_skill[kind] / 5.0)
+	if crossed or skill_tier(weapon_skill[kind]) > skill_tier(cur):
+		log_msg("%s熟练度 %.1f（%s）" % [WEAPON_STATS[kind]["name"],
+			weapon_skill[kind], PROF_NAMES[weapon_prof_tier(kind)]])
+		spawn_float(hero_e, "%s %.0f" % [WEAPON_STATS[kind]["name"],
+			weapon_skill[kind]], Color(0.55, 0.98, 0.92))
+	add_event("combat", "成长：%s +%.2f（%s）" % [
+		WEAPON_STATS[kind]["name"], gain, label], "growth_" + kind, gain)
+	update_hero_prof()
+	save_dirty = true
+	return gain
+
+## 防御成长: 招架/格挡结算, 单场封顶1.2, 同场递减x0.88^次数
+func gain_defense(foe: Dictionary, label: String) -> float:
+	if defense_skill >= 100.0 or foe.is_empty():
+		return 0.0
+	var gained := float(foe.get("growth_def_gain", 0.0))
+	if gained >= GROWTH_DEF_CAP:
+		return 0.0
+	var n := int(foe.get("growth_def_n", 0))
+	var gain := 0.18 * growth_mult(enemy_power(foe) - defense_skill) \
+		* growth_decay(defense_skill) * pow(0.88, float(n))
+	gain = minf(gain, GROWTH_DEF_CAP - gained)
+	foe["growth_def_gain"] = gained + gain
+	foe["growth_def_n"] = n + 1
+	defense_skill = clampf(defense_skill + gain, 0.0, 100.0)
+	if not hero_e.is_empty():
+		hero_e["armor"] = equip_def_total()
+	add_event("combat", "成长：防御 +%.2f（%s）" % [gain, label],
+		"growth_def", gain)
+	save_dirty = true
+	return gain
+
+## 韧性成长: 受击结算(按伤害缩放封顶), 单场封顶1.0, 同场递减x0.85^次数
+func gain_toughness(foe: Dictionary, dmg: float) -> float:
+	if toughness_skill >= 100.0 or foe.is_empty():
+		return 0.0
+	var gained := float(foe.get("growth_tough_gain", 0.0))
+	if gained >= GROWTH_TOUGH_CAP:
+		return 0.0
+	var n := int(foe.get("growth_hits_taken", 0))
+	var gain := 0.10 * clampf(dmg / 20.0, 0.5, 1.5) \
+		* growth_mult(enemy_power(foe) - toughness_skill) \
+		* growth_decay(toughness_skill) * pow(0.85, float(n))
+	gain = minf(gain, GROWTH_TOUGH_CAP - gained)
+	foe["growth_tough_gain"] = gained + gain
+	foe["growth_hits_taken"] = n + 1
+	toughness_skill = clampf(toughness_skill + gain, 0.0, 100.0)
+	add_event("combat", "成长：韧性 +%.2f（受击）" % gain,
+		"growth_tough", gain)
+	save_dirty = true
+	return gain
+
+## 战败成长: 防御+0.8/韧性+1.2(衰减后), 180秒冷却防自杀刷取
+func gain_defeat_growth() -> void:
+	if game_t - last_defeat_growth_t < 180.0:
+		return
+	last_defeat_growth_t = game_t
+	defense_skill = clampf(defense_skill + 0.8 * growth_decay(defense_skill),
+		0.0, 100.0)
+	toughness_skill = clampf(toughness_skill
+		+ 1.2 * growth_decay(toughness_skill), 0.0, 100.0)
+	add_event("combat", "成长：战败磨练 防御%.1f 韧性%.1f" % [
+		defense_skill, toughness_skill], "growth_defeat", 1.0)
+	save_dirty = true
+
 func gain_weapon_xp(kind: String, n := 1) -> void:
-	var before := weapon_prof_tier(kind)
-	weapon_xp[kind] = int(weapon_xp.get(kind, 0)) + n
-	if weapon_prof_tier(kind) > before:
-		log_msg("%s熟练度提升：%s" % [WEAPON_STATS[kind]["name"],
-			PROF_NAMES[weapon_prof_tier(kind)]])
-		spawn_float(hero_e, "熟练度·" + PROF_NAMES[weapon_prof_tier(kind)],
-			Color(0.55, 0.98, 0.92))
+	# 旧接口兼容(测试/演示): 直接加熟练度数值, 正式战斗走 gain_weapon_skill
+	weapon_skill[kind] = clampf(skill_of(kind) + float(n), 0.0, 100.0)
 	update_hero_prof()
 	save_dirty = true
 
@@ -9891,6 +10074,10 @@ func init_new_game() -> void:
 	equip = {"main": "w_single_cheap", "off": "", "head": "head_visor",
 		"body": "body_jacket", "legs": "legs_worn", "cyber": "cyber_arm"}
 	weapon_xp = {}
+	weapon_skill = {}
+	defense_skill = 0.0
+	toughness_skill = 0.0
+	last_defeat_growth_t = -9999.0
 	dev_prof_override = -1
 	hero_level = 1
 	hero_exp = 0
@@ -10029,7 +10216,7 @@ func apply_hero_wound(dmg: float) -> void:
 	var r := rng.randf()
 	var part := "torso" if r < 0.45 else ("arm" if r < 0.65 \
 		else ("leg" if r < 0.88 else "head"))
-	wounds[part] = clampf(float(wounds[part]) + dmg * 0.55, 0.0, 100.0)
+	wounds[part] = clampf(float(wounds[part]) + dmg * 0.55 * (1.0 - toughness_skill * 0.002), 0.0, 100.0) # A轮 韧性-0.2%/点伤势累积
 	cyber_integrity = clampf(cyber_integrity - dmg * 0.06, 0.0, 100.0)
 
 func heal_wounds(amount: float) -> void:
@@ -10044,7 +10231,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3
 
@@ -10303,7 +10490,8 @@ func char_text() -> String:
 （臂伤≥50攻击×0.94，腿伤≥50移速×0.90；包扎/休息恢复）
 
 基础属性（真实生效值）
-战斗熟练度 %s（当前武器命中 %d 次）
+战斗熟练度 %s（当前武器 %.1f/100）
+防御 %.1f/100（减伤+%d%%）· 韧性 %.1f/100（出血抗性+%d%%，伤势累积-%d%%）
 击倒敌对 %d · 欧元 €%d · 零件 %d · 医疗债务 €%d（无息）
 
 义体状态
@@ -10320,7 +10508,10 @@ func char_text() -> String:
 		wound_label(float(wounds["torso"])), int(wounds["torso"]),
 		wound_label(float(wounds["arm"])), int(wounds["arm"]),
 		wound_label(float(wounds["leg"])), int(wounds["leg"]),
-		PROF_NAMES[hero_prof], int(weapon_xp.get(hero_weapon, 0)),
+		PROF_NAMES[hero_prof], skill_of(hero_weapon),
+		defense_skill, int(round(defense_skill * 0.08)),
+		toughness_skill, int(round(toughness_skill * 0.15)),
+		int(round(toughness_skill * 0.2)),
 		kills_total, money, parts, medical_debt,
 		item_def(str(equip.get("cyber", ""))).get("name", "无义体"),
 		int(cyber_integrity), int(cyber_heat),
@@ -10334,26 +10525,36 @@ func skills_text() -> String:
 		for id in bag.keys():
 			if str(item_def(id).get("weapon", "")) == kind:
 				owned = true
-		var xp := int(weapon_xp.get(kind, 0))
-		var tier := weapon_prof_tier(kind)
+		var v := skill_of(kind)
+		var tier := skill_tier(v)
 		var moves: Array = {"single": single_moves(), "katana": katana_moves(),
 			"spear": spear_moves(), "daggers": dagger_moves(),
 			"great": great_moves(), "shield": shield_moves()}[kind]
 		var mastered: Array = []
 		var locked: Array = []
+		var next_at := -1.0
+		var next_name := ""
 		for mv in moves:
-			if int(MOVE_TIER.get(mv["name"], 0)) <= tier:
+			var th := float(MOVE_UNLOCK.get(mv["name"], 0.0))
+			if th <= v:
 				mastered.append(mv["name"])
 			else:
-				locked.append(mv["name"])
-		var next_txt := "已达高手" if tier >= 2 else \
-			"距%s还需命中 %d 次" % [PROF_NAMES[tier + 1],
-				PROF_XP_TIERS[tier + 1] - xp]
-		lines.append("%s%s · 熟练度 %s（命中 %d）· %s\n  已掌握：%s%s" % [
+				locked.append("%s(%.0f)" % [mv["name"], th])
+				if next_at < 0.0 or th < next_at:
+					next_at = th
+					next_name = mv["name"]
+		var bar_n := int(round(v / 5.0))
+		var bar := "#".repeat(bar_n) + "-".repeat(20 - bar_n)
+		var next_txt := "招式已全开放" if next_at < 0.0 else \
+			"下一招「%s」需熟练度 %.0f（还差 %.1f）" % [next_name, next_at, next_at - v]
+		lines.append("%s%s · 熟练度 %.1f/100（%s）\n  [%s] %s\n  已掌握：%s%s" % [
 			WEAPON_STATS[kind]["name"], "" if owned else "（未获得）",
-			PROF_NAMES[tier], xp, next_txt, "、".join(mastered),
+			v, PROF_NAMES[tier], bar, next_txt, "、".join(mastered),
 			"\n  未解锁：" + "、".join(locked) if not locked.is_empty() else ""])
-	lines.append("\n熟练度靠真实命中成长（新手→熟练 8 次→高手 25 次），档位决定招式池与攻防修正。开发模式可临时覆盖档位测试。")
+	lines.append("\n防御 %.1f/100（减伤+%.1f%%）· 韧性 %.1f/100（出血抗性+%.1f%%）" % [
+		defense_skill, defense_skill * 0.08,
+		toughness_skill, toughness_skill * 0.15])
+	lines.append("成长：命中/招架/格挡/反击分别结算，强敌经验高、弱敌经验低，高熟练度增长递减；击倒不给武器经验。开发模式可临时覆盖档位测试。")
 	return "\n\n".join(lines)
 
 func quest_text() -> String:
@@ -10430,6 +10631,10 @@ func seed_rpg_demo() -> void:
 	equip_item("body_vest")
 	weapon_xp["katana"] = 11
 	weapon_xp["single"] = 5
+	weapon_skill["katana"] = 12.5
+	weapon_skill["single"] = 6.0
+	defense_skill = 4.0
+	toughness_skill = 3.0
 	update_hero_prof()
 	wounds = {"head": 6.0, "torso": 34.0, "arm": 18.0, "leg": 12.0}
 	hero_e["hp"] = 186.0
@@ -10575,13 +10780,13 @@ func menu_audit() -> void:
 		wound_sum += float(wounds[k])
 	if wound_sum <= 0.0:
 		fails.append("wound_not_recorded")
-	# 武器使用后熟练度增长 + 技能页一致
-	var xp0 := int(weapon_xp.get("single", 0))
+	# 武器使用后熟练度增长 + 技能页一致 (A轮 0-100连续)
+	var foe_m: Dictionary = entities[1]
+	var sk0 := skill_of("single")
 	for i in range(8):
-		gain_weapon_xp("single", 1)
-	if int(weapon_xp.get("single", 0)) != xp0 + 8 or hero_prof != 1:
-		fails.append("prof_not_grown xp=%d prof=%d" % [
-			int(weapon_xp.get("single", 0)), hero_prof])
+		gain_weapon_skill("single", GROWTH_HIT, foe_m, "命中")
+	if skill_of("single") <= sk0:
+		fails.append("prof_not_grown skill=%.2f" % skill_of("single"))
 	var sk := skills_text()
 	if "单手直刃" not in sk or "熟练" not in sk or "太刀（未获得）" not in sk:
 		fails.append("skills_text_mismatch")
@@ -10604,12 +10809,293 @@ func menu_audit() -> void:
 	if rpg_panel.visible:
 		fails.append("panel_no_close")
 	print("MENU_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
-		" hp=", int(hero_e["hp"]), " xp_single=", int(weapon_xp.get("single", 0)),
+		" hp=", int(hero_e["hp"]), " skill_single=%.2f" % skill_of("single"),
 		" prof=", PROF_NAMES[hero_prof])
 	get_tree().quit()
 
 
 # 字体缺字自动化检查: 脚本全部字符 ⊆ font_sc.otf cmap, 新增文案缺字自动报
+
+
+## 重复交易验收: 可重复购买每次查余额扣费, 幂等只限一次性奖励/关系
+func trade_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	init_new_game()
+	hero_e["state"] = "idle"
+	hero_e["act"] = {}
+	# €100 连买两卷 €15 绷带 (对话 stall_supply.02) 应剩 €70, 绷带+2
+	money = 100
+	var band0 := item_count("bandage")
+	for i in range(2):
+		dlg.start("stall_supply", "npc:supply")
+		var ch: Dictionary = {}
+		for c in dlg.current_node().get("choices", []):
+			if str(c.get("id", "")) == "stall_supply.02":
+				ch = c
+		var res: Dictionary = dlg.choose(ch)
+		if not bool(res.get("ok", false)):
+			fails.append("buy_fail_%d %s" % [i, str(res.get("error", ""))])
+	if money != 70 or item_count("bandage") != band0 + 2:
+		fails.append("buy_twice money=%d band=%d" % [money, item_count("bandage")])
+	# 余额不足拒绝: €10 买 €15 不扣费不给货
+	money = 10
+	var band1 := item_count("bandage")
+	dlg.start("stall_supply", "npc:supply")
+	var ch2: Dictionary = {}
+	for c in dlg.current_node().get("choices", []):
+		if str(c.get("id", "")) == "stall_supply.02":
+			ch2 = c
+	var res2: Dictionary = dlg.choose(ch2)
+	if bool(res2.get("ok", false)) or money != 10 or item_count("bandage") != band1:
+		fails.append("insufficient_not_rejected money=%d band=%d" % [
+			money, item_count("bandage")])
+	# 餐饮可重复: meal 每次扣费 (market 饮食选项 money:-12 action:meal)
+	money = 100
+	var meal_choice: Dictionary = {}
+	var meal_node := ""
+	for nid in dlg.nodes.keys():
+		for c in dlg.nodes[nid].get("choices", []):
+			var effs: Array = c.get("effects", [])
+			if "action:meal" in effs and "money:-12" in effs:
+				meal_choice = c
+				meal_node = str(nid)
+				break
+		if meal_node != "":
+			break
+	if meal_node == "":
+		fails.append("meal_choice_not_found")
+	else:
+		for i in range(2):
+			dlg.start(meal_node, dlg.node_owner(meal_node))
+			var r3: Dictionary = dlg.choose(meal_choice)
+			if not bool(r3.get("ok", false)):
+				fails.append("meal_fail_%d" % i)
+		if money != 76:
+			fails.append("meal_twice money=%d" % money)
+	# 存档重进不能免费买: 存档(已买过/applied已记录)读档后再买仍扣费
+	money = 100
+	save_game()
+	init_new_game()
+	money = 1
+	var keep := trade_test
+	trade_test = false
+	load_save()
+	trade_test = keep
+	if money != 100:
+		fails.append("load_money=%d" % money)
+	var band2 := item_count("bandage")
+	dlg.start("stall_supply", "npc:supply")
+	var ch3: Dictionary = {}
+	for c in dlg.current_node().get("choices", []):
+		if str(c.get("id", "")) == "stall_supply.02":
+			ch3 = c
+	var res3: Dictionary = dlg.choose(ch3)
+	if not bool(res3.get("ok", false)) or money != 85 \
+			or item_count("bandage") != band2 + 1:
+		fails.append("buy_after_load money=%d band=%d" % [money, item_count("bandage")])
+	# 一次性正金奖励仍幂等: 同一 money:+ 选项重复选不重复发
+	var bonus_choice: Dictionary = {}
+	var bonus_node := ""
+	for nid in dlg.nodes.keys():
+		for c in dlg.nodes[nid].get("choices", []):
+			for e in c.get("effects", []):
+				if str(e).begins_with("money:+"):
+					bonus_choice = c
+					bonus_node = str(nid)
+					break
+			if bonus_node != "":
+				break
+		if bonus_node != "":
+			break
+	if bonus_node != "":
+		# 清除该选项已应用/条件干扰: 直接验证 applied 幂等语义
+		dlg.applied_choices.erase(str(bonus_choice.get("id", "")))
+		bonus_choice = bonus_choice.duplicate(true)
+		bonus_choice["conditions"] = []
+		bonus_choice["effects"] = ["money:+30", "rel:testnpc:1"]
+		money = 0
+		medical_debt = 0
+		dlg.start(bonus_node, dlg.node_owner(bonus_node))
+		dlg.choose(bonus_choice)
+		dlg.start(bonus_node, dlg.node_owner(bonus_node))
+		dlg.choose(bonus_choice)
+		if money != 30 or int(dlg.relationships.get("testnpc", 0)) != 1:
+			fails.append("bonus_not_idempotent money=%d rel=%d" % [
+				money, int(dlg.relationships.get("testnpc", 0))])
+	print("TRADE_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" money=", money, " bandage=", item_count("bandage"))
+	get_tree().quit()
+
+## A轮 Kenshi式成长验收: 倍率/分别结算/击倒无武器经验/防御韧性封顶/
+## 解锁阈值/存档迁移往返/模拟3-5击倒不高手/正常游玩15-25估算
+func growth_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	init_new_game()
+	hero_e["hp"] = 240.0
+	hero_e["maxhp"] = 240.0
+	hero_e["state"] = "idle"
+	hero_e["act"] = {}
+	var claw: Dictionary = entities[1]
+	var spear: Dictionary = entities[2]
+	# 倍率: 同级1 / 弱敌0.1-0.3 / 强敌1.5-3
+	if absf(growth_mult(0.0) - 1.0) > 0.001:
+		fails.append("mult_same")
+	if growth_mult(-25.0) < 0.1 or growth_mult(-25.0) > 0.3:
+		fails.append("mult_weak=%.2f" % growth_mult(-25.0))
+	if growth_mult(20.0) < 1.5 or growth_mult(20.0) > 3.0:
+		fails.append("mult_strong=%.2f" % growth_mult(20.0))
+	if growth_mult(60.0) > 3.0 or growth_mult(-60.0) < 0.1:
+		fails.append("mult_clamp")
+	# 分别结算: 同一敌人命中<招架<反击 (基础值不同)
+	weapon_skill["single"] = 10.0
+	var g_hit := gain_weapon_skill("single", GROWTH_HIT, claw, "命中")
+	weapon_skill["single"] = 10.0
+	var g_parry := gain_weapon_skill("single", GROWTH_PARRY, claw, "招架")
+	weapon_skill["single"] = 10.0
+	var g_ctr := gain_weapon_skill("single", GROWTH_COUNTER, claw, "反击")
+	if not (g_hit < g_parry and g_parry < g_ctr):
+		fails.append("settle_order %.3f/%.3f/%.3f" % [g_hit, g_parry, g_ctr])
+	# 强敌收益 > 弱敌 (同熟练度)
+	enemy_prof = 0
+	weapon_skill["single"] = 10.0
+	var g_weak := gain_weapon_skill("single", GROWTH_HIT, claw, "命中")
+	enemy_prof = 2
+	weapon_skill["single"] = 10.0
+	var g_strong := gain_weapon_skill("single", GROWTH_HIT, spear, "命中")
+	enemy_prof = 1
+	if g_strong <= g_weak * 2.0:
+		fails.append("strong_not_better %.3f vs %.3f" % [g_strong, g_weak])
+	# 高等级递减
+	weapon_skill["single"] = 80.0
+	var g_high := gain_weapon_skill("single", GROWTH_HIT, spear, "命中")
+	weapon_skill["single"] = 5.0
+	var g_low := gain_weapon_skill("single", GROWTH_HIT, spear, "命中")
+	if g_high >= g_low:
+		fails.append("no_decay %.3f vs %.3f" % [g_high, g_low])
+	# 击倒无额外武器经验 (只等级经验)
+	init_new_game()
+	weapon_skill["single"] = 10.0
+	var sk_before := skill_of("single")
+	var lv_exp_before := hero_exp
+	claw["hp"] = 1.0
+	claw["dead"] = false
+	kill_entity(claw, (hero_e["rig"] as Rig).position, hero_e, {"name": "直刺"})
+	if absf(skill_of("single") - sk_before) > 0.0001:
+		fails.append("kill_gave_weapon_skill")
+	if hero_exp == lv_exp_before and hero_level == 1:
+		fails.append("kill_no_level_exp")
+	claw["dead"] = false
+	claw["hp"] = claw["maxhp"]
+	claw["state"] = "idle"
+	# 防御/韧性封顶防刷: 同场反复招架/受击总增益<=上限
+	init_new_game()
+	claw.erase("growth_def_gain"); claw.erase("growth_def_n")
+	claw.erase("growth_tough_gain"); claw.erase("growth_hits_taken")
+	for i in range(60):
+		gain_defense(claw, "招架")
+		gain_toughness(claw, 25.0)
+	if defense_skill > GROWTH_DEF_CAP + 0.001:
+		fails.append("def_cap=%.2f" % defense_skill)
+	if toughness_skill > GROWTH_TOUGH_CAP + 0.001:
+		fails.append("tough_cap=%.2f" % toughness_skill)
+	if defense_skill <= 0.0 or toughness_skill <= 0.0:
+		fails.append("def_tough_no_growth")
+	# 防御/韧性真实生效
+	var def0 := equip_def_total()
+	defense_skill = 50.0
+	if equip_def_total() <= def0 + 0.03:
+		fails.append("defense_not_effective")
+	var bleed0 := equip_bleed_resist()
+	toughness_skill = 50.0
+	if equip_bleed_resist() <= bleed0 + 0.05:
+		fails.append("toughness_not_effective")
+	# 战败成长+冷却
+	init_new_game()
+	game_t = 1000.0
+	gain_defeat_growth()
+	var d1 := defense_skill
+	var t1 := toughness_skill
+	gain_defeat_growth() # 冷却内不重复
+	if d1 <= 0.0 or t1 <= 0.0 or defense_skill != d1:
+		fails.append("defeat_growth d=%.2f t=%.2f" % [d1, t1])
+	# 解锁阈值: 0级只有基础招, 25级开放中段, 55级全开(太刀)
+	weapon_skill["katana"] = 0.0
+	hero_weapon = "katana"
+	var names0: Array = []
+	for mv in hero_moves(): names0.append(mv["name"])
+	weapon_skill["katana"] = 25.0
+	var names25: Array = []
+	for mv in hero_moves(): names25.append(mv["name"])
+	weapon_skill["katana"] = 55.0
+	var names55: Array = []
+	for mv in hero_moves(): names55.append(mv["name"])
+	if "切落" in names0 or "胴" in names0 or "面" not in names0:
+		fails.append("unlock_low %s" % str(names0))
+	if "胴" not in names25 or "切落" in names25:
+		fails.append("unlock_mid %s" % str(names25))
+	if names55.size() != 6:
+		fails.append("unlock_full %s" % str(names55))
+	hero_weapon = "single"
+	# 模拟: 每场9命中+2招架+1反击, claw/spear交替, 同级档敌人
+	var sim := 0.0
+	var sim_log: Array = []
+	var kills_to := {}
+	for fight in range(1, 61):
+		var foe: Dictionary = claw if fight % 2 == 1 else spear
+		for i in range(9):
+			sim += GROWTH_HIT * growth_mult(enemy_power(foe) - sim) * growth_decay(sim)
+		for i in range(2):
+			sim += GROWTH_PARRY * growth_mult(enemy_power(foe) - sim) * growth_decay(sim)
+		sim += GROWTH_COUNTER * growth_mult(enemy_power(foe) - sim) * growth_decay(sim)
+		sim = minf(sim, 100.0)
+		if fight in [3, 5, 10, 15, 20, 30, 40]:
+			sim_log.append("%d场=%.1f" % [fight, sim])
+		for target in [15.0, 20.0, 25.0]:
+			if sim >= target and not kills_to.has(target):
+				kills_to[target] = fight
+	var sim5 := 0.0
+	for fight in range(1, 6):
+		var foe2: Dictionary = claw if fight % 2 == 1 else spear
+		for i in range(9):
+			sim5 += GROWTH_HIT * growth_mult(enemy_power(foe2) - sim5) * growth_decay(sim5)
+		for i in range(2):
+			sim5 += GROWTH_PARRY * growth_mult(enemy_power(foe2) - sim5) * growth_decay(sim5)
+		sim5 += GROWTH_COUNTER * growth_mult(enemy_power(foe2) - sim5) * growth_decay(sim5)
+	if sim5 >= 15.0:
+		fails.append("sim5_too_fast=%.1f" % sim5)
+	# 存档迁移: 旧命中25 -> 35; 往返一致
+	if absf(migrate_skill_from_hits(25) - 35.0) > 0.001 \
+			or absf(migrate_skill_from_hits(8) - 15.0) > 0.001 \
+			or migrate_skill_from_hits(3) >= 15.0:
+		fails.append("migrate_wrong")
+	init_new_game()
+	weapon_skill = {"single": 18.4, "katana": 7.2}
+	defense_skill = 12.6
+	toughness_skill = 9.8
+	save_game()
+	init_new_game()
+	var keep := growth_test
+	growth_test = false
+	load_save()
+	growth_test = keep
+	if absf(skill_of("single") - 18.4) > 0.01 or absf(defense_skill - 12.6) > 0.01 \
+			or absf(toughness_skill - 9.8) > 0.01:
+		fails.append("save_roundtrip skill=%.1f def=%.1f tough=%.1f" % [
+			skill_of("single"), defense_skill, toughness_skill])
+	print("GROWTH_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" mult weak=%.2f same=%.2f strong=%.2f" % [
+			growth_mult(-25.0), growth_mult(0.0), growth_mult(20.0)],
+		" settle hit=%.3f parry=%.3f counter=%.3f" % [g_hit, g_parry, g_ctr],
+		" sim ", " ".join(sim_log),
+		" fights_to_15/20/25=", kills_to.get(15.0, -1), "/",
+		kills_to.get(20.0, -1), "/", kills_to.get(25.0, -1),
+		" sim5=%.1f" % sim5)
+	get_tree().quit()
+
 ## P2收尾验收: 战败/治疗/存档重进三完整流程
 func survival_audit() -> void:
 	await get_tree().process_frame
@@ -12180,7 +12666,7 @@ func simulate_kills(att_prof: int, foe_prof: int, weapon: String, foe_kind: Stri
 		foe = {"kind": "hero", "armor": 0.08, "maxhp": 240.0, "act": {}}
 	var moves: Array
 	if foe_kind == "hero":
-		moves = _filter_moves(enemy_moves("claw"), att_prof)
+		moves = _filter_moves(enemy_moves("claw"), TIER_SKILL[att_prof])
 	else:
 		moves = hero_moves()
 	var parry_p: float = [0.02, 0.06, 0.16][foe_prof]
