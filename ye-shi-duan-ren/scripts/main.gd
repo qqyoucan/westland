@@ -3548,6 +3548,8 @@ func shop_stock(id: String) -> Array:
 			return ["food_noodle", "food_cake"]
 		"clinic":
 			return ["bandage"]
+		"grocery":
+			return ["bandage", "food_cake", "food_noodle"]
 	return []
 
 func shop_buys(id: String, item_id: String) -> bool:
@@ -3628,7 +3630,7 @@ func build_shop_rows(id: String) -> Array:
 func open_shop(id: String) -> void:
 	shop_open_id = id
 	pending_interact = ""
-	var names := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆", "bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口", "clinic": "夜诊所"}
+	var names := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆", "bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口", "clinic": "夜诊所", "grocery": "杂货摊"}
 	var descs := {
 		"weapon": "墙上挂满改装冷兵器。买武器进背包，装备菜单换装。",
 		"pawn": "柜台后堆着零件和旧义体。什么都收，只认钱不问来路。",
@@ -3636,6 +3638,7 @@ func open_shop(id: String) -> void:
 		"bar": "霓虹映着酒杯，露天圆桌坐满夜归人。",
 		"cyber": "维修台青光刺眼。电弧长矛与高频义体臂有售。",
 		"clinic": "青光下消毒水味刺鼻。止血、输血、缝合明码标价；钱不够先欠着，无息，收入自动抵扣一半。治疗不恢复疲劳。",
+		"grocery": "日用品和干粮堆满货架，绷带与吃食明码标价。",
 		"metro": "楼梯向下没入黑暗，管灯在潮气里滋滋作响。闸门后有列车经过的震动——现在还不是下去的时候。（后续剧情入口，未开放）",
 	}
 	shop_title.text = names.get(id, id)
@@ -3855,15 +3858,38 @@ func apply_weapon_skin() -> void:
 				if node is MeshInstance3D:
 					(node as MeshInstance3D).material_overlay = overlay
 
+const SHOP_DIALOGUE := {"clinic": "npc:doctor", "pawn": "npc:pawn",
+	"weapon": "npc:weapon", "hotel": "npc:hotel", "bar": "npc:bar",
+	"cyber": "npc:repair"}
+var pending_npc_trigger := ""
+var pending_npc_pos := Vector3.ZERO
+
 func try_interact_at(at: Vector2) -> bool:
+	# P3-2 对话 NPC 实体: 点人物走近交谈, 禁远程对话
+	for n in npcs:
+		var trig := str(n.get("dlg_trigger", ""))
+		if trig == "":
+			continue
+		var np: Vector3 = (n["rig"] as Rig).position
+		var nsp := cam.unproject_position(np + Vector3(0, 1.2, 0))
+		if nsp.distance_to(at) < 95.0:
+			var hp0: Vector3 = (hero_e["rig"] as Rig).position
+			if hp0.distance_to(np) < 3.6:
+				open_dialogue(trig)
+			else:
+				pending_npc_trigger = trig
+				pending_npc_pos = np
+				cmd_move(np)
+				log_msg("前往交谈地点…")
+			return true
 	for ip in interact_points:
 		var pp: Vector3 = ip["pos"]
 		var sp := cam.unproject_position(pp + Vector3(0, 1.2, 0))
 		if sp.distance_to(at) < 95.0:
 			var hp: Vector3 = (hero_e["rig"] as Rig).position
 			if hp.distance_to(pp) < 3.4:
-				if ip["id"] == "clinic":
-					open_clinic_dialogue()
+				if SHOP_DIALOGUE.has(ip["id"]):
+					open_dialogue(SHOP_DIALOGUE[ip["id"]])
 				else:
 					open_shop(ip["id"])
 			else:
@@ -3990,6 +4016,31 @@ func build_actors() -> void:
 		"skin": Color("#e8c8a8"), "hair": Color("#1a161e"), "style": "woman", "skirt": true}, "woman")
 	npcs[-1]["dlg_trigger"] = "npc:doctor"
 	spawn_stall_keepers() # v0.12fix4 全摊店员营业+烟汽
+	# P3-2 集市/酒吧对话 NPC 实体站位 (实际地点, 不改地图美术):
+	# 飲料/雜貨摊主站中央广场南侧摊位区, 酒吧侧桌/电子琴人物站酒吧门前露天区
+	spawn_npc(Vector3(-2.5, 0, 5.8), 3.0, {
+		"armor": Color("#5e7a8a"), "edge": Color("#9ad8e8"), "cloth": Color("#36444c"),
+		"dark": Color("#22282c"), "accent": Color("#59c8e6"), "bulk": 0.86,
+		"skin": Color("#e8c0a0"), "hair": Color("#2a1c22"), "style": "woman",
+		"skirt": true}, "woman")
+	npcs[-1]["dlg_trigger"] = "npc:drinks"
+	spawn_npc(Vector3(3.0, 0, 5.8), 3.2, {
+		"armor": Color("#7a6a4a"), "edge": Color("#c8b490"), "cloth": Color("#4a4030"),
+		"dark": Color("#2a2620"), "accent": Color("#e8c88a"), "bulk": 1.0,
+		"skin": Color("#c89878"), "hair": Color("#1c1612"), "style": "vendor",
+		"apron": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:grocery"
+	spawn_npc(Vector3(15.6, 0, -19.9), 2.6, {
+		"armor": Color("#8a5a6e"), "edge": Color("#e0a0b8"), "cloth": Color("#46303c"),
+		"dark": Color("#281e24"), "accent": Color("#ff7ab0"), "bulk": 0.86,
+		"skin": Color("#e8c0a8"), "hair": Color("#241418"), "style": "woman",
+		"skirt": true}, "woman")
+	npcs[-1]["dlg_trigger"] = "npc:ling"
+	spawn_npc(Vector3(19.6, 0, -20.1), -2.7, {
+		"armor": Color("#5a6e8a"), "edge": Color("#a8c8e8"), "cloth": Color("#343e4c"),
+		"dark": Color("#22262c"), "accent": Color("#8ad8ff"), "bulk": 0.9,
+		"skin": Color("#d8b090"), "hair": Color("#16141c"), "style": "vendor"}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:musician"
 	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
 	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
 		"armor": Color("#3e5a52"), "edge": Color("#59e6dc"), "cloth": Color("#2c3a36"),
@@ -4069,13 +4120,18 @@ func spawn_stall_keepers() -> void:
 		[Vector3(-9.03, 0, 3.93), PI / 2.0 - 0.06, "pour", Color("#5e3c4e"), Color("#e88ab0")], # 酒水柜台后
 		[Vector3(10.02, 0, 3.6), PI / 2.0, "grill", Color("#6a4a34"), Color("#f0b060")], # 蛋烘糕推车后(西侧)营业, 不挡地铁口
 	]
-	for k in keepers:
+	var keeper_triggers := ["npc:bbq", "npc:repair", "npc:hong",
+		"npc:supply", "npc:liquor", ""]
+	for ki in range(keepers.size()):
+		var k: Array = keepers[ki]
 		spawn_npc(k[0], k[1], {
 			"armor": (k[3] as Color).lightened(0.14), "edge": k[4], "cloth": k[3],
 			"dark": Color("#2a2622"), "accent": k[4], "bulk": rng.randf_range(0.92, 1.08),
 			"skin": Color("#d0a07c"), "hair": Color("#221a14"),
 			"style": "vendor", "apron": true}, "vendor")
 		npcs[-1]["keeper"] = k[2]
+		if keeper_triggers[ki] != "":
+			npcs[-1]["dlg_trigger"] = keeper_triggers[ki]
 	# 串燒微量青烟(不定时: _process里周期开关) + 麵館白蒸汽(持续)
 	smoke_bbq = _smoke(Vector3(-6.45, 1.18, -4.42), Color(0.52, 0.78, 0.75), 16, 0.24)
 	_smoke(Vector3(1.30, 1.16, -4.88), Color(0.92, 0.95, 0.98), 24, 0.30)
@@ -4272,7 +4328,8 @@ func _ready() -> void:
 	font_test = "--fonttest" in args
 	survival_test = "--survivaltest" in args
 	dialogue_test = "--dialoguetest" in args
-	if map_test or event_test or hud_test or bag_test or menu_test or survival_test or dialogue_test:
+	quest_test = "--questtest" in args
+	if map_test or event_test or hud_test or bag_test or menu_test or survival_test or dialogue_test or quest_test:
 		save_path = "user://ye_shi_save_test.json" # 测试存档隔离, 不污染正式记录
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
@@ -4349,7 +4406,7 @@ func _ready() -> void:
 	omni(self, Vector3(8.4, 2.2, 0.0), Color(0.40, 0.92, 0.86), 0.85, 6.5)
 	build_actors()
 	init_new_game() # P2-4 开局: 廉价直刀+基础装备+绷带x2, 欧元60
-	dlg = DialogueManager.new(self) # P3-1 加载269节点, 只接诊所NPC入口
+	dlg = DialogueManager.new(self) # P3-2 加载269节点, 接诊所/集市/商铺/旅館/酒吧
 	load_save() # 存档v2: 事件/店铺 + 背包/装备/货币/成长 (测试运行不读RPG进度)
 	if discovered_shops.is_empty():
 		discovered_shops["clinic"] = true # 出生点夜诊所默认已知, 不刷发现事件
@@ -4577,6 +4634,20 @@ func _ready() -> void:
 				hero_e["bleed"] = true
 				seed_hud_demo_events()
 				respawn_hero()
+			"quest_market", "quest_repair", "quest_bar":
+				dlg_mask_text = true # 截图打码不泄露剧情
+				var qspec: Array = {"quest_market": [Vector3(1.45, 0, -3.6), "npc:hong"],
+					"quest_repair": [Vector3(-2.3, 0, -4.2), "npc:repair"],
+					"quest_bar": [Vector3(16.8, 0, -19.2), "npc:ling"]}[hud_shot]
+				(hero_e["rig"] as Rig).position = qspec[0]
+				cam_target = Vector3(qspec[0].x, 0.6, qspec[0].z)
+				open_dialogue(qspec[1])
+			"quest_objective":
+				dlg.flags["medicine_job"] = true
+				dlg.quest_items["medicine_parcel"] = 1
+				sync_story_objectives()
+				seed_hud_demo_events()
+				open_menu("quest")
 			"survival_debt":
 				seed_rpg_demo()
 				money = 42
@@ -4598,6 +4669,8 @@ func _ready() -> void:
 		survival_audit()
 	if dialogue_test:
 		await dialogue_audit()
+	if quest_test:
+		await quest_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -8845,6 +8918,8 @@ class MinimapView:
 	var shops: Array = [] # {name, pos:Vector2, disc:bool}
 	var exits: Array = [] # Vector2
 	var enemies: Array = [] # Vector2
+	var target := Vector2.ZERO # P3-2 日志目标标记
+	var has_target := false
 	var player := Vector2.ZERO
 	var player_dir := Vector2(0, 1)
 	var bounds := Rect2(-70.0, -50.0, 106.0, 79.0) # = WORLD_BOUNDS
@@ -8925,6 +9000,17 @@ class MinimapView:
 			draw_circle(c3, 4.4 if full_mode else 3.4, Color(0.62, 0.16, 0.14))
 			draw_arc(c3, 4.4 if full_mode else 3.4, 0, TAU, 20,
 				Color(0.92, 0.42, 0.36, 0.9), 1.2)
+		# P3-2 日志目标: 紫菱形 (全图带「目标」字)
+		if has_target:
+			var tc := world_to_map(target)
+			var tr := 8.0 if full_mode else 6.0
+			draw_colored_polygon(PackedVector2Array([tc + Vector2(0, -tr),
+				tc + Vector2(tr, 0), tc + Vector2(0, tr), tc + Vector2(-tr, 0)]),
+				Color(0.85, 0.55, 1.0))
+			draw_arc(tc, tr + 3.0, 0, TAU, 24, Color(0.85, 0.55, 1.0, 0.7), 1.4)
+			if full_mode and font_ref:
+				draw_string(font_ref, tc + Vector2(12, 5), "目标",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.90, 0.72, 1.0))
 		# 玩家: 青色方向三角+白心
 		var pc := world_to_map(player)
 		var d := player_dir.normalized()
@@ -9008,6 +9094,10 @@ func refresh_map_data(view: MinimapView) -> void:
 		var ep: Vector3 = (e["rig"] as Rig).position
 		ens.append(Vector2(ep.x, ep.z))
 	view.enemies = ens
+	view.has_target = not objectives.is_empty()
+	if view.has_target:
+		var tp: Array = objectives[0].get("pos", [0.0, 0.0])
+		view.target = Vector2(float(tp[0]), float(tp[1]))
 	var hp: Vector3 = (hero_e["rig"] as Rig).position
 	view.player = Vector2(hp.x, hp.z)
 	if view.full_mode:
@@ -9285,6 +9375,7 @@ func save_game() -> void:
 		"hunger": hunger, "fatigue": fatigue, "wounds": wounds,
 		"cyber_integrity": cyber_integrity, "kills": kills_total,
 		"quests": quests, "clues": clues, "weapon_skin": weapon_skin,
+		"objectives": objectives,
 		"hp": float(hero_e.get("hp", 240.0)),
 		"maxhp": float(hero_e.get("maxhp", 240.0)),
 		"bleed": bool(hero_e.get("bleed", false)),
@@ -9347,6 +9438,7 @@ func load_save() -> void:
 	kills_total = int(parsed.get("kills", 0))
 	quests = parsed.get("quests", {"rent": {"state": "active"},
 		"cleaner": {"state": "active"}})
+	objectives = (parsed.get("objectives", []) as Array).duplicate(true)
 	game_t = float(parsed.get("game_t", 0.0))
 	cyber_heat = clampf(float(parsed.get("cyber_heat", 0.0)), 0.0, 100.0)
 	medical_debt = clampi(int(parsed.get("medical_debt", 0)), 0, 600)
@@ -9395,6 +9487,7 @@ func load_save() -> void:
 func reset_save() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	dlg = DialogueManager.new(self)
+	objectives = []
 	events = []
 	discovered_shops = {"clinic": true}
 	init_new_game()
@@ -9661,12 +9754,14 @@ var cyber_integrity := 100.0
 var cyber_heat := 0.0 # 出招积热, >=80 攻击x0.90, 自然冷却
 var kills_total := 0
 var quests := {} # id -> {state, progress}
+var objectives: Array = [] # P3-2 日志目标 {id,text,trigger,pos:[x,z]}
 var clues: Array = []
 var bag_test := false
 var menu_test := false
 var font_test := false
 var survival_test := false
 var dialogue_test := false
+var quest_test := false
 
 func item_def(id: String) -> Dictionary:
 	return ITEM_DEFS.get(id, {})
@@ -9949,7 +10044,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3
 
@@ -10265,6 +10360,13 @@ func quest_text() -> String:
 	var rent_done: bool = str(quests.get("rent", {}).get("state", "")) == "done"
 	var cleaner_done: bool = str(quests.get("cleaner", {}).get("state", "")) == "done"
 	var lines: Array = ["当前任务"]
+	for ob in objectives:
+		lines.append("· 目标：" + str(ob.get("text", "")))
+	if dlg != null and dlg.flags.has("medicine_job"):
+		if dlg.flags.has("medicine_delivered") and dlg.flags.has("filter_paid"):
+			pass # 已完成, 见下方
+		else:
+			lines.append("· 街区差事：进行中（按日志目标前往对应地点）")
 	if not rent_done:
 		lines.append("· 凑够心脏租金：欧元 €%d / €300" % money)
 	if not cleaner_done:
@@ -10276,7 +10378,11 @@ func quest_text() -> String:
 		lines.append("· 凑够心脏租金 €300")
 	if cleaner_done:
 		lines.append("· 街区清道夫（击倒5名敌对）")
-	if not rent_done and not cleaner_done:
+	if dlg != null and dlg.flags.has("medicine_delivered") \
+			and dlg.flags.has("filter_paid"):
+		lines.append("· 街区差事（跨三处人物，已完成）")
+	if not rent_done and not cleaner_done and not (dlg != null \
+			and dlg.flags.has("medicine_delivered") and dlg.flags.has("filter_paid")):
 		lines.append("· （无）")
 	lines.append("\n已获得线索")
 	for c in clues:
@@ -10286,7 +10392,7 @@ func quest_text() -> String:
 		if discovered_shops.get(s2["id"], false):
 			disc.append(s2["name"])
 	lines.append("· 已发现店铺：%s" % ("、".join(disc) if not disc.is_empty() else "无"))
-	lines.append("\n（最小任务系统：两条真实追踪任务+线索记录，完整任务链待开发）")
+	lines.append("\n（任务/线索/日志目标均为真实状态；势力与结算链待后续开放）")
 	return "\n".join(lines)
 
 func team_text() -> String:
@@ -12702,17 +12808,26 @@ func _process(delta: float) -> void:
 	if light_cull_t <= 0.0:
 		light_cull_t = 0.4
 		update_light_culling()
-	if pending_interact != "" and shop_open_id == "":
+	if pending_interact != "" and shop_open_id == "" and not dlg_open:
 		for ip in interact_points:
 			if ip["id"] == pending_interact:
 				var hp2: Vector3 = (hero_e["rig"] as Rig).position
 				if hp2.distance_to(ip["pos"]) < 1.8: # v0.9 真走到店前才开菜单
-					if ip["id"] == "clinic":
-						open_clinic_dialogue()
+					pending_interact = ""
+					if SHOP_DIALOGUE.has(ip["id"]):
+						open_dialogue(SHOP_DIALOGUE[ip["id"]])
 					else:
 						open_shop(ip["id"])
 				elif hero_e["state"] == "idle":
 					pending_interact = ""
+	if pending_npc_trigger != "" and not dlg_open and shop_open_id == "":
+		var hp2b: Vector3 = (hero_e["rig"] as Rig).position
+		if hp2b.distance_to(pending_npc_pos) < 3.6:
+			var trig2 := pending_npc_trigger
+			pending_npc_trigger = ""
+			open_dialogue(trig2)
+		elif hero_e["state"] == "idle":
+			pending_npc_trigger = ""
 	# v0.9 出口提示: 走到街口边缘小字提示, 不空气墙封死, 可原路返回
 	exit_hint_cd = maxf(0.0, exit_hint_cd - delta)
 	if exit_hint_cd <= 0.0:
@@ -12944,7 +13059,7 @@ func v09_test_update(delta: float) -> void:
 			var is_shop: bool = route2[0] in ["weapon", "pawn", "hotel", "bar", "cyber"]
 			var arrived := false
 			if is_shop:
-				arrived = shop_open_id == route2[0]
+				arrived = shop_open_id == route2[0] or dlg_open # P3-2 到店先开对话
 			else:
 				arrived = hp.distance_to(dest2) < 1.1 and hero_e["state"] == "idle"
 			if arrived or v09_t > 40.0:
@@ -12954,6 +13069,8 @@ func v09_test_update(delta: float) -> void:
 					hp.distance_to(dest2), game_t - float(v09_mark["t0"]), shop_open_id])
 				if shop_open_id != "":
 					close_shop() # 到达后关菜单 (等同玩家点关闭), 不参与到达
+				if dlg_open:
+					close_dialogue()
 				pending_interact = ""
 				v09_step = 3
 				v09_t = 0.0
@@ -13383,7 +13500,7 @@ func demo3v3_update(delta: float) -> void:
 				print("DEMO3V3_DONE hero=", hp, " t=", demo3v3_t)
 				get_tree().quit()
 
-# ---------- P3-1 非线性对话 (DialogueManager + 阅读界面, 只接夜诊所 NPC) ----------
+# ---------- P3-1/P3-2 非线性对话 (DialogueManager + 阅读界面, 多地点 NPC) ----------
 var dlg: RefCounted = null
 var dlg_open := false
 var dlg_panel: PanelContainer
@@ -13392,6 +13509,71 @@ var dlg_scroll: ScrollContainer
 var dlg_lines_box: VBoxContainer
 var dlg_choices_box: VBoxContainer
 var dlg_mask_text := false # 截图打码: 文本以节点ID/占位显示, 不泄露剧情
+var dlg_shop_btn: Button
+var dlg_open_shop_after := "" # 对话交易动作后打开的店铺菜单
+const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
+	"npc:bbq": "串燒摊", "npc:drinks": "飲料摊", "npc:grocery": "雜貨摊",
+	"npc:liquor": "酒水摊", "npc:supply": "補給摊", "npc:pawn": "當舖",
+	"npc:repair": "修理摊／義體維修", "npc:weapon": "武器店",
+	"npc:hotel": "旅館", "npc:bar": "酒吧", "npc:ling": "酒吧侧桌",
+	"npc:musician": "酒吧电子琴"}
+const TRIGGER_SHOP := {"npc:doctor": "clinic", "npc:pawn": "pawn",
+	"npc:weapon": "weapon", "npc:hotel": "hotel", "npc:bar": "bar",
+	"npc:repair": "cyber", "npc:grocery": "grocery"}
+
+func trigger_pos(trigger: String) -> Vector3:
+	for n in npcs:
+		if str(n.get("dlg_trigger", "")) == trigger:
+			return (n["rig"] as Rig).position
+	for ip in interact_points:
+		if SHOP_DIALOGUE.get(ip["id"], "") == trigger:
+			return ip["pos"]
+	return Vector3.ZERO
+
+# P3-2 日志目标: 跨地点/差事阶段生成, 小地图紫菱形标记, 到达交谈自动完成
+func add_objective(id: String, text: String, trigger: String) -> void:
+	for ob in objectives:
+		if str(ob.get("id", "")) == id:
+			return
+	var tp := trigger_pos(trigger)
+	objectives.append({"id": id, "text": text, "trigger": trigger,
+		"pos": [tp.x, tp.z]})
+	add_event("quest", "新目标：" + text, "obj:" + id)
+	log_msg("日志目标：" + text)
+	save_dirty = true
+
+func complete_objectives(trigger: String) -> void:
+	var kept: Array = []
+	for ob in objectives:
+		if str(ob.get("trigger", "")) != trigger:
+			kept.append(ob)
+	if kept.size() != objectives.size():
+		objectives = kept
+		save_dirty = true
+
+# 跨三 NPC 差事阶段同步 (剧本 flag 驱动, 不写剧情文本):
+# 诊所接差事 -> 修理取件/酒吧交付 (顺序自由) -> 回诊所结算
+func sync_story_objectives() -> void:
+	if dlg == null or not dlg.flags.has("medicine_job"):
+		return
+	var delivered: bool = dlg.flags.has("medicine_delivered")
+	var paid: bool = dlg.flags.has("filter_paid")
+	if delivered and paid:
+		objectives = objectives.filter(func(ob: Dictionary) -> bool:
+			return not str(ob.get("id", "")).begins_with("errand_"))
+		if not dlg.flags.has("errand_done_logged"):
+			dlg.flags["errand_done_logged"] = true
+			add_event("quest", "任务完成：街区差事（跨三处人物）", "errand_done")
+			add_clue("街区差事已完成，相关人物的关系与线索已记录。")
+			gain_exp(12)
+		save_dirty = true
+		return
+	if not delivered and int(dlg.quest_items.get("medicine_parcel", 0)) > 0:
+		add_objective("errand_deliver", "前往酒吧侧桌交付物品", "npc:ling")
+	if not paid and not dlg.flags.has("filter"):
+		add_objective("errand_filter", "前往修理摊／義體維修取件", "npc:repair")
+	if not paid and dlg.flags.has("filter"):
+		add_objective("errand_return", "返回夜诊所结算差事", "npc:doctor")
 
 func dlg_money() -> int:
 	return money
@@ -13449,6 +13631,60 @@ func dlg_action(act: String) -> bool:
 		"show_debt":
 			log_msg("医疗账单：现欠 €%d（无息，收入自动抵扣一半）" % medical_debt)
 			return true
+		"meal": # 费用已由选项 money 效果扣除 (剧本价)
+			hunger = clampf(hunger + 45.0, 0.0, 100.0)
+			hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 15.0)
+			log_msg("吃了一餐（饥饿 %d）" % int(hunger))
+			save_dirty = true
+			refresh_hud()
+			return true
+		"drink":
+			hunger = clampf(hunger + 10.0, 0.0, 100.0)
+			fatigue = clampf(fatigue + 6.0, 0.0, 100.0)
+			log_msg("喝了饮料（饥饿 %d · 疲劳 %d）" % [int(hunger), int(fatigue)])
+			save_dirty = true
+			refresh_hud()
+			return true
+		"drink_alcohol":
+			hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 20.0)
+			fatigue = clampf(fatigue - 4.0, 0.0, 100.0)
+			hunger = clampf(hunger + 5.0, 0.0, 100.0)
+			log_msg("喝了一杯（生命 %d/%d）" % [int(hero_e["hp"]), int(hero_e["maxhp"])])
+			save_dirty = true
+			refresh_hud()
+			return true
+		"bandage": # 费用已由选项扣除, 绷带真实入包
+			add_item("bandage", 1)
+			log_msg("买了绷带 ×1（背包共 %d）" % item_count("bandage"))
+			save_dirty = true
+			refresh_hud()
+			return true
+		"trade_grocery":
+			dlg_open_shop_after = "grocery"
+			return true
+		"trade_pawn":
+			dlg_open_shop_after = "pawn"
+			return true
+		"trade_repair":
+			dlg_open_shop_after = "cyber"
+			return true
+		"trade_weapon":
+			dlg_open_shop_after = "weapon"
+			return true
+		"hotel_sleep": # 剧本价 €18: 疲劳全恢复+回50%生命+伤势-20, 不止血
+			if money < 18:
+				log_msg("欧元不足，住宿需 €18")
+				return false
+			money -= 18
+			fatigue = 100.0
+			hero_e["hp"] = minf(float(hero_e["maxhp"]),
+				float(hero_e["hp"]) + float(hero_e["maxhp"]) * 0.5)
+			heal_wounds(20.0)
+			log_msg("在旅館睡了一晚（€18，疲劳恢复；出血需去夜诊所）")
+			add_event("trade", "旅館住宿 €18", "hotel_sleep", 18.0)
+			save_dirty = true
+			refresh_hud()
+			return true
 	return false
 
 func build_dialogue_ui(root: Control) -> void:
@@ -13477,16 +13713,18 @@ func build_dialogue_ui(root: Control) -> void:
 	dlg_name.add_theme_color_override("font_color", Color(0.55, 0.98, 0.94))
 	dlg_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(dlg_name)
-	var treat_b := Button.new()
-	treat_b.text = "治疗菜单"
-	treat_b.custom_minimum_size = Vector2(110, 40)
-	treat_b.add_theme_font_override("font", font)
-	treat_b.add_theme_font_size_override("font_size", 17)
-	treat_b.focus_mode = Control.FOCUS_NONE
-	treat_b.pressed.connect(func() -> void:
+	dlg_shop_btn = Button.new()
+	dlg_shop_btn.text = "治疗菜单"
+	dlg_shop_btn.custom_minimum_size = Vector2(110, 40)
+	dlg_shop_btn.add_theme_font_override("font", font)
+	dlg_shop_btn.add_theme_font_size_override("font_size", 17)
+	dlg_shop_btn.focus_mode = Control.FOCUS_NONE
+	dlg_shop_btn.pressed.connect(func() -> void:
+		var shop_id := str(TRIGGER_SHOP.get(dlg.current_trigger, ""))
 		close_dialogue()
-		open_shop("clinic"))
-	head.add_child(treat_b)
+		if shop_id != "":
+			open_shop(shop_id))
+	head.add_child(dlg_shop_btn)
 	var leave_b := Button.new()
 	leave_b.text = "离开"
 	leave_b.custom_minimum_size = Vector2(84, 40)
@@ -13513,22 +13751,34 @@ func build_dialogue_ui(root: Control) -> void:
 	dlg_choices_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	choice_scroll.add_child(dlg_choices_box)
 
-func open_clinic_dialogue() -> void:
+func open_dialogue(trigger: String) -> void:
 	if dlg == null:
 		return
-	var node_id: String = dlg.entry_node("npc:doctor")
+	var node_id: String = dlg.entry_node(trigger)
 	if node_id == "":
-		open_shop("clinic")
+		var fallback := str(TRIGGER_SHOP.get(trigger, ""))
+		if fallback != "":
+			open_shop(fallback)
 		return
 	pending_interact = ""
-	mark_shop_discovered("clinic", false)
-	dlg.mark_entry_shown("npc:doctor", node_id)
-	dlg.start(node_id)
+	pending_npc_trigger = ""
+	var shop_id := str(TRIGGER_SHOP.get(trigger, ""))
+	if shop_id != "":
+		mark_shop_discovered(shop_id, false)
+	complete_objectives(trigger) # 到达交谈地点, 日志目标完成
+	dlg.mark_entry_shown(trigger, node_id)
+	dlg.start(node_id, trigger)
 	dlg_open = true
 	dlg_panel.visible = true
+	if dlg_shop_btn:
+		dlg_shop_btn.visible = shop_id != ""
+		dlg_shop_btn.text = "治疗菜单" if trigger == "npc:doctor" else "交易/服务"
 	unlock_audio()
 	play_sfx("ui", -9.0, 1.0)
 	refresh_dialogue()
+
+func open_clinic_dialogue() -> void:
+	open_dialogue("npc:doctor")
 
 func close_dialogue() -> void:
 	dlg_open = false
@@ -13543,7 +13793,7 @@ func refresh_dialogue() -> void:
 	if dlg == null:
 		return
 	var node: Dictionary = dlg.current_node()
-	dlg_name.text = "夜诊所 NPC" if dlg_mask_text else str(node.get("character", "夜诊所"))
+	dlg_name.text = "对话人物" if dlg_mask_text else str(node.get("character", ""))
 	for ch in dlg_lines_box.get_children():
 		ch.queue_free()
 	# 历史可回滚: 已读段落全部在滚动区 (触屏拖动滚动), 当前节点段落高亮
@@ -13574,7 +13824,9 @@ func refresh_dialogue() -> void:
 		var c: Dictionary = row["choice"]
 		var b := Button.new()
 		b.text = ("［选项］" if dlg_mask_text else str(c.get("text", ""))) \
-			+ str(row["reason"])
+			+ str(row["reason"]) \
+			+ ("（前往%s）" % TRIGGER_PLACE.get(dlg.node_owner(str(row.get("cross", ""))), "") \
+				if str(row.get("cross", "")) != "" else "")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size = Vector2(644, 44)
 		b.add_theme_font_override("font", font)
@@ -13615,10 +13867,26 @@ func dialogue_choose(choice: Dictionary) -> void:
 		add_event("npc", "检定%s" % ("成功" if chk["success"] else "失败"),
 			"check", 1.0)
 	save_dirty = true
-	if str(res.get("to", "")) == "END" or dlg.current_id == "":
-		close_dialogue()
+	sync_story_objectives()
+	if str(res.get("cross", "")) != "":
+		# 跨地点: 生成日志目标, 玩家自己走过去续接 (禁传送/远程对话)
+		var trig := str(res["cross"])
+		add_objective("go:" + trig + ":" + str(res.get("to", "")),
+			"前往%s继续交谈" % TRIGGER_PLACE.get(trig, "目标地点"), trig)
+		dlg_open = false
+		if dlg_panel:
+			dlg_panel.visible = false
+		log_msg("已记录日志目标：前往%s" % TRIGGER_PLACE.get(trig, "目标地点"))
+	elif str(res.get("to", "")) == "END" or dlg.current_id == "":
+		dlg_open = false
+		if dlg_panel:
+			dlg_panel.visible = false
 	else:
 		refresh_dialogue()
+	if dlg_open_shop_after != "":
+		var sid := dlg_open_shop_after
+		dlg_open_shop_after = ""
+		open_shop(sid)
 	refresh_hud()
 
 ## P3-1 验收: 两种走向/条件失败/检定失败/拒绝重谈/付费治疗/读档连续/尸体looted
@@ -13743,6 +14011,274 @@ func dialogue_audit() -> void:
 	print("DIALOGUE_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" nodes=", dlg.node_count(), " connected=", dlg.connected_count(),
 		" read=", dlg.read_nodes.size(), " rel=", keep_rel)
+	get_tree().quit()
+
+
+## P3-2 验收: 跨三 NPC 差事三路线 (真实点击走位触发/交易/物品/关系/日志/读档)
+func _quest_reset() -> void:
+	reset_save()
+	dlg_open = false
+	if dlg_panel:
+		dlg_panel.visible = false
+	pending_interact = ""
+	pending_npc_trigger = ""
+	close_shop()
+	base_time_scale = 5.0
+	Engine.time_scale = 5.0
+	unlock_audio()
+	for i in range(1, entities.size()):
+		var e: Dictionary = entities[i]
+		e["parked"] = true
+		e["aggro"] = false
+		e["state"] = "idle"
+		(e["rig"] as Rig).visible = false
+	hero_e["hp"] = 999.0
+	hero_e["maxhp"] = 999.0
+	(hero_e["rig"] as Rig).position = Vector3(6.8, 0, -2.6)
+	cam_pan = Vector3.ZERO
+
+func _quest_walk_talk(world: Vector3) -> bool:
+	for attempt in range(3):
+		_v09_click_world(world, 1.2)
+		cam_pan = Vector3.ZERO
+		for _i in range(4000):
+			await get_tree().process_frame
+			if dlg_open:
+				return true
+			if not hero_e["has_dest"] and pending_interact == "" \
+					and pending_npc_trigger == "" and _i > 30:
+				break # 到达/停稳未开对话: 重点一次 (等同玩家再点)
+	print("QUEST_WALK_TIMEOUT dest=", world, " hero=",
+		(hero_e["rig"] as Rig).position, " state=", hero_e["state"],
+		" pending=", pending_interact, "/", pending_npc_trigger)
+	return false
+
+func _quest_ids() -> Array:
+	var ids: Array = []
+	for row in dlg.visible_choices(dlg.current_node()):
+		ids.append(str(row["choice"]["id"]))
+	return ids
+
+func quest_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	if dlg.connected_count() < 110:
+		fails.append("connected=%d" % dlg.connected_count())
+	# 未开放依赖禁用: 招募/护送选项不可选不模拟
+	dlg.start("bar_hub", "npc:bar")
+	for row in dlg.visible_choices(dlg.current_node()):
+		if str(row["choice"]["id"]) == "bar_hub.02" and row["enabled"]:
+			fails.append("recruit_enabled")
+	dlg.start("bar_board", "npc:bar")
+	for row in dlg.visible_choices(dlg.current_node()):
+		if str(row["choice"]["id"]) in ["bar_board.01", "bar_board.02"] \
+				and row["enabled"]:
+			fails.append("escort_salvage_enabled")
+	dlg.end_session()
+	dlg.pending_node = ""
+	dlg.pending_trigger = ""
+	# ---- 路线A: 诊所接差事 -> 修理取件 -> 诊所结算 -> 酒吧交付 ----
+	_quest_reset()
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("A_clinic_no_open")
+	if dlg.current_id != "clinic_hub":
+		fails.append("A_entry=" + dlg.current_id)
+	_dlg_pick("clinic_hub.02")
+	_dlg_pick("clinic_price.03")
+	_dlg_pick("clinic_errand.01")
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("A_parcel_missing")
+	if objectives.size() < 2:
+		fails.append("A_objectives=%d" % objectives.size())
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("A_clinic2_no_open")
+	_dlg_pick("clinic_hub.04")
+	var pos_before: Vector3 = (hero_e["rig"] as Rig).position
+	_dlg_pick("clinic_device.01") # 跨地点 -> 日志目标, 不传送
+	if dlg_open:
+		fails.append("A_cross_remote_dialogue")
+	if (hero_e["rig"] as Rig).position.distance_to(pos_before) > 0.01:
+		fails.append("A_cross_teleported")
+	var has_go := false
+	for ob in objectives:
+		if str(ob.get("trigger", "")) == "npc:repair":
+			has_go = true
+	if not has_go:
+		fails.append("A_cross_no_objective")
+	if not await _quest_walk_talk(Vector3(-1.78, 0, -6.16)):
+		fails.append("A_repair_no_open")
+	if dlg.current_id != "repair_hub":
+		fails.append("A_repair_node=" + dlg.current_id)
+	_dlg_pick("repair_hub.01")
+	_dlg_pick("repair_filter.01")
+	if int(dlg.quest_items.get("filter", 0)) != 1:
+		fails.append("A_filter_missing")
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("A_return_no_open")
+	if dlg.current_id != "clinic_return":
+		fails.append("A_return_node=" + dlg.current_id)
+	var money_a := money
+	_dlg_pick("clinic_return.01")
+	if money != money_a + 35 or int(dlg.quest_items.get("filter", 0)) != 0:
+		fails.append("A_settle money=%d" % money)
+	close_dialogue() # 结算后回 hub, 离开再前往酒吧
+	if not await _quest_walk_talk(Vector3(15.6, 0, -19.9)):
+		fails.append("A_bar_no_open")
+	if dlg.current_id != "ling_hub":
+		fails.append("A_ling_node=" + dlg.current_id)
+	_dlg_pick("ling_hub.01")
+	_dlg_pick("ling_medicine.01")
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 0:
+		fails.append("A_parcel_not_consumed")
+	if int(dlg.relationships.get("ling", 0)) != 2:
+		fails.append("A_rel_ling=%d" % int(dlg.relationships.get("ling", 0)))
+	if not dlg.flags.has("errand_done_logged"):
+		fails.append("A_errand_not_done")
+	for ob in objectives:
+		if str(ob.get("id", "")).begins_with("errand_"):
+			fails.append("A_objective_left")
+	if not ("街区差事" in quest_text()):
+		fails.append("A_quest_text")
+	# 不可重复刷: 再谈交付/结算选项消失, 钱不变
+	var money_a2 := money
+	if await _quest_walk_talk(Vector3(15.6, 0, -19.9)):
+		if "ling_hub.01" in _quest_ids():
+			fails.append("A_deliver_repeatable")
+		close_dialogue()
+	if await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		if dlg.current_id == "clinic_return":
+			fails.append("A_settle_repeatable")
+		close_dialogue()
+	if money != money_a2:
+		fails.append("A_money_refarmed")
+	# ---- 路线B: 拒绝后重谈 + 交付失败 + 先交付后取件 (顺序自由) ----
+	_quest_reset()
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("B_clinic_no_open")
+	_dlg_pick("clinic_hub.01")
+	_dlg_pick("clinic_notice.03")
+	_dlg_pick("clinic_refuse.01")
+	_dlg_pick("clinic_errand.02") # 拒绝差事
+	if dlg.flags.has("medicine_job"):
+		fails.append("B_refuse_granted")
+	_dlg_pick("clinic_hub.02")
+	_dlg_pick("clinic_price.03")
+	_dlg_pick("clinic_errand.01") # 重谈接下
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("B_parcel_missing")
+	if not await _quest_walk_talk(Vector3(15.6, 0, -19.9)):
+		fails.append("B_bar_no_open")
+	_dlg_pick("ling_hub.01")
+	_dlg_pick("ling_medicine.02")
+	_dlg_pick("ling_med_private.02") # 失败路径: 拒绝交付, 关系-2, 物品保留
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("B_fail_consumed_parcel")
+	if int(dlg.relationships.get("ling", 0)) != -2:
+		fails.append("B_fail_rel=%d" % int(dlg.relationships.get("ling", 0)))
+	if not await _quest_walk_talk(Vector3(15.6, 0, -19.9)):
+		fails.append("B_bar2_no_open")
+	_dlg_pick("ling_hub.01")
+	_dlg_pick("ling_medicine.01") # 改走正路交付
+	if not dlg.flags.has("medicine_delivered"):
+		fails.append("B_not_delivered")
+	if not await _quest_walk_talk(Vector3(-1.78, 0, -6.16)):
+		fails.append("B_repair_no_open")
+	_dlg_pick("repair_hub.01")
+	_dlg_pick("repair_filter.01")
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("B_return_no_open")
+	_dlg_pick("clinic_return.01")
+	close_dialogue()
+	if not dlg.flags.has("errand_done_logged") or money != 95:
+		fails.append("B_done money=%d" % money)
+	# ---- 路线C: 检定失败接差事 + 集市饮食交易 + 当铺交易 + 旅館住宿 + 读档续接 ----
+	_quest_reset()
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("C_clinic_no_open")
+	_dlg_pick("clinic_hub.01")
+	_dlg_pick("clinic_notice.01")
+	dlg.rng.seed = 7
+	var probe := RandomNumberGenerator.new()
+	probe.seed = 7
+	var guard := 0
+	while probe.randi_range(1, 12) + 1 >= 11 and guard < 50:
+		guard += 1
+	dlg.rng.seed = 7
+	for i in range(guard):
+		dlg.rng.randi_range(1, 12)
+	_dlg_pick("clinic_signature.01") # 检定失败进失败节点
+	if dlg.current_id != "clinic_d37_fail":
+		fails.append("C_check_fail=" + dlg.current_id)
+	_dlg_pick("clinic_d37_fail.01")
+	_dlg_pick("clinic_errand.01")
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("C_parcel_missing")
+	hunger = 40.0
+	if not await _quest_walk_talk(Vector3(1.99, 0, -5.87)):
+		fails.append("C_market_no_open")
+	if dlg.current_id != "market_hub":
+		fails.append("C_market_node=" + dlg.current_id)
+	_dlg_pick("market_hub.01")
+	_dlg_pick("market_meal.01") # 真实交易: -€12 饥饿恢复
+	if money != 48 or hunger <= 40.0:
+		fails.append("C_meal money=%d hunger=%d" % [money, int(hunger)])
+	if not await _quest_walk_talk(Vector3(-25.4, 0, -4.0)):
+		fails.append("C_pawn_no_open")
+	if dlg.current_id != "pawn_hub":
+		fails.append("C_pawn_node=" + dlg.current_id)
+	_dlg_pick("pawn_hub.01")
+	_dlg_pick("pawn_trade.01") # 对话交易动作打开当铺菜单
+	if shop_open_id != "pawn":
+		fails.append("C_trade_shop=" + shop_open_id)
+	var band_before := item_count("bandage")
+	for i in range(shop_rows.size()):
+		if str(shop_rows[i].get("kind", "")) == "buy" \
+				and str(shop_rows[i].get("item", "")) == "bandage":
+			shop_action(i)
+			break
+	if item_count("bandage") != band_before + 1:
+		fails.append("C_buy_bandage")
+	close_shop()
+	fatigue = 30.0
+	if not await _quest_walk_talk(Vector3(-25.4, 0, 2.5)):
+		fails.append("C_hotel_no_open")
+	if dlg.current_id != "hotel_hub":
+		fails.append("C_hotel_node=" + dlg.current_id)
+	_dlg_pick("hotel_hub.01")
+	var money_c := money
+	_dlg_pick("hotel_bed.01") # 住宿 €18 疲劳全恢复
+	if money != money_c - 18 or fatigue != 100.0:
+		fails.append("C_hotel money=%d fatigue=%d" % [money, int(fatigue)])
+	# 未结束节点读档续接: 进 policy 节点中途离开存档, 重进回旅館续原节点
+	if not await _quest_walk_talk(Vector3(-25.4, 0, 2.5)):
+		fails.append("C_hotel2_no_open")
+	_dlg_pick("hotel_hub.05")
+	if dlg.current_id != "hotel_policy":
+		fails.append("C_policy_node=" + dlg.current_id)
+	close_dialogue()
+	save_game()
+	var obj_n := objectives.size()
+	dlg = DialogueManager.new(self)
+	objectives = []
+	var keep: bool = quest_test
+	quest_test = false
+	load_save()
+	quest_test = keep
+	if dlg.pending_node != "hotel_policy":
+		fails.append("C_pending=" + dlg.pending_node)
+	if objectives.size() != obj_n:
+		fails.append("C_objectives_not_saved")
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("C_parcel_not_saved")
+	if not await _quest_walk_talk(Vector3(-25.4, 0, 2.5)):
+		fails.append("C_resume_no_open")
+	if dlg.current_id != "hotel_policy":
+		fails.append("C_resume_node=" + dlg.current_id)
+	close_dialogue()
+	print("QUEST_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" connected=", dlg.connected_count(), " money=", money,
+		" objectives=", objectives.size())
 	get_tree().quit()
 
 func _dlg_pick(choice_id: String) -> void:

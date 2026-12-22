@@ -1,7 +1,8 @@
 extends RefCounted
-## P3-1 非线性对话系统基础: 独立 DialogueManager。
+## P3-1/P3-2 非线性对话系统: 独立 DialogueManager。
 ## 加载 chapter_01 原始 JSON (manifest + dialogue/*.json, 269 节点全量加载),
-## 本轮只接夜诊所 NPC 入口 (clinic_* 子集可达), 其余节点加载但不接入口。
+## P3-2 接入诊所/集市/商铺/旅館/酒吧不依赖战斗招募护送的节点;
+## 跨地点选项不传送: 结束会话生成日志目标, 玩家走过去在目标 NPC 处续接。
 ## 文本不重写: lines/choices 原样呈现。条件/效果/检定按剧本 README 运行规则。
 ## 与 main.gd 接口: host 提供 dlg_money()/dlg_add_money()/dlg_can()/dlg_action()/
 ## dlg_bag_has()/dlg_log(); 本类只管节点/分支/状态机/事务幂等。
@@ -9,11 +10,27 @@ extends RefCounted
 const BASE := "res://narrative/chapter_01/"
 const FILES := ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
 	"06_factions", "07_exploration", "08_street_events", "09_resolution"]
-# 本轮已接入口可达子集: 夜诊所 NPC 对话节点 (其余节点不接入口, 选项禁用不泄露)
-const CONNECTED_PREFIX := "clinic_"
-# 可重复执行的白名单动作 (交易/治疗类, README: 显式可重做, 不做一次性幂等拦截)
+# P3-2 已接子集: 诊所/集市摊位/商铺/旅館/酒吧非战斗非招募节点。
+# 未接: 势力/探索/街头事件/结算/护送/招募/手推车战斗链 (选项禁用不泄露)
+const CONNECTED_PREFIXES := ["clinic_", "market_", "stall_", "pawn_", "repair_",
+	"weapon_", "hotel_", "bar_", "ling_", "musician_"]
+const CONNECTED_EXCLUDE := ["bar_recruit", "musician_recruit", "musician_join",
+	"escort_brief", "salvage_brief"]
+# 节点归属 NPC trigger (跨地点判定: 目标归属 != 当前会话 NPC 即跨地点)
+const OWNER_RULES := [
+	["clinic_", "npc:doctor"], ["market_", "npc:hong"],
+	["stall_bbq", "npc:bbq"], ["stall_drinks", "npc:drinks"],
+	["stall_grocery", "npc:grocery"], ["stall_trade", "npc:grocery"],
+	["stall_liquor", "npc:liquor"], ["stall_supply", "npc:supply"],
+	["pawn_", "npc:pawn"], ["repair_", "npc:repair"],
+	["weapon_", "npc:weapon"], ["hotel_", "npc:hotel"],
+	["ling_", "npc:ling"], ["musician_", "npc:musician"],
+	["bar_", "npc:bar"]]
+# 可重复执行的白名单动作 (交易/治疗/饮食类, README: 显式可重做)
 const REPEATABLE_ACTIONS := ["clinic_heal", "clinic_credit", "pay_clinic_debt",
-	"show_debt"]
+	"show_debt", "meal", "drink", "drink_alcohol", "bandage",
+	"trade_grocery", "trade_pawn", "trade_repair", "trade_weapon",
+	"hotel_sleep"]
 
 var host: Node = null # main.gd
 var nodes := {} # id -> node Dictionary (269)
@@ -30,8 +47,11 @@ var checked_choices := {} # choice.id -> {"rank":int,"result":bool} 检定记录
 var read_nodes := {} # node.id -> true
 var history: Array = [] # [{speaker,text}] 已读历史可回滚 (上限200)
 
-# ---- 会话状态 (不存档) ----
+# ---- 会话状态 ----
 var current_id := ""
+var current_trigger := "" # 当前会话 NPC trigger
+var pending_node := "" # 未结束/跨地点待续接节点 (进存档)
+var pending_trigger := "" # 待续接 NPC trigger (进存档)
 var last_check := {} # 最近一次检定 {skill,roll,rank,dc,success}
 
 func _init(p_host: Node) -> void:
@@ -71,12 +91,25 @@ func node_count() -> int:
 func connected_count() -> int:
 	var n := 0
 	for id in nodes.keys():
-		if str(id).begins_with(CONNECTED_PREFIX):
+		if node_connected(str(id)):
 			n += 1
 	return n
 
 func node_connected(id: String) -> bool:
-	return id == "END" or id.begins_with(CONNECTED_PREFIX)
+	if id == "END":
+		return true
+	if id in CONNECTED_EXCLUDE:
+		return false
+	for pre in CONNECTED_PREFIXES:
+		if id.begins_with(pre):
+			return true
+	return false
+
+func node_owner(id: String) -> String:
+	for rule in OWNER_RULES:
+		if id.begins_with(str(rule[0])):
+			return str(rule[1])
+	return ""
 
 # ---- 条件 ----
 func has_id(id: String) -> bool:
@@ -141,12 +174,20 @@ func visible_choices(node: Dictionary) -> Array:
 	for c in node.get("choices", []):
 		var st := choice_state(c)
 		if st["visible"]:
+			var to := str(c.get("to", "END"))
 			out.append({"choice": c, "enabled": st["enabled"],
-				"reason": st["reason"]})
+				"reason": st["reason"],
+				"cross": to if node_connected(to) and to != "END" \
+					and node_owner(to) != "" \
+					and node_owner(to) != current_trigger else ""})
 	return out
 
 # ---- 入口: 同 trigger 优先更具体(有条件)/一次性, 再通用 ----
 func entry_node(trigger: String) -> String:
+	# 续接未结束/跨地点节点: 在对应 NPC 处优先恢复原节点, 不重置
+	if pending_node != "" and pending_trigger == trigger \
+			and node_connected(pending_node) and nodes.has(pending_node):
+		return pending_node
 	var best := ""
 	var best_score := -1
 	for r in entry_rules:
@@ -179,9 +220,21 @@ func mark_entry_shown(trigger: String, node_id: String) -> void:
 			flags[str(r.get("once_flag", ""))] = true
 
 # ---- 会话 ----
-func start(node_id: String) -> Dictionary:
+func start(node_id: String, trigger := "") -> Dictionary:
 	current_id = node_id
+	current_trigger = trigger if trigger != "" else node_owner(node_id)
+	if pending_node == node_id:
+		pending_node = ""
+		pending_trigger = ""
 	return show_node(node_id)
+
+# 中途离开: 保存未结束节点, 回对应 NPC 续接
+func suspend() -> void:
+	if current_id != "" and node_connected(current_id):
+		pending_node = current_id
+		pending_trigger = current_trigger
+	current_id = ""
+	current_trigger = ""
 
 func show_node(node_id: String) -> Dictionary:
 	current_id = node_id
@@ -275,19 +328,34 @@ func choose(choice: Dictionary) -> Dictionary:
 	applied_choices[cid] = true
 	if to == "END":
 		current_id = ""
-	else:
-		show_node(to)
+		current_trigger = ""
+		pending_node = ""
+		pending_trigger = ""
+		return {"ok": true, "to": to, "check": {}}
+	var owner := node_owner(to)
+	if owner != "" and current_trigger != "" and owner != current_trigger:
+		# 跨地点: 不传送不远程对话。结束会话, 待续接节点存档,
+		# host 生成日志目标, 玩家自己走过去在目标 NPC 处续接。
+		pending_node = to
+		pending_trigger = owner
+		current_id = ""
+		current_trigger = ""
+		return {"ok": true, "to": to, "check": {}, "cross": owner}
+	show_node(to)
 	return {"ok": true, "to": to, "check": {}}
 
 func end_session() -> void:
-	current_id = ""
+	suspend()
 
 # ---- 存档 ----
 func save_state() -> Dictionary:
 	return {"flags": flags.keys(), "quest_items": quest_items,
 		"relationships": relationships, "skill_ranks": skill_ranks,
 		"applied": applied_choices.keys(), "checked": checked_choices,
-		"read": read_nodes.keys(), "history": history}
+		"read": read_nodes.keys(), "history": history,
+		"pending_node": current_id if current_id != "" else pending_node,
+		"pending_trigger": current_trigger if current_id != "" \
+			else pending_trigger}
 
 func load_state(d: Dictionary) -> void:
 	if d.is_empty():
@@ -308,3 +376,8 @@ func load_state(d: Dictionary) -> void:
 	for n in d.get("read", []):
 		read_nodes[str(n)] = true
 	history = (d.get("history", []) as Array).duplicate(true)
+	pending_node = str(d.get("pending_node", ""))
+	pending_trigger = str(d.get("pending_trigger", ""))
+	if not node_connected(pending_node):
+		pending_node = ""
+		pending_trigger = ""
