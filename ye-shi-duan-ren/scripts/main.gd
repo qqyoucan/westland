@@ -3483,6 +3483,17 @@ var pending_interact := ""
 
 var shop_rows: Array = [] # P2-4 交易行 {kind:buy/sell/service, item, cost, label}
 var shop_list_box: VBoxContainer
+# B轮 倒地/搜刮/街头补充
+var entity_seq := 0
+var street_next_t := 90.0 # 世界时间补充检查点(秒)
+var street_heat := 0.0 # 街区治安热度: 倒地事件累积, 随时间衰减
+var street_last_down_t := -9999.0
+var story_states := {} # story_id -> unconscious/critical/dead/fled/cleaned, 剧情敌人不复活
+var loot_panel: PanelContainer
+var loot_title: Label
+var loot_body: Label
+var loot_list_box: VBoxContainer
+var loot_open_target: Dictionary = {}
 
 func build_shop_menu(root: Control) -> void:
 	shop_menu = PanelContainer.new()
@@ -3531,6 +3542,220 @@ func build_shop_menu(root: Control) -> void:
 	close_b.focus_mode = Control.FOCUS_NONE
 	close_b.pressed.connect(func() -> void: close_shop())
 	vb.add_child(close_b)
+
+
+# ---------- B轮 搜刮栏: 实际随身财物逐件取走 ----------
+func build_loot_panel(root: Control) -> void:
+	loot_panel = PanelContainer.new()
+	loot_panel.anchor_left = 0.5; loot_panel.anchor_right = 0.5
+	loot_panel.anchor_top = 0.5; loot_panel.anchor_bottom = 0.5
+	loot_panel.position = Vector2(-310, -300)
+	loot_panel.size = Vector2(620, 600)
+	loot_panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.06, 0.08, 0.96)
+	sb.border_color = Color(0.98, 0.72, 0.40, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(20)
+	loot_panel.add_theme_stylebox_override("panel", sb)
+	root.add_child(loot_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	loot_panel.add_child(vb)
+	loot_title = Label.new()
+	loot_title.add_theme_font_override("font", font)
+	loot_title.add_theme_font_size_override("font_size", 30)
+	loot_title.add_theme_color_override("font_color", Color(0.98, 0.82, 0.55))
+	vb.add_child(loot_title)
+	loot_body = Label.new()
+	loot_body.add_theme_font_override("font", font)
+	loot_body.add_theme_font_size_override("font_size", 17)
+	loot_body.add_theme_color_override("font_color", Color(0.90, 0.92, 0.94))
+	loot_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(loot_body)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(576, 356)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+	loot_list_box = VBoxContainer.new()
+	loot_list_box.add_theme_constant_override("separation", 7)
+	loot_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(loot_list_box)
+	var all_b := Button.new()
+	all_b.text = "全部取走（已拥有唯一装备除外）"
+	all_b.custom_minimum_size = Vector2(576, 48)
+	all_b.add_theme_font_override("font", font)
+	all_b.add_theme_font_size_override("font_size", 20)
+	all_b.focus_mode = Control.FOCUS_NONE
+	all_b.pressed.connect(func() -> void: loot_take_all())
+	vb.add_child(all_b)
+	var close_b := Button.new()
+	close_b.text = "离开"
+	close_b.custom_minimum_size = Vector2(576, 48)
+	close_b.add_theme_font_override("font", font)
+	close_b.add_theme_font_size_override("font_size", 20)
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(func() -> void: close_loot_panel())
+	vb.add_child(close_b)
+
+func open_loot_panel(e: Dictionary) -> void:
+	if not is_downed(e):
+		return
+	loot_open_target = e
+	hero_e["state"] = "idle"
+	hero_e["loot_target"] = null
+	rebuild_loot_panel()
+	loot_panel.visible = true
+	unlock_audio()
+	play_sfx("gear_leather", -11.0, 1.0, (e["rig"] as Rig).position + Vector3(0, 0.6, 0))
+	refresh_hud()
+
+func close_loot_panel() -> void:
+	loot_open_target = {}
+	if loot_panel:
+		loot_panel.visible = false
+
+func rebuild_loot_panel() -> void:
+	if loot_panel == null or loot_open_target.is_empty():
+		return
+	var e := loot_open_target
+	var c: Dictionary = e.get("carry", {"money": 0, "items": {}})
+	loot_title.text = "搜刮 · %s（%s）" % [e["name"], down_label(e)]
+	var hint := "昏迷中搜刮每次取物有30%惊醒，醒后带伤撤退。" if str(e["down_state"]) == "unconscious" \
+		else ("重伤出血中，不久会死。" if str(e["down_state"]) == "critical" else "尸体保留数分钟，离开区域后清理。")
+	loot_body.text = "%s\n欧元 €%d · 负重 %.1f/%.0fkg%s" % [hint, money, bag_weight(), carry_cap(),
+		" · 超重减速" if bag_weight() > carry_cap() else ""]
+	for ch in loot_list_box.get_children():
+		ch.queue_free()
+	var rows: Array = []
+	if int(c.get("money", 0)) > 0:
+		rows.append(["money", "", "欧元 €%d" % int(c["money"]), false])
+	var ids: Array = (c.get("items", {}) as Dictionary).keys()
+	ids.sort()
+	for id in ids:
+		var n := int(c["items"][id])
+		if n <= 0 or not ITEM_DEFS.has(str(id)):
+			continue
+		var def := item_def(str(id))
+		var owned_unique: bool = is_unique_item(str(id)) and owns_item(str(id))
+		rows.append(["item", str(id), "%s ×%d [%s] 价值€%d · %.1fkg%s" % [
+			def["name"], n, ITEM_QUALITY_NAMES[int(def["quality"])],
+			int(def["value"]), float(def["weight"]) * n,
+			"（已拥有·不可重复获得）" if owned_unique else ""], owned_unique])
+	if rows.is_empty():
+		var lab := Label.new()
+		lab.text = "（身上已无财物）"
+		lab.add_theme_font_override("font", font)
+		lab.add_theme_font_size_override("font_size", 18)
+		lab.add_theme_color_override("font_color", Color(0.62, 0.70, 0.76))
+		loot_list_box.add_child(lab)
+	for row in rows:
+		var b := Button.new()
+		b.text = "取走 " + str(row[2])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(556, 46)
+		b.add_theme_font_override("font", font)
+		b.add_theme_font_size_override("font_size", 18)
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = bool(row[3])
+		var bs := StyleBoxFlat.new()
+		bs.bg_color = Color(0.08, 0.13, 0.15, 0.95)
+		bs.border_color = Color(0.98, 0.72, 0.40, 0.35)
+		bs.set_border_width_all(1)
+		bs.set_corner_radius_all(8)
+		b.add_theme_stylebox_override("normal", bs)
+		b.add_theme_stylebox_override("hover", bs)
+		b.add_theme_stylebox_override("pressed", bs)
+		b.add_theme_stylebox_override("disabled", bs)
+		if str(row[0]) == "item":
+			b.add_theme_color_override("font_color",
+				ITEM_QUALITY_COLORS[int(item_def(str(row[1]))["quality"])])
+		else:
+			b.add_theme_color_override("font_color", Color(0.98, 0.85, 0.50))
+		b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.54))
+		var kind := str(row[0])
+		var item_id := str(row[1])
+		b.pressed.connect(func() -> void: loot_take(kind, item_id))
+		loot_list_box.add_child(b)
+
+func _loot_after_take(e: Dictionary) -> bool:
+	# 返回 true=惊醒撤退(面板已关)
+	sync_looted(e)
+	save_dirty = true
+	refresh_hud()
+	if str(e.get("down_state", "")) == "unconscious" \
+			and rng.randf() < float(e.get("loot_wake_chance", 0.30)):
+		wake_enemy(e, "搜刮惊醒")
+		return true
+	if loot_open_target == e:
+		rebuild_loot_panel()
+	return false
+
+func loot_take(kind: String, item_id: String) -> void:
+	var e := loot_open_target
+	if e.is_empty() or not is_downed(e):
+		close_loot_panel()
+		return
+	var c: Dictionary = e.get("carry", {})
+	if kind == "money":
+		var gain := int(c.get("money", 0))
+		if gain <= 0:
+			return
+		c["money"] = 0
+		add_money(gain) # 收入一半抵医疗债务
+		spawn_float(hero_e, "+€%d" % gain, Color(0.98, 0.85, 0.5))
+		log_msg("搜刮取走欧元 €%d（来自「%s」）" % [gain, e["name"]])
+	else:
+		var items: Dictionary = c.get("items", {})
+		var n := int(items.get(item_id, 0))
+		if n <= 0 or not ITEM_DEFS.has(item_id):
+			return
+		if is_unique_item(item_id) and owns_item(item_id):
+			log_msg("%s已拥有，不能重复获得" % item_def(item_id)["name"])
+			return
+		items.erase(item_id)
+		c["items"] = items
+		add_item(item_id, n)
+		spawn_float(hero_e, str(item_def(item_id)["name"]),
+			ITEM_QUALITY_COLORS[int(item_def(item_id)["quality"])])
+		log_msg("搜刮取走%s ×%d（来自「%s」，负重 %.1fkg）" % [
+			item_def(item_id)["name"], n, e["name"], bag_weight()])
+	e["carry"] = c
+	play_sfx("gear_leather", -11.0, 1.0)
+	_loot_after_take(e)
+	check_quests()
+
+func loot_take_all() -> void:
+	var e := loot_open_target
+	if e.is_empty() or not is_downed(e):
+		close_loot_panel()
+		return
+	var c: Dictionary = e.get("carry", {})
+	var gain := int(c.get("money", 0))
+	if gain > 0:
+		c["money"] = 0
+		add_money(gain)
+	var items: Dictionary = (c.get("items", {}) as Dictionary).duplicate()
+	var taken: Array = []
+	for id in items.keys():
+		var n := int(items[id])
+		if n <= 0 or not ITEM_DEFS.has(str(id)):
+			continue
+		if is_unique_item(str(id)) and owns_item(str(id)):
+			continue # 唯一武器装备不重复获得, 留在身上
+		add_item(str(id), n)
+		taken.append("%s×%d" % [item_def(str(id))["name"], n])
+		items.erase(id)
+	c["items"] = items
+	e["carry"] = c
+	if gain > 0 or not taken.is_empty():
+		log_msg("搜刮取走欧元 €%d%s（来自「%s」，负重 %.1fkg）" % [
+			gain, ("、" + "、".join(taken)) if not taken.is_empty() else "", e["name"], bag_weight()])
+		spawn_float(hero_e, "+€%d" % gain if gain > 0 else "搜刮", Color(0.98, 0.85, 0.5))
+	play_sfx("gear_leather", -11.0, 1.0)
+	_loot_after_take(e)
+	check_quests()
 
 ## P2-4 商铺货架: 武器/防具/义体/消耗品标价上架, 与背包同一数据
 func shop_stock(id: String) -> Array:
@@ -4061,6 +4286,11 @@ func build_actors() -> void:
 		ae["team"] = 0
 		(ae["label"] as Label3D).modulate = Color(0.45, 0.98, 0.92)
 		(ae["bar"] as Label3D).modulate = Color(0.35, 0.92, 0.72)
+	entities[1]["street"] = true # B轮 普通街头敌人(可按世界时间补充新人)
+	entities[2]["street"] = true
+	foe3["story_id"] = "test_foe3" # 剧情/编成敌人标记: 不参与街头补充, 状态持久
+	for ae2 in [ally1, ally2]:
+		ae2["carry"] = {"money": 0, "items": {}}
 	for pe in [ally1, ally2, foe3]:
 		pe["parked"] = true
 		(pe["rig"] as Rig).visible = false
@@ -4169,6 +4399,7 @@ func spawn_wander_npc(pos: Vector3, kind: String, cloth: Color, accent: Color) -
 
 func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
 		cfg: Dictionary, weapon_kind: String, hp: float) -> Dictionary:
+	entity_seq += 1
 	var p := pose_guard(kind)
 	var rig := make_actor(pos, rot_y, cfg, p, weapon_kind)
 	var e := {
@@ -4176,6 +4407,10 @@ func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
 		"hp": hp, "maxhp": hp, "state": "idle", "dest": pos, "has_dest": false,
 		"phase": 0.0, "speed": 0.0, "act": {}, "cool": rng.randf_range(0.4, 1.0),
 		"bleed": false, "dead": false, "looted": false, "aggro": false,
+		"uid": entity_seq, "down_state": "", "down_t": 0.0, "wake_t": 0.0,
+		"critical_t": 0.0, "corpse_t": 0.0, "bleed_down_t": 0.0,
+		"street": false, "story_id": "", "carry": {"money": 0, "items": {}},
+		"counted_down": false, "flee_dest": Vector3.ZERO, "loot_wake_chance": 0.30,
 		"team": 0 if kind == "hero" else 1, "parked": false, "target": null,
 		"pose": p, "home": pos, "flash": 0.0,
 		"strafe": -1.0 if kind == "spear" else 1.0, "strafe_t": rng.randf_range(0.4, 1.2),
@@ -4217,6 +4452,8 @@ func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
 	bar.no_depth_test = true
 	add_child(bar)
 	e["bar"] = bar
+	if int(e.get("team", 1)) == 1:
+		e["carry"] = make_carry(kind, int(e["uid"]))
 	entities.append(e)
 	if kind == "hero":
 		hero_e = e
@@ -4331,6 +4568,7 @@ func _ready() -> void:
 	quest_test = "--questtest" in args
 	growth_test = "--growthtest" in args
 	trade_test = "--tradetest" in args
+	loot_test = "--loottest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	for a4 in args:
 		if a4.begins_with("--") and a4.ends_with("test"):
@@ -4653,6 +4891,46 @@ func _ready() -> void:
 				sync_story_objectives()
 				seed_hud_demo_events()
 				open_menu("quest")
+			"loot_panel", "loot_states", "loot_wake":
+				seed_rpg_demo()
+				medical_debt = 0
+				var claw_s: Dictionary = entities[1]
+				var spear_s: Dictionary = entities[2]
+				(hero_e["rig"] as Rig).position = Vector3(0.2, 0, 1.6)
+				cam_target = Vector3(0.4, 0.6, 0.4)
+				(claw_s["rig"] as Rig).position = Vector3(-1.1, 0, 0.2)
+				claw_s["hp"] = 0.0
+				claw_s["dead"] = true
+				claw_s["state"] = "dead"
+				claw_s["down_state"] = "unconscious"
+				claw_s["wake_t"] = 9999.0 # 截图摆位不立刻苏醒
+				claw_s["bleed"] = false
+				claw_s["carry"] = {"money": 34, "items": {"part": 3, "w_daggers": 1, "bandage": 1, "food_cake": 1}}
+				sync_looted(claw_s)
+				start_death(claw_s, (hero_e["rig"] as Rig).position, {"move": "面"})
+				update_death(claw_s, 10.0)
+				(spear_s["rig"] as Rig).position = Vector3(1.9, 0, -0.4)
+				spear_s["hp"] = 0.0
+				spear_s["dead"] = true
+				spear_s["state"] = "dead"
+				spear_s["down_state"] = "dead"
+				spear_s["bleed"] = false
+				start_death(spear_s, (hero_e["rig"] as Rig).position, {"move": "突刺", "heavy": true})
+				update_death(spear_s, 10.0)
+				update_down(claw_s, 0.01)
+				update_down(spear_s, 0.01)
+				if hud_shot == "loot_panel":
+					open_loot_panel(claw_s)
+				elif hud_shot == "loot_wake":
+					claw_s["loot_wake_chance"] = 0.0
+					wake_enemy(claw_s, "自然苏醒")
+					(claw_s["rig"] as Rig).position = Vector3(-3.4, 0, 2.6)
+					claw_s["flee_dest"] = EXIT_POINTS[0]
+					claw_s["home"] = EXIT_POINTS[0]
+					for i in 14:
+						update_entity(claw_s, 0.05)
+					spawn_float(claw_s, "苏醒撤退", Color(0.98, 0.82, 0.45))
+					cam_target = Vector3(-1.4, 0.6, 1.2)
 			"growth_skills", "growth_char", "growth_event":
 				seed_rpg_demo()
 				weapon_skill = {"single": 18.4, "katana": 7.2, "daggers": 3.0}
@@ -4693,6 +4971,8 @@ func _ready() -> void:
 		growth_audit()
 	if trade_test:
 		trade_audit()
+	if loot_test:
+		loot_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -6796,6 +7076,7 @@ func collide(pos: Vector3) -> Vector3:
 func cmd_move(dest: Vector3) -> void:
 	if hero_e["dead"]:
 		return
+	close_loot_panel()
 	if shop_open_id != "":
 		close_shop()
 	interrupt_bandage("移动")
@@ -6821,6 +7102,8 @@ func cmd_attack(e: Dictionary) -> void:
 	hero_e["loot_target"] = null
 	hero_e["has_dest"] = false
 	hero_e["state"] = "combat"
+	if str(e.get("state", "")) == "flee":
+		e["state"] = "combat" # 追打撤退者: 重新交战
 	hero_e["act"] = {} # 中断当前招式前摇, 立即转向新目标接近出招
 	hero_e["cool"] = minf(float(hero_e["cool"]), 0.30)
 	e["aggro"] = true
@@ -6831,6 +7114,8 @@ func cmd_attack(e: Dictionary) -> void:
 
 
 func cmd_loot(e: Dictionary) -> void:
+	if e.is_empty() or not bool(e.get("dead", false)) or str(e.get("down_state", "")) == "":
+		return
 	interrupt_bandage("搜刮")
 	auto_suppress_t = 2.5
 	hero_e["loot_target"] = e
@@ -7365,6 +7650,249 @@ func death_audit() -> void:
 		"PASS" if gate_ok and not hero_e["dead"] and total < 1.35 else "FAIL"])
 	print("DEATH_TEST_DONE ", " | ".join(log))
 
+
+# ---------- B轮 倒地/搜刮/尸体持久化/街头补充 ----------
+# 规则: 普通倒地多为昏迷(35-55s苏醒撤退, 生命18%); 过量伤害>=25%上限
+# (重击>=15%)直接死亡; 中等过量>=12%或出血倒地=重伤(不自醒, 出血30s
+# 恶化死亡/无出血75s恶化); 昏迷中出血12s转重伤。尸体至少保留300s,
+# 之后玩家离开30m外才清理(900s硬上限)。街头补充: 每90s检查, 活跃上限2,
+# 倒地后至少45s, 治安热度高时150s且上限1; 从离玩家>=25m街口走入。
+const DOWN_WAKE_MIN := 35.0
+const DOWN_WAKE_MAX := 55.0
+const CORPSE_KEEP_T := 300.0
+const CORPSE_HARD_T := 900.0
+const STREET_CAP := 2
+const STREET_CHECK_T := 90.0
+const STREET_MIN_GAP := 45.0
+
+func make_carry(kind: String, uid: int) -> Dictionary:
+	# 实际随身财物: 生成一次后随实体/存档走, 不在搜刮时随机重掷
+	var r := RandomNumberGenerator.new()
+	r.seed = 20261222 + uid * 7919 + (17 if kind == "spear" else 3)
+	var items := {}
+	if kind == "spear":
+		items["part"] = r.randi_range(2, 4)
+		items["w_spear"] = 1
+		items["head_mask"] = 1
+		if r.randf() < 0.35: items["bandage"] = 1
+		if r.randf() < 0.20: items["legs_cyber"] = 1
+		return {"money": r.randi_range(28, 64), "items": items}
+	items["part"] = r.randi_range(1, 3)
+	items["w_daggers"] = 1
+	if r.randf() < 0.40: items["bandage"] = 1
+	if r.randf() < 0.25: items["food_cake"] = 1
+	var roll := r.randf()
+	if roll < 0.22: items["body_vest"] = 1
+	elif roll < 0.40: items["off_buckler"] = 1
+	return {"money": r.randi_range(16, 42), "items": items}
+
+func down_label(e: Dictionary) -> String:
+	match str(e.get("down_state", "")):
+		"unconscious": return "昏迷"
+		"critical": return "重伤"
+		"dead": return "死亡"
+	return ""
+
+func is_downed(e: Dictionary) -> bool:
+	return not e.is_empty() and e["kind"] != "hero" and bool(e.get("dead", false)) \
+		and str(e.get("down_state", "")) != ""
+
+func carry_empty(e: Dictionary) -> bool:
+	var c: Dictionary = e.get("carry", {})
+	if int(c.get("money", 0)) > 0:
+		return false
+	for id in (c.get("items", {}) as Dictionary).keys():
+		if int(c["items"][id]) > 0:
+			return false
+	return true
+
+func sync_looted(e: Dictionary) -> void:
+	e["looted"] = carry_empty(e)
+
+func record_story_state(e: Dictionary) -> void:
+	var sid := str(e.get("story_id", ""))
+	if sid != "":
+		story_states[sid] = str(e.get("down_state", "")) if is_downed(e) else str(e.get("state", ""))
+		save_dirty = true
+
+func classify_down(e: Dictionary, overkill: float, hit_info: Dictionary) -> String:
+	if str(hit_info.get("move", "")) == "出血":
+		return "critical"
+	var maxhp := float(e["maxhp"])
+	var heavy: bool = bool(hit_info.get("heavy", false)) or str(hit_info.get("weapon", "")) == "great"
+	if overkill >= maxhp * 0.25 or (heavy and overkill >= maxhp * 0.15):
+		return "dead"
+	if overkill >= maxhp * 0.12 or (bool(e.get("bleed", false)) and rng.randf() < 0.35):
+		return "critical"
+	return "unconscious"
+
+func transition_to_dead(e: Dictionary, reason: String) -> void:
+	if str(e.get("down_state", "")) == "dead":
+		return
+	e["down_state"] = "dead"
+	e["corpse_t"] = 0.0
+	e["bleed"] = false
+	e["aggro"] = false
+	e["target"] = null
+	record_story_state(e)
+	log_msg("「%s」确认死亡（%s），尸体将保留数分钟" % [e["name"], reason])
+	spawn_float(e, "死亡", Color(0.95, 0.45, 0.40))
+	if loot_open_target == e:
+		rebuild_loot_panel()
+	save_dirty = true
+
+func wake_enemy(e: Dictionary, reason: String) -> void:
+	if not is_downed(e) or str(e.get("down_state", "")) != "unconscious":
+		return
+	var rig: Rig = e["rig"]
+	if loot_open_target == e:
+		close_loot_panel()
+	e["dead"] = false
+	e["down_state"] = ""
+	e["death"] = {}
+	e["hp"] = maxf(12.0, float(e["maxhp"]) * 0.18) # 苏醒保留伤势, 不满血
+	e["bleed"] = false
+	e["aggro"] = false
+	e["target"] = null
+	e["act"] = {}
+	e["vel"] = Vector3.ZERO
+	e["knock_vel"] = Vector3.ZERO
+	e["state"] = "flee"
+	var best: Vector3 = EXIT_POINTS[0]
+	var best_d := 1e9
+	for ex in EXIT_POINTS:
+		var d := rig.position.distance_to(ex)
+		if d < best_d:
+			best_d = d
+			best = ex
+	e["flee_dest"] = best
+	e["home"] = best
+	rig.position.y = 0.0
+	rig.rotation = Vector3(0, rig.rotation.y, 0)
+	(e["label"] as Label3D).text = str(e["name"])
+	(e["label"] as Label3D).modulate = Color(1.0, 0.42, 0.38)
+	apply_pose(e, pose_guard(e["kind"]))
+	record_story_state(e)
+	log_msg("「%s」苏醒撤退（%s），带伤逃向街口" % [e["name"], reason])
+	spawn_float(e, "苏醒撤退", Color(0.98, 0.82, 0.45))
+	save_dirty = true
+
+func cleanup_body(e: Dictionary) -> void:
+	if loot_open_target == e:
+		close_loot_panel()
+	e["parked"] = true
+	e["state"] = "cleaned"
+	(e["rig"] as Rig).visible = false
+	(e["label"] as Label3D).visible = false
+	(e["bar"] as Label3D).visible = false
+	if str(e.get("story_id", "")) != "":
+		story_states[str(e["story_id"])] = "cleaned"
+	log_msg("街区清理了「%s」的尸体" % e["name"])
+	save_dirty = true
+
+func update_down(e: Dictionary, delta: float) -> void:
+	var rig: Rig = e["rig"]
+	var lab: Label3D = e["label"]
+	lab.visible = true
+	lab.text = "%s · %s" % [e["name"], down_label(e)]
+	lab.modulate = Color(0.98, 0.82, 0.45) if str(e["down_state"]) == "unconscious" \
+		else (Color(0.98, 0.55, 0.35) if str(e["down_state"]) == "critical" else Color(0.62, 0.66, 0.70))
+	(e["bar"] as Label3D).visible = false
+	var done := update_death(e, delta)
+	if not done:
+		return
+	e["down_t"] = float(e.get("down_t", 0.0)) + delta
+	# 呼吸微动区分: 昏迷可见/重伤微弱/死亡静止 (姿势仍瘫软终态)
+	var final_y := float((e.get("death", {}) as Dictionary).get("final_y", 0.17))
+	match str(e["down_state"]):
+		"unconscious":
+			rig.position.y = final_y + sin(game_t * 2.2 + float(e["phase"])) * 0.008
+			if bool(e.get("bleed", false)):
+				e["bleed_down_t"] = float(e.get("bleed_down_t", 0.0)) + delta
+				if float(e["bleed_down_t"]) >= 12.0:
+					e["down_state"] = "critical"
+					e["critical_t"] = 30.0
+					record_story_state(e)
+					log_msg("「%s」昏迷中出血恶化，转为重伤" % e["name"])
+					if loot_open_target == e: rebuild_loot_panel()
+					return
+			e["wake_t"] = float(e.get("wake_t", DOWN_WAKE_MIN)) - delta
+			if float(e["wake_t"]) <= 0.0:
+				wake_enemy(e, "自然苏醒")
+		"critical":
+			rig.position.y = final_y + sin(game_t * 1.1 + float(e["phase"])) * 0.003
+			e["critical_t"] = float(e.get("critical_t", 30.0)) - delta * (1.0 if bool(e.get("bleed", false)) else 0.4)
+			if float(e["critical_t"]) <= 0.0:
+				transition_to_dead(e, "重伤出血恶化" if bool(e.get("bleed", false)) else "重伤恶化")
+		"dead":
+			rig.position.y = final_y
+			e["corpse_t"] = float(e.get("corpse_t", 0.0)) + delta
+			var hero_d := rig.position.distance_to((hero_e["rig"] as Rig).position) if not hero_e.is_empty() else 999.0
+			if float(e["corpse_t"]) >= CORPSE_HARD_T \
+					or (float(e["corpse_t"]) >= CORPSE_KEEP_T and hero_d > 30.0):
+				cleanup_body(e)
+
+func active_street_enemies() -> int:
+	var n := 0
+	for e in entities:
+		if bool(e.get("street", false)) and not e.get("parked", false) \
+				and not bool(e.get("dead", false)) and str(e.get("state", "")) != "flee":
+			n += 1
+	return n
+
+func enemy_cfg(kind: String) -> Dictionary:
+	if kind == "spear":
+		return {"armor": Color("#55636f"), "edge": Color("#8494a2"), "cloth": Color("#333a42"),
+			"dark": Color("#23282e"), "accent": Color("#59c8e6"), "bulk": 1.15,
+			"skin": Color("#c89878"), "hair": Color("#1c1a20"), "style": "security",
+			"muscle": 1.12, "pauldron": 0.17, "pouch": true}
+	return {"armor": Color("#6e5244"), "edge": Color("#e03a44"), "cloth": Color("#453a32"),
+		"dark": Color("#2e2620"), "accent": Color("#c8543c"), "bulk": 1.09,
+		"skin": Color("#b57e56"), "hair": Color("#241a14"), "style": "claw",
+		"muscle": 1.22, "pouch": true}
+
+func spawn_street_enemy() -> Dictionary:
+	# 普通街头补充: 新人从远街口走入, 不复活尸体/剧情敌人, 不刷在玩家眼前
+	var hero_pos: Vector3 = (hero_e["rig"] as Rig).position
+	var exit_pos := Vector3.ZERO
+	var best_d := -1.0
+	for ex in EXIT_POINTS:
+		var d := hero_pos.distance_to(ex)
+		if d > best_d:
+			best_d = d
+			exit_pos = ex
+	if best_d < 25.0:
+		return {}
+	var kind := "spear" if street_heat >= 2.0 and rng.randf() < 0.65 else ("claw" if rng.randf() < 0.62 else "spear")
+	var cfg := enemy_cfg(kind)
+	var ename := "长矛安保" if kind == "spear" else "爪刃混混"
+	var hp := 230.0 if kind == "spear" else 180.0
+	var home := Vector3(-4.2, 0, 3.2) if kind == "claw" else Vector3(4.8, 0, 2.8)
+	var e := spawn_entity(kind, ename, exit_pos, PI / 2.0, cfg, kind, hp)
+	e["street"] = true
+	e["home"] = home
+	e["state"] = "enter"
+	apply_pose(e, pose_guard(kind))
+	log_msg("街口又有动静：「%s」走进街区" % ename)
+	save_dirty = true
+	return e
+
+func update_street_replenish(delta: float) -> void:
+	street_heat = maxf(0.0, street_heat - delta / 180.0) # 热度约3分钟衰减1点
+	if is_test_run():
+		return
+	if game_t < street_next_t:
+		return
+	var cap := 1 if street_heat >= 2.0 else STREET_CAP
+	var interval := 150.0 if street_heat >= 2.0 else STREET_CHECK_T
+	street_next_t = game_t + interval
+	if active_street_enemies() >= cap:
+		return
+	if game_t - street_last_down_t < STREET_MIN_GAP:
+		street_next_t = street_last_down_t + STREET_MIN_GAP
+		return
+	spawn_street_enemy()
+
 func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hit_info: Dictionary = {}) -> void:
 	if e["dead"]:
 		return
@@ -7374,26 +7902,58 @@ func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hi
 	e["act"] = {}
 	e["vel"] = Vector3.ZERO
 	e["knock_vel"] = Vector3.ZERO
-	e["respawn_t"] = 5.0 # 测试阶段: 5秒后街口刷新 (尸体上限=敌人数, 复用清理)
 	if e["kind"] == "hero":
+		e["down_state"] = "dead"
 		hero_respawn_t = 0.30 # 倒地动画(.78s)后才开始重生计时+黑闪, 总约1.1s
 		if bandage_ring:
 			bandage_ring.visible = false
 			bandage_lab.visible = false
+	else:
+		# B轮: 取消5秒消失刷新; 按过量伤害/出血区分昏迷/重伤/死亡
+		var ds := classify_down(e, float(hit_info.get("overkill", 0.0)), hit_info)
+		e["down_state"] = ds
+		e["down_t"] = 0.0
+		e["corpse_t"] = 0.0
+		e["bleed_down_t"] = 0.0
+		e["wake_t"] = rng.randf_range(DOWN_WAKE_MIN, DOWN_WAKE_MAX)
+		e["critical_t"] = 30.0 if bool(e.get("bleed", false)) or str(hit_info.get("move", "")) == "出血" else 75.0
+		if ds == "critical":
+			e["bleed"] = true
+		if ds == "dead":
+			e["bleed"] = false
+		e["aggro"] = false
+		e["target"] = null
+		sync_looted(e)
+		record_story_state(e)
+		street_heat = minf(4.0, street_heat + 1.0)
+		street_last_down_t = game_t
+		if bool(e.get("street", false)):
+			street_next_t = maxf(street_next_t, game_t + STREET_MIN_GAP)
 	if e["kind"] != "hero" and int(e.get("team", 1)) == 1 \
-			and not attacker.is_empty() and int(attacker.get("team", 0)) == 0:
+			and not attacker.is_empty() and int(attacker.get("team", 0)) == 0 \
+			and not bool(e.get("counted_down", false)):
+		e["counted_down"] = true # 同一敌人苏醒再倒不重复刷击倒经验/任务
 		kills_total += 1
 		gain_exp(4) # A轮: 击倒只给等级经验, 不给武器熟练度
 		check_quests()
-	start_death(e, from_pos, hit_info) # 按最后一击方向倒地动画, 不瞬发平躺(Hao)
-	log_msg("「%s」倒下了，点尸体搜刮（稍后街口刷新）" % e["name"] if e["kind"] != "hero" else "你倒在了夜市街上…")
-	if not attacker.is_empty():
+	start_death(e, from_pos, hit_info) # 按最后一击方向瘫软倒地, 不瞬发平躺(Hao)
+	if e["kind"] == "hero":
+		log_msg("你倒在了夜市街上…")
+	elif str(e["down_state"]) == "unconscious":
+		log_msg("「%s」昏迷倒地，点他搜刮（可能苏醒撤退）" % e["name"])
+	elif str(e["down_state"]) == "critical":
+		log_msg("「%s」重伤倒地，出血不止会死，点他搜刮" % e["name"])
+	else:
+		log_msg("「%s」确认死亡，点尸体搜刮（尸体保留数分钟）" % e["name"])
+	if not attacker.is_empty() and e["kind"] == "hero":
 		auto_engage(e, attacker, "受击")
+	save_dirty = true
 
 func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attacker: Dictionary = {}, hit_info: Dictionary = {}) -> void:
 	if e["dead"]:
 		return
-	e["hp"] = maxf(0.0, float(e["hp"]) - dmg)
+	var raw_hp := float(e["hp"]) - dmg
+	e["hp"] = maxf(0.0, raw_hp)
 	e["flash"] = 0.18
 	e["aggro"] = true
 	spawn_float(e, "-%d" % int(round(dmg)), Color(1.0, 0.55, 0.48))
@@ -7414,7 +7974,10 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 		if rng.randf() < 0.4:
 			e["bleed"] = true
 	if float(e["hp"]) <= 0.0:
-		kill_entity(e, from_pos, attacker, hit_info)
+		var hi := hit_info.duplicate()
+		hi["overkill"] = maxf(0.0, -raw_hp)
+		if not hi.has("dmg"): hi["dmg"] = dmg
+		kill_entity(e, from_pos, attacker, hi)
 	else:
 		var cur: Dictionary = e["act"]
 		if cur.get("type", "") == "attack":
@@ -7571,6 +8134,7 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 		parry_p += float(WEAPON_STATS[hero_weapon]["parry"])
 		dodge_p = float(WEAPON_STATS[hero_weapon]["dodge"])
 		parry_p += [-0.12, 0.0, 0.12][hero_prof]
+		parry_p += float(mastery_bonus()["parry"]) # 50-100招架微增
 		block_p += [-0.10, 0.0, 0.10][hero_prof]
 		dodge_p += [-0.06, 0.0, 0.06][hero_prof]
 	else:
@@ -7780,7 +8344,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 	bar.position = rig.position + Vector3(0, 2.08, 0)
 	var frac := clampf(float(e["hp"]) / float(e["maxhp"]), 0, 1)
 	bar.text = "█".repeat(int(round(frac * 8.0))) + "░".repeat(8 - int(round(frac * 8.0)))
-	lab.visible = not e["dead"] and e["kind"] != "hero"
+	lab.visible = e["kind"] != "hero" and (not e["dead"] or is_downed(e))
 	bar.visible = not e["dead"] and (e["kind"] == "hero" or e["aggro"])
 	if e["dead"]:
 		var death_done := update_death(e, delta) # 倒地动画期间不可再被打/不挡路(dead已置位)
@@ -7792,11 +8356,8 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				if hero_respawn_t <= 0.0:
 					respawn_hero()
 			return
-		# 测试阶段刷新: 倒下5秒后街口走入复活 (尸体复用清理, 上限=敌人数)
 		if e["kind"] != "hero":
-			e["respawn_t"] = float(e.get("respawn_t", 5.0)) - delta
-			if float(e["respawn_t"]) <= 0.0:
-				respawn_enemy(e)
+			update_down(e, delta) # B轮 昏迷苏醒/重伤恶化/尸体保留清理, 不再5秒刷新
 		return
 	if e["bleed"]:
 		# P2收尾 出血可致命: 主角1.6/秒, 敌人1.4/秒, 降到0即倒地(包扎/诊所止血可救)
@@ -8001,7 +8562,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 					moving = combat_step(e, foe2, delta)
 			"loot":
 				var corpse: Dictionary = e.get("loot_target", {})
-				if corpse.is_empty() or corpse["looted"] or not corpse["dead"]:
+				if corpse.is_empty() or not is_downed(corpse) or corpse.get("parked", false):
 					e["state"] = "idle"
 				else:
 					var cp: Vector3 = (corpse["rig"] as Rig).position
@@ -8009,28 +8570,34 @@ func update_entity(e: Dictionary, delta: float) -> void:
 						moving = walk_toward(e, cp, delta, 2.85 * (0.5 + 0.5 * float(WEAPON_STATS[hero_weapon]["speed"])) * move_speed_mult())
 						run = false
 					else:
-						corpse["looted"] = true
-						var gain_parts := rng.randi_range(1, 3)
-						add_item("part", gain_parts) # P2-4 搜刮入背包
-						var gain := rng.randi_range(25, 60)
-						add_money(gain) # 收入一半抵医疗债务
-						play_sfx("gear_leather", -11.0, 1.0, cp + Vector3(0, 0.6, 0))
-						spawn_float(e, "+€%d" % gain, Color(0.98, 0.85, 0.5))
-						log_msg("搜刮：零件+%d，欧元+%d" % [gain_parts, gain])
-						for drop_id in loot_drop_for(corpse):
-							add_item(drop_id, 1, true)
-							spawn_float(e, str(item_def(drop_id)["name"]),
-								ITEM_QUALITY_COLORS[int(item_def(drop_id)["quality"])])
-						check_quests()
 						e["state"] = "idle"
+						open_loot_panel(corpse) # B轮 点击倒地者走近打开搜刮栏逐件取
 	else:
+		# B轮 苏醒撤退: 带伤逃向最近街口, 到达后离开街区(不消失在原地)
+		if str(e.get("state", "")) == "flee" and not bool(e.get("aggro", false)):
+			var fd: Vector3 = e.get("flee_dest", EXIT_POINTS[0])
+			if rig.position.distance_to(fd) <= 1.2:
+				e["parked"] = true
+				e["state"] = "gone"
+				rig.visible = false
+				(e["label"] as Label3D).visible = false
+				(e["bar"] as Label3D).visible = false
+				if str(e.get("story_id", "")) != "":
+					story_states[str(e["story_id"])] = "fled"
+				log_msg("「%s」撤出街区" % e["name"])
+				save_dirty = true
+				return
+			moving = walk_toward(e, fd, delta, 3.6)
+			run = true
 		# v0.10 队伍AI: 选最近敌对目标; 队友跟随主角/集火主角目标, 敌人仇恨追击
 		var hero_pos: Vector3 = (hero_e["rig"] as Rig).position
 		var my_team := int(e.get("team", 1))
 		if my_team == 1 and hero_pos.x > 6.5 and hero_pos.x < 10.5 and hero_pos.z > -3.0 and hero_pos.z < 3.0:
 			e["aggro"] = false # 诊所门口安全区
 		var foe: Dictionary = e.get("target", {}) if e.get("target", null) != null else {}
-		if foe.is_empty() or foe["dead"] or foe.get("parked", false) or int(foe.get("team", 1)) == my_team:
+		if str(e.get("state", "")) == "flee" and not bool(e.get("aggro", false)):
+			foe = {} # 撤退中不选目标(被玩家点攻设aggro后才重新交战)
+		elif foe.is_empty() or foe["dead"] or foe.get("parked", false) or int(foe.get("team", 1)) == my_team:
 			# 目标倒下/失效: 锁定身边最近敌对(14m内)继续战斗, 无则清仇恨待机
 			var had_target := not foe.is_empty()
 			foe = nearest_hostile(e)
@@ -8077,7 +8644,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				else:
 					face_toward(e, hero_pos + Vector3(-4, 0, 0), delta, 5.0)
 					apply_pose(e, blend_pose(e["pose"], pose_daily(e["kind"]), clampf(delta * 4.0, 0, 1)))
-		elif rig.position.distance_to(e["home"]) > 0.8:
+		elif str(e.get("state", "")) != "flee" and rig.position.distance_to(e["home"]) > 0.8:
 			moving = walk_toward(e, e["home"], delta, 2.6)
 		else:
 			apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]) if guard_hold(e) else pose_daily(e["kind"]), clampf(delta * 4.0, 0, 1)))
@@ -8724,7 +9291,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			last_drag_pos = event.position
 
 func handle_click(at: Vector2) -> void:
-	if shop_open_id != "" or menu_open_id != "" or dlg_open:
+	if shop_open_id != "" or menu_open_id != "" or dlg_open or not loot_open_target.is_empty():
 		return
 	if try_interact_at(at):
 		return
@@ -8733,8 +9300,6 @@ func handle_click(at: Vector2) -> void:
 	var best_d := 85.0
 	for e in entities:
 		if e["kind"] == "hero" or int(e.get("team", 1)) == 0 or e.get("parked", false):
-			continue
-		if e["dead"] and e["looted"]:
 			continue
 		var sp := cam.unproject_position((e["rig"] as Rig).position + Vector3(0, 1.0, 0))
 		var d := sp.distance_to(at)
@@ -9100,7 +9665,7 @@ func visible_enemies() -> Array:
 	for e in entities:
 		if e["kind"] == "hero" or int(e.get("team", 1)) == 0:
 			continue
-		if e["dead"] or e.get("parked", false):
+		if e["dead"] or e.get("parked", false) or str(e.get("state", "")) == "flee":
 			continue
 		var ep: Vector3 = (e["rig"] as Rig).position
 		# 仅近距离(<=14m)或已发现(仇恨中)才显示, 脱离即消失
@@ -9187,6 +9752,8 @@ func classify_log(s: String) -> Array:
 			return []
 	if "熟练度：" in s:
 		return []
+	if s.begins_with("搜刮取走") or s.begins_with("搜刮：") and "零件" not in s:
+		return ["loot", "", 0.0, 0.0]
 	if s.begins_with("搜刮："):
 		var nums := []
 		var cur := ""
@@ -9199,7 +9766,7 @@ func classify_log(s: String) -> Array:
 			nums.append(int(cur))
 		return ["loot", "loot", float(nums[1]) if nums.size() > 1 else 0.0,
 			float(nums[0]) if nums.size() > 0 else 0.0]
-	if "倒下了" in s and not s.begins_with("你"):
+	if ("倒下了" in s or "昏迷" in s or "重伤倒地" in s or "确认死亡" in s or "苏醒撤退" in s) and not s.begins_with("你"):
 		return ["combat", "kill", 0.0, 0.0]
 	if s.begins_with("你倒在了") or s.begins_with("出血了") \
 			or "包扎被" in s or "出招被打断" in s:
@@ -9394,7 +9961,7 @@ func seed_hud_demo_events() -> void:
 	# 截图演示: 经真实 log_msg/add_event 路径注入, 非伪造界面
 	add_event("combat", "受伤", "hurt", 18.0)
 	add_event("combat", "受伤", "hurt", 24.0)
-	log_msg("「爪刃混混」倒下了，点尸体搜刮（稍后街口刷新）")
+	log_msg("「爪刃混混」倒下了，点倒地者搜刮")
 	log_msg("搜刮：零件+2，欧元+41")
 	log_msg("买了绷带")
 	refresh_event_bar()
@@ -9404,14 +9971,36 @@ func save_game() -> void:
 	var hp3: Vector3 = (hero_e["rig"] as Rig).position if not hero_e.is_empty() else Vector3(6.8, 0, -2.6)
 	var foes: Array = []
 	for e in entities:
-		if int(e.get("team", 1)) == 1 and not e.get("parked", false):
+		if int(e.get("team", 1)) == 1:
 			var ep: Vector3 = (e["rig"] as Rig).position
-			foes.append({"kind": e["kind"], "x": ep.x, "z": ep.z,
-				"hp": float(e["hp"]), "aggro": bool(e["aggro"]),
-				"dead": bool(e["dead"]), "bleed": bool(e["bleed"]),
-				"looted": bool(e.get("looted", false)),
-				"respawn_t": float(e.get("respawn_t", 5.0))})
-	var data := {"version": 3, "events": events,
+			var home: Vector3 = e.get("home", ep)
+			var fd: Vector3 = e.get("flee_dest", Vector3.ZERO)
+			foes.append({"uid": int(e.get("uid", 0)), "kind": e["kind"],
+				"name": str(e["name"]), "x": ep.x, "z": ep.z,
+				"home_x": home.x, "home_z": home.z, "rot_y": (e["rig"] as Rig).rotation.y,
+				"hp": float(e["hp"]), "maxhp": float(e["maxhp"]),
+				"aggro": bool(e["aggro"]), "dead": bool(e["dead"]),
+				"bleed": bool(e["bleed"]), "looted": bool(e.get("looted", false)),
+				"parked": bool(e.get("parked", false)), "state": str(e.get("state", "idle")),
+				"down_state": str(e.get("down_state", "")),
+				"down_t": float(e.get("down_t", 0.0)), "wake_t": float(e.get("wake_t", 0.0)),
+				"critical_t": float(e.get("critical_t", 0.0)),
+				"corpse_t": float(e.get("corpse_t", 0.0)),
+				"bleed_down_t": float(e.get("bleed_down_t", 0.0)),
+				"street": bool(e.get("street", false)),
+				"story_id": str(e.get("story_id", "")),
+				"carry": (e.get("carry", {"money": 0, "items": {}}) as Dictionary).duplicate(true),
+				"counted_down": bool(e.get("counted_down", false)),
+				"growth_def_gain": float(e.get("growth_def_gain", 0.0)),
+				"growth_def_n": int(e.get("growth_def_n", 0)),
+				"growth_tough_gain": float(e.get("growth_tough_gain", 0.0)),
+				"growth_hits_taken": int(e.get("growth_hits_taken", 0)),
+				"growth_weapon_gain": (e.get("growth_weapon_gain", {}) as Dictionary).duplicate(true),
+				"flee_x": fd.x, "flee_z": fd.z})
+	var data := {"version": 4, "events": events,
+		"entity_seq": entity_seq, "street_next_t": street_next_t,
+		"street_heat": street_heat, "street_last_down_t": street_last_down_t,
+		"story_states": story_states.duplicate(true),
 		"pos": [hp3.x, hp3.z], "game_t": game_t, "cyber_heat": cyber_heat,
 		"medical_debt": medical_debt, "stance": stance,
 		"hero_dead": bool(hero_e.get("dead", false)), "enemies": foes,
@@ -9419,6 +10008,7 @@ func save_game() -> void:
 		"money": money, "bag": bag, "equip": equip,
 		"weapon_xp": weapon_xp, "weapon_skill": weapon_skill,
 		"defense_skill": defense_skill, "toughness_skill": toughness_skill,
+		"last_defeat_growth_t": last_defeat_growth_t,
 		"level": hero_level, "exp": hero_exp,
 		"hunger": hunger, "fatigue": fatigue, "wounds": wounds,
 		"cyber_integrity": cyber_integrity, "kills": kills_total,
@@ -9487,6 +10077,7 @@ func load_save() -> void:
 		for k in weapon_xp.keys():
 			weapon_skill[str(k)] = migrate_skill_from_hits(int(weapon_xp[k]))
 	defense_skill = clampf(float(parsed.get("defense_skill", 0.0)), 0.0, 100.0)
+	last_defeat_growth_t = float(parsed.get("last_defeat_growth_t", -9999.0)) # 战败冷却重进不重置
 	toughness_skill = clampf(float(parsed.get("toughness_skill", 0.0)), 0.0, 100.0)
 	hero_level = maxi(1, int(parsed.get("level", 1)))
 	hero_exp = int(parsed.get("exp", 0))
@@ -9516,26 +10107,110 @@ func load_save() -> void:
 		if pos_arr.size() == 2:
 			(hero_e["rig"] as Rig).position = Vector3(float(pos_arr[0]), 0, float(pos_arr[1]))
 			cam_target = Vector3(float(pos_arr[0]), 0.6, float(pos_arr[1]))
+		# B轮 v4: 按uid恢复全部敌对实体(动态街头/尸体/剧情), 旧档按顺序迁移
+		entity_seq = maxi(entity_seq, int(parsed.get("entity_seq", entity_seq)))
+		street_next_t = float(parsed.get("street_next_t", game_t + STREET_CHECK_T))
+		street_heat = clampf(float(parsed.get("street_heat", 0.0)), 0.0, 4.0)
+		street_last_down_t = float(parsed.get("street_last_down_t", -9999.0))
+		story_states = (parsed.get("story_states", {}) as Dictionary).duplicate(true)
+		close_loot_panel()
 		var foe_data: Array = parsed.get("enemies", [])
-		var foe_i := 0
-		for e in entities:
-			if int(e.get("team", 1)) == 1 and not e.get("parked", false) and foe_i < foe_data.size():
-				var fd: Dictionary = foe_data[foe_i]
-				foe_i += 1
-				(e["rig"] as Rig).position = Vector3(float(fd.get("x", 0.0)), 0, float(fd.get("z", 0.0)))
-				e["home"] = (e["rig"] as Rig).position
-				e["hp"] = clampf(float(fd.get("hp", e["maxhp"])), 0.0, float(e["maxhp"]))
-				e["aggro"] = bool(fd.get("aggro", false))
-				e["bleed"] = bool(fd.get("bleed", false))
-				e["dead"] = bool(fd.get("dead", false))
-				e["looted"] = bool(fd.get("looted", false)) # P3-1 尸体已搜刮不重复
-				e["respawn_t"] = float(fd.get("respawn_t", 5.0))
-				if e["dead"]:
-					e["state"] = "dead"
-					start_death(e, (hero_e["rig"] as Rig).position, {"move": "存档"})
-				elif e["aggro"]:
-					e["target"] = hero_e
-					e["state"] = "combat"
+		var by_uid := {}
+		for e0 in entities:
+			by_uid[int(e0.get("uid", 0))] = e0
+		var legacy_i := 0
+		for fd_v in foe_data:
+			var fd: Dictionary = fd_v
+			var e: Dictionary = by_uid.get(int(fd.get("uid", -1)), {})
+			if e.is_empty() and not fd.has("uid"):
+				# 旧档: 顺序对应初始非parked敌对
+				while legacy_i < entities.size() and (int(entities[legacy_i].get("team", 1)) != 1 \
+						or entities[legacy_i].get("parked", false)):
+					legacy_i += 1
+				if legacy_i < entities.size():
+					e = entities[legacy_i]
+					legacy_i += 1
+			if e.is_empty():
+				var kind := str(fd.get("kind", "claw"))
+				if kind not in ["claw", "spear"]:
+					continue
+				var pos := Vector3(float(fd.get("x", 0.0)), 0, float(fd.get("z", 0.0)))
+				e = spawn_entity(kind, str(fd.get("name", "长矛安保" if kind == "spear" else "爪刃混混")),
+					pos, float(fd.get("rot_y", 0.0)), enemy_cfg(kind), kind,
+					float(fd.get("maxhp", 230.0 if kind == "spear" else 180.0)))
+				if fd.has("uid"):
+					e["uid"] = int(fd["uid"])
+					entity_seq = maxi(entity_seq, int(fd["uid"]))
+			var rig: Rig = e["rig"]
+			rig.position = Vector3(float(fd.get("x", rig.position.x)), 0,
+				float(fd.get("z", rig.position.z)))
+			rig.rotation.y = float(fd.get("rot_y", rig.rotation.y))
+			e["home"] = Vector3(float(fd.get("home_x", rig.position.x)), 0,
+				float(fd.get("home_z", rig.position.z)))
+			e["maxhp"] = float(fd.get("maxhp", e["maxhp"]))
+			e["hp"] = clampf(float(fd.get("hp", e["maxhp"])), 0.0, float(e["maxhp"]))
+			e["aggro"] = bool(fd.get("aggro", false))
+			e["bleed"] = bool(fd.get("bleed", false))
+			e["dead"] = bool(fd.get("dead", false))
+			e["looted"] = bool(fd.get("looted", false))
+			e["parked"] = bool(fd.get("parked", false))
+			e["state"] = str(fd.get("state", "idle"))
+			e["down_state"] = str(fd.get("down_state", ""))
+			e["down_t"] = float(fd.get("down_t", 0.0))
+			e["wake_t"] = float(fd.get("wake_t", DOWN_WAKE_MIN))
+			e["critical_t"] = float(fd.get("critical_t", 30.0))
+			e["corpse_t"] = float(fd.get("corpse_t", 0.0))
+			e["bleed_down_t"] = float(fd.get("bleed_down_t", 0.0))
+			e["street"] = bool(fd.get("street", false))
+			e["story_id"] = str(fd.get("story_id", e.get("story_id", "")))
+			e["counted_down"] = bool(fd.get("counted_down", bool(e["dead"])))
+			e["growth_def_gain"] = float(fd.get("growth_def_gain", 0.0))
+			e["growth_def_n"] = int(fd.get("growth_def_n", 0))
+			e["growth_tough_gain"] = float(fd.get("growth_tough_gain", 0.0))
+			e["growth_hits_taken"] = int(fd.get("growth_hits_taken", 0))
+			e["growth_weapon_gain"] = (fd.get("growth_weapon_gain", {}) as Dictionary).duplicate(true)
+			if not bool(e["dead"]):
+				e["down_state"] = ""
+			e["flee_dest"] = Vector3(float(fd.get("flee_x", 0.0)), 0, float(fd.get("flee_z", 0.0)))
+			if fd.has("carry"):
+				var carry: Dictionary = {"money": maxi(0, int((fd["carry"] as Dictionary).get("money", 0))),
+					"items": {}}
+				for id in ((fd["carry"] as Dictionary).get("items", {}) as Dictionary).keys():
+					if ITEM_DEFS.has(str(id)) and int(fd["carry"]["items"][id]) > 0:
+						carry["items"][str(id)] = int(fd["carry"]["items"][id])
+				e["carry"] = carry
+			elif bool(e["dead"]) and bool(e["looted"]):
+				e["carry"] = {"money": 0, "items": {}} # 旧档已搜刮不重复
+			sync_looted(e)
+			e["act"] = {}
+			e["target"] = null
+			if bool(e["parked"]) or str(e["state"]) in ["cleaned", "gone"]:
+				e["parked"] = true
+				rig.visible = false
+				(e["label"] as Label3D).visible = false
+				(e["bar"] as Label3D).visible = false
+			elif bool(e["dead"]):
+				if str(e["down_state"]) == "":
+					e["down_state"] = "dead" # 旧档倒地按死亡迁移
+				e["state"] = "dead"
+				e["aggro"] = false
+				var saved_pos := rig.position
+				start_death(e, (hero_e["rig"] as Rig).position, {"move": "存档"})
+				update_death(e, 10.0) # 直接瘫软终态
+				rig.position.x = saved_pos.x # 终态姿势不漂移存档坐标
+				rig.position.z = saved_pos.z
+			elif str(e["state"]) == "flee":
+				rig.visible = true
+				apply_pose(e, pose_guard(e["kind"]))
+			elif bool(e["aggro"]):
+				e["target"] = hero_e
+				e["state"] = "combat"
+				rig.visible = true
+			else:
+				if str(e["state"]) not in ["enter", "idle"]:
+					e["state"] = "idle"
+				rig.visible = true
+				apply_pose(e, pose_daily(e["kind"]))
 		hero_e["armor"] = equip_def_total()
 		switch_weapon(equipped_weapon_kind(), true)
 		apply_weapon_skin()
@@ -9554,6 +10229,11 @@ func reset_save() -> void:
 	medical_debt = 0
 	game_t = 0.0
 	cyber_heat = 0.0
+	street_next_t = STREET_CHECK_T
+	street_heat = 0.0
+	street_last_down_t = -9999.0
+	story_states = {}
+	close_loot_panel()
 	if not hero_e.is_empty():
 		hero_e["maxhp"] = 240.0
 		hero_e["hp"] = 240.0
@@ -9579,8 +10259,8 @@ func event_audit() -> void:
 	if events.size() != 1 or int(events[0]["count"]) != 3 \
 			or float(events[0]["amount"]) != 30.0:
 		fails.append("hurt_merge")
-	log_msg("「爪刃混混」倒下了，点尸体搜刮（稍后街口刷新）")
-	log_msg("「长矛安保」倒下了，点尸体搜刮（稍后街口刷新）")
+	log_msg("「爪刃混混」倒下了，点倒地者搜刮")
+	log_msg("「长矛安保」倒下了，点倒地者搜刮")
 	if events.size() != 2 or int(events[1]["count"]) != 2:
 		fails.append("kill_merge")
 	log_msg("搜刮：零件+2，欧元+40")
@@ -9835,6 +10515,7 @@ var dialogue_test := false
 var quest_test := false
 var growth_test := false
 var trade_test := false
+var loot_test := false
 
 func item_def(id: String) -> Dictionary:
 	return ITEM_DEFS.get(id, {})
@@ -9893,8 +10574,15 @@ func equip_stat(key: String, base := 0.0) -> float:
 			v += float(item_def(id).get(key, 0.0))
 	return v
 
+## 50-100大师连续收益(无新招式): 超过50每点 攻击+0.15% / 招架+0.06
+## 个百分点 / 减伤+0.04%; 75级=+3.75%/+1.5/+1.0, 100级=+7.5%/+3.0/+2.0
+func mastery_bonus(kind := "") -> Dictionary:
+	var v := skill_of(kind if kind != "" else hero_weapon)
+	var ex := clampf(v - 50.0, 0.0, 50.0)
+	return {"atk": ex * 0.0015, "parry": ex * 0.0006, "def": ex * 0.0004}
+
 func equip_atk_mult() -> float:
-	var m := 1.0
+	var m := 1.0 + float(mastery_bonus()["atk"])
 	for slot in ["main", "cyber"]:
 		var id := str(equip.get(slot, ""))
 		if id != "":
@@ -9909,7 +10597,8 @@ func equip_atk_mult() -> float:
 
 func equip_def_total() -> float:
 	# A轮 防御成长真实生效: +0.08%/点, 100点=+8%减伤
-	return BASE_DEF + equip_stat("def") + defense_skill * 0.0008
+	return BASE_DEF + equip_stat("def") + defense_skill * 0.0008 \
+		+ float(mastery_bonus()["def"])
 
 func equip_bleed_resist() -> float:
 	# A轮 韧性真实生效: 出血抗性+0.15%/点
@@ -9983,6 +10672,15 @@ func gain_weapon_skill(kind: String, base: float, foe: Dictionary,
 	if not foe.is_empty():
 		mult = growth_mult(enemy_power(foe) - cur)
 	var gain := base * mult * growth_decay(cur)
+	if not foe.is_empty():
+		# 单场武器经验封顶3.0(正常一场约0.9不影响速度, 防同敌无限刷)
+		var rec: Dictionary = foe.get("growth_weapon_gain", {})
+		var already := float(rec.get(kind, 0.0))
+		if already >= 3.0:
+			return 0.0
+		gain = minf(gain, 3.0 - already)
+		rec[kind] = already + gain
+		foe["growth_weapon_gain"] = rec
 	weapon_skill[kind] = clampf(cur + gain, 0.0, 100.0)
 	weapon_xp[kind] = int(weapon_xp.get(kind, 0)) + 1 # 命中统计兼容
 	var crossed := int(cur / 5.0) < int(weapon_skill[kind] / 5.0)
@@ -9994,6 +10692,8 @@ func gain_weapon_skill(kind: String, base: float, foe: Dictionary,
 	add_event("combat", "成长：%s +%.2f（%s）" % [
 		WEAPON_STATS[kind]["name"], gain, label], "growth_" + kind, gain)
 	update_hero_prof()
+	if not hero_e.is_empty():
+		hero_e["armor"] = equip_def_total() # 大师减伤随熟练度更新
 	save_dirty = true
 	return gain
 
@@ -10194,23 +10894,6 @@ func add_clue(s: String) -> void:
 		clues.append(s)
 		save_dirty = true
 
-## 搜刮掉落表 (尸体): 武器/防具未拥有才掉, 已拥有折零件; 与背包同一数据
-func loot_drop_for(corpse: Dictionary) -> Array:
-	var out: Array = []
-	var kind := str(corpse.get("kind", ""))
-	var roll := rng.randf()
-	if kind == "claw" and roll < 0.35 and not owns_item("w_daggers"):
-		out.append("w_daggers")
-	elif kind == "spear" and roll < 0.35 and not owns_item("w_spear"):
-		out.append("w_spear")
-	elif roll < 0.45:
-		for cand in ["body_vest", "head_mask", "legs_cyber", "off_buckler"]:
-			if not owns_item(cand):
-				out.append(cand)
-				break
-	if rng.randf() < 0.30:
-		out.append("bandage" if rng.randf() < 0.6 else "food_cake")
-	return out
 
 func apply_hero_wound(dmg: float) -> void:
 	var r := rng.randf()
@@ -10547,9 +11230,12 @@ func skills_text() -> String:
 		var bar := "#".repeat(bar_n) + "-".repeat(20 - bar_n)
 		var next_txt := "招式已全开放" if next_at < 0.0 else \
 			"下一招「%s」需熟练度 %.0f（还差 %.1f）" % [next_name, next_at, next_at - v]
-		lines.append("%s%s · 熟练度 %.1f/100（%s）\n  [%s] %s\n  已掌握：%s%s" % [
+		var mb := mastery_bonus(kind)
+		lines.append("%s%s · 熟练度 %.1f/100（%s）\n  [%s] %s\n  大师收益（50后每点攻击+0.15%%/招架+0.06/减伤+0.04%%）：攻击+%.2f%% 招架+%.2f 减伤+%.2f%%\n  已掌握：%s%s" % [
 			WEAPON_STATS[kind]["name"], "" if owned else "（未获得）",
-			v, PROF_NAMES[tier], bar, next_txt, "、".join(mastered),
+			v, PROF_NAMES[tier], bar, next_txt,
+			float(mb["atk"]) * 100.0, float(mb["parry"]) * 100.0,
+			float(mb["def"]) * 100.0, "、".join(mastered),
 			"\n  未解锁：" + "、".join(locked) if not locked.is_empty() else ""])
 	lines.append("\n防御 %.1f/100（减伤+%.1f%%）· 韧性 %.1f/100（出血抗性+%.1f%%）" % [
 		defense_skill, defense_skill * 0.08,
@@ -10650,6 +11336,184 @@ func seed_rpg_demo() -> void:
 
 
 
+
+## B轮验收: 昏迷苏醒撤退/重伤恶化/尸体保留清理/搜刮逐件负重/唯一不重复/
+## 存档重进一致/街头补充/剧情不复活 (独立测试存档)
+func loot_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	init_new_game()
+	money = 100
+	medical_debt = 0
+	(hero_e["rig"] as Rig).position = Vector3(0, 0, 0)
+	hero_e["hp"] = 240.0
+	hero_e["state"] = "idle"
+	var claw: Dictionary = entities[1]
+	var spear: Dictionary = entities[2]
+	var story: Dictionary = {}
+	for e in entities:
+		if str(e.get("story_id", "")) == "test_foe3":
+			story = e
+	# 判定规则: 未过量=昏迷 / 中等过量=重伤 / 大过量或重击过量=死亡 / 出血=重伤
+	claw["bleed"] = false
+	if classify_down(claw, 0.0, {}) != "unconscious": fails.append("class_unconscious")
+	if classify_down(claw, 30.0, {}) != "critical": fails.append("class_critical")
+	if classify_down(claw, 50.0, {}) != "dead": fails.append("class_dead")
+	if classify_down(claw, 30.0, {"heavy": true}) != "dead": fails.append("class_heavy_dead")
+	if classify_down(claw, 0.0, {"move": "出血"}) != "critical": fails.append("class_bleed_critical")
+	# 昏迷 + 搜刮栏逐件取走 (惊醒概率置0确定性; 默认30%)
+	claw["hp"] = 10.0
+	kill_entity(claw, (hero_e["rig"] as Rig).position, hero_e, {"overkill": 0.0})
+	if str(claw["down_state"]) != "unconscious": fails.append("claw_not_unconscious:" + str(claw["down_state"]))
+	claw["death"] = {}
+	claw["loot_wake_chance"] = 0.0
+	claw["carry"] = {"money": 37, "items": {"part": 2, "w_daggers": 1, "bandage": 1}}
+	sync_looted(claw)
+	var part0 := int(bag.get("part", 0))
+	var w0 := bag_weight()
+	open_loot_panel(claw)
+	if not loot_panel.visible: fails.append("loot_panel_not_open")
+	loot_take("money", "")
+	if money != 137 or int(claw["carry"]["money"]) != 0: fails.append("loot_money money=%d" % money)
+	loot_take("item", "part")
+	if int(bag.get("part", 0)) != part0 + 2 or bag_weight() <= w0:
+		fails.append("loot_part_weight")
+	loot_take("item", "w_daggers")
+	if not owns_item("w_daggers"): fails.append("loot_daggers_not_owned")
+	loot_take_all() # 取走剩余绷带
+	if not carry_empty(claw) or not bool(claw["looted"]): fails.append("loot_not_emptied")
+	close_loot_panel()
+	# 死亡 + 唯一武器不可重复获得 (已拥有双匕留在身上, 欧元可取)
+	spear["hp"] = 10.0
+	hurt(spear, 100.0, (hero_e["rig"] as Rig).position, 0.48, hero_e, {"move": "突刺"})
+	if str(spear["down_state"]) != "dead": fails.append("spear_not_dead:" + str(spear["down_state"]))
+	spear["death"] = {}
+	spear["carry"] = {"money": 10, "items": {"w_daggers": 1}}
+	sync_looted(spear)
+	open_loot_panel(spear)
+	var disabled_seen := false
+	for ch in loot_list_box.get_children():
+		if ch is Button and (ch as Button).disabled \
+				and (ch as Button).text.contains("不可重复获得"):
+			disabled_seen = true
+	if not disabled_seen: fails.append("unique_row_not_disabled")
+	loot_take_all()
+	if money != 147 or int(spear["carry"]["items"].get("w_daggers", 0)) != 1:
+		fails.append("unique_repeat money=%d carry=%s" % [money, str(spear["carry"])])
+	close_loot_panel()
+	# 昏迷苏醒撤退: 18%生命带伤逃向街口并离开, 不原地消失/不再战
+	claw["wake_t"] = 0.01
+	update_down(claw, 0.02)
+	if str(claw["state"]) != "flee" or bool(claw["dead"]):
+		fails.append("wake_not_flee state=" + str(claw["state"]))
+	if absf(float(claw["hp"]) - float(claw["maxhp"]) * 0.18) > 0.6:
+		fails.append("wake_hp=%.1f" % float(claw["hp"]))
+	for i in 400:
+		if bool(claw.get("parked", false)):
+			break
+		update_entity(claw, 0.1)
+	if not bool(claw.get("parked", false)) or str(claw["state"]) != "gone":
+		fails.append("flee_not_gone state=" + str(claw["state"]))
+	# 重伤不自醒 + 出血恶化死亡 (剧情敌人)
+	story["parked"] = false
+	(story["rig"] as Rig).visible = true
+	(story["rig"] as Rig).position = Vector3(2.0, 0, 1.0)
+	story["hp"] = 5.0
+	story["bleed"] = true
+	kill_entity(story, (hero_e["rig"] as Rig).position, hero_e, {"move": "出血"})
+	if str(story["down_state"]) != "critical": fails.append("story_not_critical")
+	story["death"] = {}
+	story["wake_t"] = 0.01
+	story["critical_t"] = 30.0
+	update_down(story, 1.0)
+	if str(story["state"]) == "flee" or str(story["down_state"]) != "critical":
+		fails.append("critical_self_woke")
+	story["critical_t"] = 0.5
+	update_down(story, 0.6)
+	if str(story["down_state"]) != "dead": fails.append("critical_not_deteriorated")
+	if str(story_states.get("test_foe3", "")) != "dead": fails.append("story_state_not_dead")
+	# 尸体保留: 300s内不清理; 300s后玩家在旁仍保留; 离开30m外才清理
+	story["corpse_t"] = 299.0
+	(hero_e["rig"] as Rig).position = Vector3(2.5, 0, 1.0)
+	update_down(story, 0.5)
+	if bool(story.get("parked", false)): fails.append("corpse_cleaned_early")
+	story["corpse_t"] = 301.0
+	update_down(story, 0.5)
+	if bool(story.get("parked", false)): fails.append("corpse_cleaned_while_near")
+	(hero_e["rig"] as Rig).position = Vector3(-30.0, 0, 20.0)
+	update_down(story, 0.5)
+	if not bool(story.get("parked", false)) or str(story["state"]) != "cleaned":
+		fails.append("corpse_not_cleaned_after_leave")
+	if str(story_states.get("test_foe3", "")) != "cleaned": fails.append("story_cleaned_not_recorded")
+	# 存档重进: 尸体位置/状态/剩余财物一致, 已撤退/已清理不复活, 钱不重复
+	(spear["rig"] as Rig).position = Vector3(3.0, 0, 1.0)
+	spear["carry"] = {"money": 23, "items": {"part": 1, "w_daggers": 1}}
+	sync_looted(spear)
+	(hero_e["rig"] as Rig).position = Vector3(0, 0, 0)
+	save_game()
+	var money_snap := money
+	spear["dead"] = false
+	spear["down_state"] = ""
+	spear["carry"] = {"money": 0, "items": {}}
+	(spear["rig"] as Rig).position = Vector3.ZERO
+	claw["parked"] = false
+	claw["state"] = "idle"
+	story["parked"] = false
+	story["state"] = "idle"
+	money = 1
+	var keep_loot_test := loot_test
+	loot_test = false
+	load_save()
+	loot_test = keep_loot_test
+	if not bool(spear["dead"]) or str(spear["down_state"]) != "dead" \
+			or int(spear["carry"]["money"]) != 23 \
+			or int(spear["carry"]["items"].get("part", 0)) != 1 \
+			or Vector2((spear["rig"] as Rig).position.x - 3.0, (spear["rig"] as Rig).position.z - 1.0).length() > 0.01:
+		fails.append("save_corpse_mismatch carry=%s pos=%s" % [str(spear["carry"]), str((spear["rig"] as Rig).position)])
+	if money != money_snap: fails.append("save_money_dup %d/%d" % [money, money_snap])
+	if not bool(claw.get("parked", false)) or str(claw["state"]) != "gone":
+		fails.append("fled_revived_on_load")
+	if not bool(story.get("parked", false)) or str(story_states.get("test_foe3", "")) != "cleaned":
+		fails.append("story_revived_on_load")
+	# 街头补充: 世界时间到点从远街口走入新人(非尸体复活), 上限2, 热度拉长间隔
+	var n0 := entities.size()
+	game_t = 1000.0
+	street_heat = 0.0
+	street_last_down_t = 0.0
+	street_next_t = 999.0
+	loot_test = false
+	update_street_replenish(0.1)
+	loot_test = keep_loot_test
+	if entities.size() != n0 + 1:
+		fails.append("street_no_spawn")
+	else:
+		var ne: Dictionary = entities[entities.size() - 1]
+		var nd := (ne["rig"] as Rig).position.distance_to((hero_e["rig"] as Rig).position)
+		if not bool(ne.get("street", false)) or str(ne["state"]) != "enter" or nd < 25.0:
+			fails.append("street_spawn_bad state=%s dist=%.1f" % [str(ne["state"]), nd])
+		if str(ne.get("story_id", "")) != "": fails.append("street_spawn_is_story")
+	street_next_t = game_t - 1.0
+	loot_test = false
+	update_street_replenish(0.1) # 第二人补满上限
+	var n2 := entities.size()
+	street_next_t = game_t - 1.0
+	update_street_replenish(0.1) # 上限2已满, 不再补
+	loot_test = keep_loot_test
+	if entities.size() != n2 or active_street_enemies() != 2:
+		fails.append("street_cap active=%d" % active_street_enemies())
+	street_heat = 2.5
+	street_next_t = game_t - 1.0
+	loot_test = false
+	update_street_replenish(0.1)
+	loot_test = keep_loot_test
+	if absf((street_next_t - game_t) - 150.0) > 1.0:
+		fails.append("street_heat_interval=%.0f" % (street_next_t - game_t))
+	print("LOOT_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" money=", money, " active_street=", active_street_enemies(),
+		" story=", str(story_states.get("test_foe3", "")))
+	get_tree().quit()
+
 ## P2-4 验收: 开局/买入/出售/换装属性/负重/搜刮/存档往返 (同步审计)
 func bag_audit() -> void:
 	await get_tree().process_frame
@@ -10730,12 +11594,20 @@ func bag_audit() -> void:
 		fails.append("overweight_no_slow w=%.1f cap=%.0f spd=%.2f" % [
 			bag_weight(), carry_cap(), move_speed_mult()])
 	consume_item("part", 80)
-	# 搜刮入包 (真实 loot 状态机在 v08 覆盖; 此处掉落表+入包)
-	var drops := loot_drop_for({"kind": "claw"})
-	for d in drops:
-		add_item(d, 1, true)
-		if not owns_item(d):
-			fails.append("loot_not_in_bag:" + d)
+	# B轮搜刮入包: 实际随身财物经搜刮栏逐件取走 (loottest 全覆盖)
+	var loot_e: Dictionary = entities[1]
+	loot_e["dead"] = true
+	loot_e["down_state"] = "dead"
+	loot_e["carry"] = {"money": 0, "items": {"part": 2}}
+	sync_looted(loot_e)
+	var part_before := int(bag.get("part", 0))
+	open_loot_panel(loot_e)
+	loot_take("item", "part")
+	close_loot_panel()
+	if int(bag.get("part", 0)) != part_before + 2:
+		fails.append("loot_not_in_bag")
+	loot_e["dead"] = false
+	loot_e["down_state"] = ""
 	# 存档退出读档往返: 背包/装备/货币/负重一致
 	equip_item("w_katana")
 	save_game()
@@ -11086,6 +11958,60 @@ func growth_audit() -> void:
 			or absf(toughness_skill - 9.8) > 0.01:
 		fails.append("save_roundtrip skill=%.1f def=%.1f tough=%.1f" % [
 			skill_of("single"), defense_skill, toughness_skill])
+	# 50-100大师收益实测: 50=0 / 75=+3.75%攻+1.5招架+1.0减伤 / 100=+7.5/+3.0/+2.0
+	init_new_game()
+	hero_weapon = "single"
+	weapon_skill["single"] = 50.0
+	var mb50 := mastery_bonus("single")
+	var atk50 := equip_atk_mult()
+	var def50 := equip_def_total()
+	weapon_skill["single"] = 75.0
+	var mb75 := mastery_bonus("single")
+	weapon_skill["single"] = 100.0
+	var mb100 := mastery_bonus("single")
+	if float(mb50["atk"]) != 0.0 or absf(float(mb75["atk"]) - 0.0375) > 0.0001 \
+			or absf(float(mb75["parry"]) - 0.015) > 0.0001 \
+			or absf(float(mb100["atk"]) - 0.075) > 0.0001 \
+			or absf(float(mb100["parry"]) - 0.03) > 0.0001 \
+			or absf(float(mb100["def"]) - 0.02) > 0.0001:
+		fails.append("mastery_values %s %s" % [str(mb75), str(mb100)])
+	if absf(equip_atk_mult() / atk50 - 1.075) > 0.001 \
+			or absf(equip_def_total() - def50 - 0.02) > 0.001:
+		fails.append("mastery_not_applied atk=%.3f def=%.3f" % [equip_atk_mult(), equip_def_total()])
+	if not skills_text().contains("攻击+7.50%"):
+		fails.append("mastery_not_in_skills_text")
+	# 战败冷却 + 单场成长记录存档往返: 重进不重置封顶/冷却
+	init_new_game()
+	game_t = 2000.0
+	gain_defeat_growth()
+	claw.erase("growth_def_gain"); claw.erase("growth_def_n")
+	claw.erase("growth_tough_gain"); claw.erase("growth_hits_taken")
+	claw.erase("growth_weapon_gain")
+	weapon_skill["single"] = 10.0
+	gain_defense(claw, "招架")
+	gain_toughness(claw, 25.0)
+	gain_weapon_skill("single", GROWTH_HIT, claw, "命中")
+	var rec_def := float(claw["growth_def_gain"])
+	var rec_tough := float(claw["growth_tough_gain"])
+	var rec_weapon := float(claw["growth_weapon_gain"]["single"])
+	save_game()
+	var def_snap := defense_skill
+	last_defeat_growth_t = -9999.0
+	claw["growth_def_gain"] = 0.0
+	claw["growth_tough_gain"] = 0.0
+	claw["growth_weapon_gain"] = {}
+	growth_test = false
+	load_save()
+	growth_test = keep
+	if absf(last_defeat_growth_t - 2000.0) > 0.01:
+		fails.append("defeat_cooldown_not_saved t=%.0f" % last_defeat_growth_t)
+	gain_defeat_growth() # game_t=2000 冷却内, 不应再涨
+	if absf(defense_skill - def_snap) > 0.001:
+		fails.append("defeat_cooldown_reset_on_load")
+	if absf(float(claw.get("growth_def_gain", 0.0)) - rec_def) > 0.0001 \
+			or absf(float(claw.get("growth_tough_gain", 0.0)) - rec_tough) > 0.0001 \
+			or absf(float((claw.get("growth_weapon_gain", {}) as Dictionary).get("single", 0.0)) - rec_weapon) > 0.0001:
+		fails.append("engagement_records_not_saved")
 	print("GROWTH_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" mult weak=%.2f same=%.2f strong=%.2f" % [
 			growth_mult(-25.0), growth_mult(0.0), growth_mult(20.0)],
@@ -11878,6 +12804,7 @@ func build_game_hud() -> void:
 	_hud_label(dev_panel, "键盘 1-6 换武器 · 空格暂停（仅开发模式）",
 		Vector2(16, 316), 13, muted)
 	build_shop_menu(root)
+	build_loot_panel(root)
 	build_dialogue_ui(root)
 	refresh_map_data(minimap_view) # 首帧即有轮廓, 不等10Hz节流
 	refresh_event_bar()
@@ -12130,8 +13057,9 @@ func weapon_test_update(delta: float) -> void:
 					return
 				test_step = 4; test_t = 0.0
 		4:
-			if hero_e["state"] == "idle" or test_t > 5.0:
-				test_log.append("loot money=%d parts=%d" % [money, parts])
+			if (hero_e["state"] == "idle" and loot_panel.visible) or test_t > 5.0:
+				loot_take_all()
+				test_log.append("loot_panel money=%d parts=%d" % [money, parts])
 				cmd_move(Vector3(6.4, 0, -3.0))
 				test_step = 5; test_t = 0.0
 		5:
@@ -12192,11 +13120,14 @@ func v05_test_update(delta: float) -> void:
 			if hero_e["state"] == "idle" or v05_t > 7.0:
 				if bandages < 2:
 					bandages = 2
+				hero_e["dead"] = false
+				hero_e["hp"] = 999.0 # 测试摆位防碰撞阶段被打死干扰包扎断言
 				cmd_bandage()
+				v05_mark = {"bandage_started": hero_e["state"] == "bandage"}
 				v05_step = 4; v05_t = 0.0
 		4:
 			if v05_t > 1.0:
-				var was: bool = hero_e["state"] == "bandage"
+				var was: bool = bool(v05_mark.get("bandage_started", false))
 				cmd_move(Vector3(5.6, 0, -2.6))
 				v05_log.append("bandage_move_interrupt was=%s now=%s %s" % [str(was), hero_e["state"], "PASS" if was and hero_e["state"] != "bandage" else "FAIL"])
 				v05_step = 5; v05_t = 0.0
@@ -12217,7 +13148,7 @@ func v05_test_update(delta: float) -> void:
 				hero_e["hp"] = hero_e["maxhp"]
 				hero_e["bleed"] = false
 				v05_step = 7; v05_t = 0.0
-		7: # 连刷两波: 压低敌人血量(测试摆位)后正常交战击倒, 等街口刷新 x2
+		7: # B轮: 击倒两人后不再5秒消失刷新, 倒地状态保留
 			entities[1]["hp"] = 6.0
 			entities[2]["hp"] = 6.0
 			stance = "进攻"
@@ -12228,15 +13159,20 @@ func v05_test_update(delta: float) -> void:
 		8:
 			if entities[1]["dead"] and not entities[2]["dead"] and hero_e.get("target", {}) == entities[1]:
 				cmd_attack(entities[2])
-			if int(stats["respawns"]) - int(v05_mark["respawns"]) >= 2:
-				v05_log.append("respawn_two_waves respawns=%d claw_state=%s spear_state=%s PASS" % [stats["respawns"], entities[1]["state"], entities[2]["state"]])
+			if entities[1]["dead"] and entities[2]["dead"] and v05_t > 7.0:
+				var no_respawn: bool = int(stats["respawns"]) == int(v05_mark["respawns"]) \
+					and str(entities[1].get("down_state", "")) != "" \
+					and str(entities[2].get("down_state", "")) != ""
+				v05_log.append("down_no_respawn claw=%s spear=%s %s" % [str(entities[1].get("down_state", "")), str(entities[2].get("down_state", "")), "PASS" if no_respawn else "FAIL"])
 				v05_step = 9; v05_t = 0.0
 			elif v05_t > 30.0:
-				v05_log.append("respawn_two_waves respawns=%d FAIL timeout claw_dead=%s spear_dead=%s" % [stats["respawns"], str(entities[1]["dead"]), str(entities[2]["dead"])])
+				v05_log.append("down_no_respawn FAIL timeout claw_dead=%s spear_dead=%s" % [str(entities[1]["dead"]), str(entities[2]["dead"])])
 				v05_step = 9; v05_t = 0.0
 		9: # 熟练度对比 A: 我新手 vs 敌高手 (双方血量拉高只测速率/伤害差异)
 			hero_e["dead"] = false
 			hero_e["hp"] = 999.0
+			respawn_enemy(entities[1]) # 测试摆位复位(非玩法刷新)
+			respawn_enemy(entities[2])
 			entities[1]["hp"] = 999.0
 			set_prof(true, 0)
 			set_prof(false, 2)
@@ -13357,6 +14293,7 @@ func _process(delta: float) -> void:
 		discover_tick = 0.5
 		check_shop_discovery()
 	if not is_test_run() and shot_mode == "":
+		update_street_replenish(delta)
 		autosave_tick -= delta
 		if autosave_tick <= 0.0:
 			autosave_tick = 10.0
@@ -14475,12 +15412,16 @@ func dialogue_audit() -> void:
 			corpse = e
 			break
 	corpse["dead"] = true
+	corpse["down_state"] = "dead"
+	corpse["carry"] = {"money": 0, "items": {}}
 	corpse["looted"] = true
 	save_game()
 	var keep_rel := int(dlg.relationships.get("doctor", 0))
 	# 模拟重进: 清状态后读档 (测试运行 load_save 不读RPG, 手动走同一解析路径)
 	corpse["looted"] = false
 	corpse["dead"] = false
+	corpse["down_state"] = ""
+	corpse["carry"] = {"money": 99, "items": {"part": 9}}
 	dlg = DialogueManager.new(self)
 	var keep: bool = dialogue_test
 	dialogue_test = false
