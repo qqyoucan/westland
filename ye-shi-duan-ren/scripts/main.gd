@@ -3479,101 +3479,186 @@ func update_light_culling() -> void:
 # ---------- v0.7 店铺交互菜单 ----------
 var pending_interact := ""
 
+var shop_rows: Array = [] # P2-4 交易行 {kind:buy/sell/service, item, cost, label}
+var shop_list_box: VBoxContainer
+
 func build_shop_menu(root: Control) -> void:
 	shop_menu = PanelContainer.new()
 	shop_menu.anchor_left = 0.5
 	shop_menu.anchor_right = 0.5
 	shop_menu.anchor_top = 0.5
 	shop_menu.anchor_bottom = 0.5
-	shop_menu.position = Vector2(-230, -190)
-	shop_menu.size = Vector2(460, 380)
+	shop_menu.position = Vector2(-310, -300)
+	shop_menu.size = Vector2(620, 600)
 	shop_menu.visible = false
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.06, 0.08, 0.94)
-	sb.border_color = Color(0.35, 0.90, 0.86, 0.7)
-	sb.set_border_width_all(2)
+	sb.bg_color = Color(0.04, 0.06, 0.08, 0.95)
+	sb.border_color = Color(0.35, 0.90, 0.86, 0.55)
+	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(10)
-	sb.set_content_margin_all(22)
+	sb.set_content_margin_all(20)
 	shop_menu.add_theme_stylebox_override("panel", sb)
 	root.add_child(shop_menu)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 10)
 	shop_menu.add_child(vb)
 	shop_title = Label.new()
 	shop_title.add_theme_font_override("font", font)
-	shop_title.add_theme_font_size_override("font_size", 32)
+	shop_title.add_theme_font_size_override("font_size", 30)
 	shop_title.add_theme_color_override("font_color", Color(0.55, 0.98, 0.94))
 	vb.add_child(shop_title)
 	shop_body = Label.new()
 	shop_body.add_theme_font_override("font", font)
-	shop_body.add_theme_font_size_override("font_size", 20)
+	shop_body.add_theme_font_size_override("font_size", 17)
 	shop_body.add_theme_color_override("font_color", Color(0.90, 0.92, 0.94))
 	shop_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(shop_body)
-	for i in range(3):
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(400, 56)
-		b.add_theme_font_override("font", font)
-		b.add_theme_font_size_override("font_size", 23)
-		var bs := StyleBoxFlat.new()
-		bs.bg_color = Color(0.08, 0.13, 0.15, 0.95)
-		bs.border_color = Color(0.98, 0.72, 0.40, 0.55)
-		bs.set_border_width_all(1)
-		bs.set_corner_radius_all(8)
-		b.add_theme_stylebox_override("normal", bs)
-		b.add_theme_stylebox_override("hover", bs)
-		b.add_theme_stylebox_override("pressed", bs)
-		b.add_theme_color_override("font_color", Color(0.97, 0.94, 0.88))
-		var idx := i
-		b.pressed.connect(func() -> void: shop_action(idx))
-		vb.add_child(b)
-		shop_btns.append(b)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(576, 392)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+	shop_list_box = VBoxContainer.new()
+	shop_list_box.add_theme_constant_override("separation", 7)
+	shop_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(shop_list_box)
 	var close_b := Button.new()
 	close_b.text = "离开"
-	close_b.custom_minimum_size = Vector2(400, 48)
+	close_b.custom_minimum_size = Vector2(576, 48)
 	close_b.add_theme_font_override("font", font)
-	close_b.add_theme_font_size_override("font_size", 21)
+	close_b.add_theme_font_size_override("font_size", 20)
+	close_b.focus_mode = Control.FOCUS_NONE
 	close_b.pressed.connect(func() -> void: close_shop())
 	vb.add_child(close_b)
 
-func shop_options(id: String) -> Array:
+## P2-4 商铺货架: 武器/防具/义体/消耗品标价上架, 与背包同一数据
+func shop_stock(id: String) -> Array:
 	match id:
 		"weapon":
-			return [["赤霓武器外观 ¥40", 40], ["青霓武器外观 ¥40", 40], ["恢复原色 免费", 0]]
-		"pawn":
-			return [["卖掉全部零件 ¥18/个", 0], ["买绷带 ¥20", 20], ["卖心脏租金情报 ¥0", 0]]
-		"hotel":
-			return [["休息一晚 ¥30（回满血）", 30], ["小睡 ¥12（回80血）", 12], ["打听消息 免费", 0]]
-		"bar":
-			return [["喝一杯 ¥15（回60血）", 15], ["请全场 ¥45（回满血）", 45], ["听酒保闲聊 免费", 0]]
+			return ["w_single", "w_katana", "w_daggers", "w_great", "w_shield",
+				"off_buckler", "head_mask", "body_vest"]
 		"cyber":
-			return [["修义体 ¥35（回满+止血）", 35], ["校准义体 ¥15（回70血）", 15], ["买绷带 ¥20", 20]]
+			return ["w_spear", "cyber_arm_hf", "legs_cyber", "bandage"]
+		"pawn":
+			return ["bandage", "food_cake"]
+		"hotel":
+			return ["food_noodle", "bandage"]
+		"bar":
+			return ["food_noodle", "food_cake"]
 	return []
+
+func shop_buys(id: String, item_id: String) -> bool:
+	# 店铺收购范围: 当铺全收, 武器店收武器防具, 义体店收义体/零件
+	var slot := str(item_def(item_id).get("slot", ""))
+	match id:
+		"pawn":
+			return true
+		"weapon":
+			return slot in ["main", "off", "head", "body", "legs"]
+		"cyber":
+			return slot in ["cyber", "legs"] or item_id == "part"
+	return false
+
+func shop_services(id: String) -> Array:
+	match id:
+		"weapon":
+			return [["赤霓武器外观 €40", 40, "skin1"], ["青霓武器外观 €40", 40, "skin2"],
+				["恢复原色 免费", 0, "skin0"]]
+		"pawn":
+			return [["打听心脏租金情报 免费", 0, "intel"]]
+		"hotel":
+			return [["休息一晚 €30（回满血·疲劳全恢复）", 30, "rest"],
+				["小睡 €12（回80血·疲劳+35）", 12, "nap"],
+				["打听消息 免费", 0, "intel"]]
+		"bar":
+			return [["喝一杯 €15（回60血）", 15, "drink"],
+				["请全场 €45（回满血）", 45, "feast"],
+				["听酒保闲聊 免费", 0, "intel"]]
+		"cyber":
+			return [["修义体 €35（回满+止血+义体完好）", 35, "cyberfix"],
+				["校准义体 €15（回70血·过热清零）", 15, "cybercal"]]
+	return []
+
+func build_shop_rows(id: String) -> Array:
+	var rows: Array = []
+	for item_id in shop_stock(id):
+		var def := item_def(item_id)
+		var owned: bool = is_unique_item(item_id) and owns_item(item_id)
+		rows.append({"kind": "buy", "item": item_id,
+			"cost": int(def["value"]), "disabled": owned,
+			"label": "买 %s%s [%s] €%d · %.1fkg%s" % [def["name"],
+				" ×%d" % item_count(item_id) if item_count(item_id) > 0 else "",
+				ITEM_QUALITY_NAMES[int(def["quality"])], int(def["value"]),
+				float(def["weight"]), "（已拥有）" if owned else ""]})
+	for svc in shop_services(id):
+		rows.append({"kind": "service", "item": svc[2], "cost": int(svc[1]),
+			"disabled": false, "label": svc[0]})
+	# 出售: 背包内可卖件 (已装备的不卖, 先卸下; 唯一主手不卖防无武器)
+	var ids := bag.keys()
+	ids.sort()
+	for item_id in ids:
+		if not shop_buys(id, item_id):
+			continue
+		var equipped: bool = item_id in equip.values()
+		var only_main: bool = item_id == str(equip.get("main", ""))
+		rows.append({"kind": "sell", "item": item_id,
+			"cost": -sell_price(item_id), "disabled": equipped,
+			"label": "卖 %s ×%d → €%d/件%s" % [item_def(item_id)["name"],
+				item_count(item_id), sell_price(item_id),
+				"（已装备，先卸下）" if equipped else ""]})
+	return rows
 
 func open_shop(id: String) -> void:
 	shop_open_id = id
 	pending_interact = ""
 	var names := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆", "bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口"}
 	var descs := {
-		"weapon": "墙上挂满改装冷兵器。老板擦着刀说：外观也是战斗力。",
-		"pawn": "柜台后堆着零件和旧义体。老板只认钱，不问来路。",
+		"weapon": "墙上挂满改装冷兵器。买武器进背包，装备菜单换装。",
+		"pawn": "柜台后堆着零件和旧义体。什么都收，只认钱不问来路。",
 		"hotel": "前台打着哈欠。热水、干净床单，还有不问问题的规矩。",
 		"bar": "霓虹映着酒杯，露天圆桌坐满夜归人。",
-		"cyber": "维修台青光刺眼，机械臂悬在半空等下一位客人。",
+		"cyber": "维修台青光刺眼。电弧长矛与高频义体臂有售。",
 		"metro": "楼梯向下没入黑暗，管灯在潮气里滋滋作响。闸门后有列车经过的震动——现在还不是下去的时候。（后续剧情入口，未开放）",
 	}
 	shop_title.text = names.get(id, id)
-	shop_body.text = "%s\n金钱 ¥%d · 零件 %d · 绷带 %d · 生命 %d/%d" % [
-		descs.get(id, ""), money, parts, bandages, int(hero_e["hp"]), int(hero_e["maxhp"])]
-	var opts := shop_options(id)
-	for i in range(shop_btns.size()):
-		var b: Button = shop_btns[i]
-		if i < opts.size():
-			b.visible = true
-			b.text = opts[i][0]
+	shop_body.text = "%s\n欧元 €%d · 负重 %.1f/%.0fkg · 生命 %d/%d" % [
+		descs.get(id, ""), money, bag_weight(), carry_cap(),
+		int(hero_e["hp"]), int(hero_e["maxhp"])]
+	shop_rows = build_shop_rows(id) if id != "metro" else []
+	for ch in shop_list_box.get_children():
+		ch.queue_free()
+	shop_btns = []
+	for i in range(shop_rows.size()):
+		var row: Dictionary = shop_rows[i]
+		var b := Button.new()
+		b.text = row["label"]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(556, 46)
+		b.add_theme_font_override("font", font)
+		b.add_theme_font_size_override("font_size", 18)
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = bool(row["disabled"]) or (int(row["cost"]) > 0 and money < int(row["cost"]))
+		var bs := StyleBoxFlat.new()
+		bs.bg_color = Color(0.08, 0.13, 0.15, 0.95)
+		bs.border_color = Color(0.35, 0.85, 0.85, 0.35)
+		bs.set_border_width_all(1)
+		bs.set_corner_radius_all(8)
+		b.add_theme_stylebox_override("normal", bs)
+		b.add_theme_stylebox_override("hover", bs)
+		b.add_theme_stylebox_override("pressed", bs)
+		b.add_theme_stylebox_override("disabled", bs)
+		var item_id := str(row["item"])
+		if ITEM_DEFS.has(item_id):
+			b.add_theme_color_override("font_color",
+				ITEM_QUALITY_COLORS[int(item_def(item_id)["quality"])])
 		else:
-			b.visible = false
+			b.add_theme_color_override("font_color", Color(0.97, 0.94, 0.88))
+		b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.54))
+		var idx := i
+		b.pressed.connect(func() -> void: shop_action(idx))
+		shop_list_box.add_child(b)
+		shop_btns.append(b)
 	shop_menu.visible = true
+	mark_shop_discovered(id, false)
 	unlock_audio()
 	play_sfx("ui", -9.0, 1.0)
 	log_msg("走进「%s」" % names.get(id, id))
@@ -3584,64 +3669,83 @@ func close_shop() -> void:
 	play_sfx("ui", -12.0, 0.9)
 
 func shop_action(idx: int) -> void:
-	if shop_open_id == "":
+	if shop_open_id == "" or idx >= shop_rows.size():
 		return
-	var opts := shop_options(shop_open_id)
-	if idx >= opts.size():
+	var row: Dictionary = shop_rows[idx]
+	var cost := int(row["cost"])
+	if bool(row["disabled"]):
 		return
-	var cost := int(opts[idx][1])
-	if money < cost:
-		log_msg("金钱不足，还差 ¥%d" % (cost - money))
-		spawn_float(hero_e, "金钱不足", Color(1.0, 0.6, 0.45))
+	if cost > 0 and money < cost:
+		log_msg("欧元不足，还差 €%d" % (cost - money))
+		spawn_float(hero_e, "欧元不足", Color(1.0, 0.6, 0.45))
 		play_sfx("ui", -10.0, 0.7)
 		return
-	money -= cost
 	var id := shop_open_id
-	if id == "weapon":
-		weapon_skin = idx + 1 if idx < 2 else 0
-		apply_weapon_skin()
-		log_msg("武器外观恢复原色" if idx == 2 else "换上" + ["赤霓", "青霓"][idx] + "外观")
-	elif id == "pawn" and idx == 0:
-		var gain := parts * 18
-		money += gain
-		log_msg("卖零件 +%d 金钱" % gain)
-		spawn_float(hero_e, "+¥%d" % gain, Color(0.98, 0.85, 0.5))
-		parts = 0
-	elif id == "pawn" and idx == 1:
-		bandages += 1
-		log_msg("买了绷带")
-	elif id == "cyber" and idx == 2:
-		bandages += 1
-		log_msg("买了绷带")
-	elif id == "hotel" and idx == 0:
-		hero_e["hp"] = hero_e["maxhp"]
-		hero_e["bleed"] = false
-		log_msg("睡了一晚，状态回满")
-		spawn_float(hero_e, "休息回满", Color(0.65, 1.0, 0.9))
-	elif id == "hotel" and idx == 1:
-		hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 80.0)
-		log_msg("小睡片刻")
-	elif id == "bar" and idx == 0:
-		hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 60.0)
-		log_msg("一杯下肚，伤口都不疼了")
-		spawn_float(hero_e, "+60", Color(0.65, 1.0, 0.9))
-	elif id == "bar" and idx == 1:
-		hero_e["hp"] = hero_e["maxhp"]
-		hero_e["bleed"] = false
-		log_msg("请全场！今晚你是夜市的王")
-	elif id == "cyber" and idx == 0:
-		hero_e["hp"] = hero_e["maxhp"]
-		hero_e["bleed"] = false
-		log_msg("义体修复完成，状态回满")
-		spawn_float(hero_e, "义体修复", Color(0.55, 0.98, 0.95))
-	elif id == "cyber" and idx == 1:
-		hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 70.0)
-		log_msg("义体校准完成")
-	else:
-		log_msg("「心脏是租来的，今晚先活下去。」")
+	match str(row["kind"]):
+		"buy":
+			money -= cost
+			add_item(str(row["item"]), 1)
+			log_msg("买了%s €%d" % [item_def(str(row["item"]))["name"], cost])
+			spawn_float(hero_e, item_def(str(row["item"]))["name"],
+				ITEM_QUALITY_COLORS[int(item_def(str(row["item"]))["quality"])])
+		"sell":
+			var item_id := str(row["item"])
+			if not consume_item(item_id):
+				return
+			money += sell_price(item_id)
+			log_msg("卖出%s +%d 欧元" % [item_def(item_id)["name"],
+				sell_price(item_id)])
+			spawn_float(hero_e, "+€%d" % sell_price(item_id),
+				Color(0.98, 0.85, 0.5))
+		"service":
+			money -= cost
+			match str(row["item"]):
+				"skin1", "skin2", "skin0":
+					weapon_skin = {"skin1": 1, "skin2": 2, "skin0": 0}[str(row["item"])]
+					apply_weapon_skin()
+					log_msg("武器外观恢复原色" if weapon_skin == 0 else
+						"换上" + ["", "赤霓", "青霓"][weapon_skin] + "外观")
+				"rest":
+					hero_e["hp"] = hero_e["maxhp"]
+					hero_e["bleed"] = false
+					fatigue = 100.0
+					heal_wounds(60.0)
+					log_msg("睡了一晚，状态回满")
+					spawn_float(hero_e, "休息回满", Color(0.65, 1.0, 0.9))
+				"nap":
+					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 80.0)
+					fatigue = clampf(fatigue + 35.0, 0.0, 100.0)
+					heal_wounds(25.0)
+					log_msg("小睡片刻")
+				"drink":
+					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 60.0)
+					log_msg("一杯下肚，伤口都不疼了")
+					spawn_float(hero_e, "+60", Color(0.65, 1.0, 0.9))
+				"feast":
+					hero_e["hp"] = hero_e["maxhp"]
+					hero_e["bleed"] = false
+					log_msg("请全场！今晚你是夜市的王")
+				"cyberfix":
+					hero_e["hp"] = hero_e["maxhp"]
+					hero_e["bleed"] = false
+					cyber_integrity = 100.0
+					cyber_heat = 0.0
+					log_msg("义体修复完成，状态回满")
+					spawn_float(hero_e, "义体修复", Color(0.55, 0.98, 0.95))
+				"cybercal":
+					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 70.0)
+					cyber_heat = 0.0
+					cyber_integrity = clampf(cyber_integrity + 25.0, 0.0, 100.0)
+					log_msg("义体校准完成")
+				_:
+					add_clue("心脏租金 €300，凑够前别死在街上。")
+					log_msg("「心脏是租来的，今晚先活下去。」")
 	play_sfx("gear_leather", -11.0, 1.0)
+	save_dirty = true
+	check_quests()
 	refresh_hud()
-	open_shop(id) # 刷新菜单数值
+	open_shop(id) # 刷新交易列表数值
+
 
 func apply_weapon_skin() -> void:
 	var overlay: StandardMaterial3D = null
@@ -3700,7 +3804,7 @@ func build_actors() -> void:
 		"dark": Color("#262b32"), "accent": Color("#00e63c"), "bulk": 0.98, # 主角眼罩绿色霓虹(Hao)
 		"skin": Color("#d8a888"), "hair": Color("#17141c"), "style": "hero",
 		"skirt": true, "pouch": true, "cyber": true,
-	}, "katana", 240.0)
+	}, "single", 240.0)
 	# 铬合金义体左臂: 上臂/前臂段换金属银
 	var chrome := M(Color("#d7e4ea"), 0.16, 0.88) # 铬合金义体臂: 吃天空/霓虹反射
 	var hactor: Node3D = hero["actor"]
@@ -4061,6 +4165,20 @@ func _ready() -> void:
 	retarget_test = "--retargettest" in args
 	exit_test = "--exittest" in args
 	switch_test = "--switchtest" in args
+	hud_test = "--hudtest" in args
+	map_test = "--maptest" in args
+	event_test = "--eventtest" in args
+	bag_test = "--bagtest" in args
+	menu_test = "--menutest" in args
+	font_test = "--fonttest" in args
+	if map_test or event_test or hud_test or bag_test or menu_test:
+		save_path = "user://ye_shi_save_test.json" # 测试存档隔离, 不污染正式记录
+	for a3 in args:
+		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
+		if a3.begins_with("--rpgshot="): hud_shot = "rpg_" + a3.trim_prefix("--rpgshot=")
+	if hud_shot != "":
+		save_path = "user://ye_shi_save_test.json"
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	demostalls = "--demostalls" in args
 	if demostalls:
 		shot_kind = "v12stalls"
@@ -4114,7 +4232,7 @@ func _ready() -> void:
 	ThemeDB.fallback_font = font
 	ThemeDB.fallback_font_size = 18
 	print("[font] glyphs_check 爪=", font.has_char(0x722A), " 燒=", font.has_char(0x71D2),
-		" 當=", font.has_char(0x7576), " 義=", font.has_char(0x7FA9), " ¥=", font.has_char(0xA5))
+		" 當=", font.has_char(0x7576), " 義=", font.has_char(0x7FA9), " €=", font.has_char(0x20AC))
 	neon_font = FontVariation.new()
 	neon_font.base_font = font
 	neon_font.variation_embolden = 0.45 # 招牌字加粗, 笔画圆润像霓虹灯管
@@ -4129,6 +4247,10 @@ func _ready() -> void:
 	omni(self, Vector3(-9.0, 2.3, 2.0), Color(1.0, 0.36, 0.55), 1.05, 7.0)
 	omni(self, Vector3(8.4, 2.2, 0.0), Color(0.40, 0.92, 0.86), 0.85, 6.5)
 	build_actors()
+	init_new_game() # P2-4 开局: 廉价直刀+基础装备+绷带x2, 欧元60
+	load_save() # 存档v2: 事件/店铺 + 背包/装备/货币/成长 (测试运行不读RPG进度)
+	if discovered_shops.is_empty():
+		discovered_shops["clinic"] = true # 出生点夜诊所默认已知, 不刷发现事件
 	build_hud()
 	apply_quality(quality_arg if quality_arg >= 0 else detect_quality(),
 		quality_arg >= 0)
@@ -4295,6 +4417,46 @@ func _ready() -> void:
 				apply_pose(hero_e, pose_parry("hero"))
 				apply_pose(entities[1], enemy_moves("claw")[0]["strike"])
 				spawn_float(hero_e, "格挡", Color(0.45, 0.95, 0.95))
+	if hud_shot != "":
+		match hud_shot:
+			"settings": open_menu("settings")
+			"bag": open_menu("bag")
+			"log": open_menu("log")
+			"dev": set_dev_mode(true)
+			"bleed":
+				hero_e["bleed"] = true
+				hero_e["hp"] = 168.0
+			"stance_atk": stance = "进攻"
+			"stance_parry": stance = "防反"
+			"stance_guard": stance = "死守"
+			"mapfull":
+				seed_hud_demo_events()
+				open_menu("map")
+			"eventhist":
+				seed_hud_demo_events()
+				open_menu("log")
+			"mapdemo":
+				seed_hud_demo_events()
+			"rpg_bag", "rpg_equip", "rpg_char", "rpg_skills", "rpg_quest", "rpg_team":
+				seed_rpg_demo()
+				open_menu({"rpg_bag": "bag", "rpg_equip": "bag", "rpg_char": "char",
+					"rpg_skills": "skills", "rpg_quest": "quest",
+					"rpg_team": "team"}[hud_shot])
+			"rpg_shop":
+				seed_rpg_demo()
+				money = 420
+				open_shop("weapon")
+		refresh_hud()
+	if hud_test:
+		hud_audit()
+	if event_test:
+		event_audit()
+	if bag_test:
+		bag_audit()
+	if menu_test:
+		menu_audit()
+	if font_test:
+		font_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -4313,7 +4475,7 @@ var hero_e: Dictionary = {}
 var hero_ring: MeshInstance3D
 var stance := "防反"
 # 六武器: 太刀/电弧长矛/双匕/双手重刃(慢重破防)/单手直刃(均衡精准)/剑盾(格挡最强)
-var hero_weapon := "katana"
+var hero_weapon := "single" # P2-4 开局廉价直刀 (单手直刃招式)
 var hero_weapon_nodes := {}
 var hero_scabbard: MeshInstance3D
 var hero_scabbard_base := Vector3.ZERO
@@ -4415,6 +4577,8 @@ var shot_kind := ""
 var hero_respawn_t := -1.0 # v0.6 死亡立刻重生倒计时 (0.9s 倒地+黑闪)
 var respawn_flash: ColorRect
 var hud_layer: CanvasLayer
+var hud_test := false
+var hud_shot := ""
 var stats_hero_respawns := 0
 var bandage_ring: MeshInstance3D
 var bandage_lab: Label3D
@@ -5421,11 +5585,11 @@ func set_weapon(sw: Node3D, grip: Vector3, dir: Vector3) -> void:
 	sw.basis = Basis(x, y, z)
 
 func log_msg(s: String) -> void:
-	log_lines.append(s)
-	if log_lines.size() > 3:
-		log_lines.pop_front()
-	if hud_log:
-		hud_log.text = "\n".join(log_lines)
+	# P2-3: 全部消息先分类过滤, 无意义消息(换武器/打法/倍速等)不入事件栏
+	var c := classify_log(s)
+	if c.is_empty():
+		return
+	add_event(str(c[0]), s, str(c[1]), float(c[2]), float(c[3]))
 
 # ---------- v0.8 真实拟音 (Hao 上传 CC0 weapons-apparel 包选材剪辑) ----------
 # 素材: assets/audio/foley/<cat>_<i>.ogg, tools/make_foley.py 生成。
@@ -5564,9 +5728,11 @@ func prof_dur_mult(prof: int) -> float:
 func prof_dmg_mult(prof: int) -> float:
 	return [0.85, 1.0, 1.10][prof]
 func set_prof(is_hero: bool, prof: int) -> void:
+	# 开发模式覆盖真实熟练度档 (正式档由武器命中次数成长)
 	unlock_audio()
 	play_sfx("ui", -12.0, 1.0)
 	if is_hero:
+		dev_prof_override = prof
 		hero_prof = prof
 	else:
 		enemy_prof = prof
@@ -6959,7 +7125,9 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 	spawn_float(e, "-%d" % int(round(dmg)), Color(1.0, 0.55, 0.48))
 	if e["kind"] == "hero":
 		stats["enemy_dmg"] = float(stats["enemy_dmg"]) + dmg
-		if rng.randf() < 0.55 and not e["bleed"]:
+		add_event("combat", "受伤", "hurt", dmg) # P2-3 连续受伤合并累计
+		apply_hero_wound(dmg) # P2-5 部位伤势真实累积
+		if rng.randf() < 0.55 * (1.0 - equip_bleed_resist()) and not e["bleed"]:
 			e["bleed"] = true
 			log_msg("出血了！撤回诊所包扎")
 		if e["state"] == "bandage":
@@ -6981,6 +7149,13 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 			if bandage_ring:
 				bandage_ring.visible = false
 				bandage_lab.visible = false
+		if e["kind"] != "hero" and int(e.get("team", 1)) == 1 \
+				and not attacker.is_empty() and int(attacker.get("team", 0)) == 0:
+			kills_total += 1
+			gain_exp(4)
+			if attacker["kind"] == "hero":
+				gain_weapon_xp(hero_weapon, 2)
+			check_quests()
 		start_death(e, from_pos, hit_info) # 按最后一击方向倒地动画, 不瞬发平躺(Hao)
 		log_msg("「%s」倒下了，点尸体搜刮（稍后街口刷新）" % e["name"] if e["kind"] != "hero" else "你倒在了夜市街上…")
 		if not attacker.is_empty():
@@ -7100,6 +7275,8 @@ func start_attack(e: Dictionary, foe: Dictionary) -> void:
 ## v0.7 血量重做: 单刀占血池 8-15%, 重刃高手上限 20% 硬顶, 护甲参与, 绝不一刀秒
 func calc_damage(att: Dictionary, foe: Dictionary, mv: Dictionary) -> float:
 	var dmg := float(mv["dmg"]) * prof_dmg_mult(prof_of(att))
+	if att["kind"] == "hero":
+		dmg *= equip_atk_mult() # P2-4 装备/饥饿/臂伤/过热独立修正
 	if bool(att.get("act", {}).get("counter", false)) and att["kind"] == "hero" and stance == "防反":
 		dmg *= 1.25 # 防反反击加成 (原1.35下调)
 	if att["kind"] == "hero" and stance == "进攻":
@@ -7241,6 +7418,9 @@ func resolve_hit(att: Dictionary, foe: Dictionary, mv: Dictionary) -> void:
 	if bool(mv.get("bash", false)):
 		play_sfx("block_shield", -7.0, 0.92, mid)
 	hitstop(0.10 if bool(mv.get("heavy", false)) else 0.065)
+	if att["kind"] == "hero":
+		gain_weapon_xp(hero_weapon, 1) # P2-5 命中涨当前武器熟练度
+		cyber_heat = clampf(cyber_heat + 4.0, 0.0, 100.0)
 	hurt(foe, dmg, arig.position, 0.44 if att_dagger else 0.48, att,
 		{"name": str(mv.get("name", "")), "stab": bool(mv.get("stab", false)),
 		"heavy": bool(mv.get("heavy", false)), "bash": bool(mv.get("bash", false)),
@@ -7491,7 +7671,8 @@ func update_entity(e: Dictionary, delta: float) -> void:
 					act["sfx_t"] = 0.85
 					play_sfx("gear_leather", -17.0, 0.92, rig.position + Vector3(0, 0.5, 0)) # 布料缠绕近似
 				if t >= dur:
-					bandages -= 1
+					consume_item("bandage") # P2-4 完成才扣背包绷带1
+					heal_wounds(18.0)
 					e["bleed"] = false
 					e["hp"] = minf(float(e["maxhp"]), float(e["hp"]) + 55.0)
 					e["state"] = "idle"
@@ -7533,7 +7714,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 		match str(e["state"]):
 			"move":
 				# 默认步行 2.85 (原4.3跑速口径; 武器轻重微调±4%), 为后续奔跑留差; 步态走姿
-				moving = walk_toward(e, e["dest"], delta, 2.85 * (0.5 + 0.5 * float(WEAPON_STATS[hero_weapon]["speed"])))
+				moving = walk_toward(e, e["dest"], delta, 2.85 * (0.5 + 0.5 * float(WEAPON_STATS[hero_weapon]["speed"])) * move_speed_mult())
 				run = false
 				if not moving:
 					e["state"] = "idle"
@@ -7552,17 +7733,22 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				else:
 					var cp: Vector3 = (corpse["rig"] as Rig).position
 					if rig.position.distance_to(cp) > 1.05:
-						moving = walk_toward(e, cp, delta, 2.85 * (0.5 + 0.5 * float(WEAPON_STATS[hero_weapon]["speed"])))
+						moving = walk_toward(e, cp, delta, 2.85 * (0.5 + 0.5 * float(WEAPON_STATS[hero_weapon]["speed"])) * move_speed_mult())
 						run = false
 					else:
 						corpse["looted"] = true
 						var gain_parts := rng.randi_range(1, 3)
-						parts += gain_parts
+						add_item("part", gain_parts) # P2-4 搜刮入背包
 						var gain := rng.randi_range(25, 60)
 						money += gain
 						play_sfx("gear_leather", -11.0, 1.0, cp + Vector3(0, 0.6, 0))
-						spawn_float(e, "+¥%d" % gain, Color(0.98, 0.85, 0.5))
-						log_msg("搜刮：零件+%d，金钱+%d" % [gain_parts, gain])
+						spawn_float(e, "+€%d" % gain, Color(0.98, 0.85, 0.5))
+						log_msg("搜刮：零件+%d，欧元+%d" % [gain_parts, gain])
+						for drop_id in loot_drop_for(corpse):
+							add_item(drop_id, 1, true)
+							spawn_float(e, str(item_def(drop_id)["name"]),
+								ITEM_QUALITY_COLORS[int(item_def(drop_id)["quality"])])
+						check_quests()
 						e["state"] = "idle"
 	else:
 		# v0.10 队伍AI: 选最近敌对目标; 队友跟随主角/集火主角目标, 敌人仇恨追击
@@ -7752,7 +7938,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 		idle["sh_l"] = (idle["sh_l"] as Vector3) + Vector3(0, br2 * 0.007, 0)
 		apply_pose(e, blend_pose(e["pose"], idle, clampf(delta * 6.0, 0, 1)))
 
-## v0.6 玩家死亡立刻重生: 诊所门口安全区, 满血清出血, 保留武器/熟练度/金钱零件
+## v0.6 玩家死亡立刻重生: 诊所门口安全区, 满血清出血, 保留武器/熟练度/欧元零件
 func respawn_hero() -> void:
 	var e := hero_e
 	var rig: Rig = e["rig"]
@@ -8009,7 +8195,7 @@ func combat_step(e: Dictionary, foe: Dictionary, delta: float) -> bool:
 				cd.y = 0
 				if cd.length() > 0.05:
 					approach_dir = cd.normalized()
-		want_vel = approach_dir * float(e["run_speed"]) * (float(WEAPON_STATS[hero_weapon]["speed"]) if e["kind"] == "hero" else 1.0)
+		want_vel = approach_dir * float(e["run_speed"]) * (float(WEAPON_STATS[hero_weapon]["speed"]) * move_speed_mult() if e["kind"] == "hero" else 1.0)
 	else:
 		# 间合管理: radial slide + 环绕 circle (旷野 L14662-14680)
 		var slide := 1.55
@@ -8135,6 +8321,15 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if demo:
 		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F9:
+			set_dev_mode(not dev_mode)
+			return
+		if event.keycode == KEY_ESCAPE and menu_open_id != "":
+			close_menu()
+			return
+	if menu_open_id != "":
+		return # 菜单打开时地图不接收点击/拖动/缩放, 防误触
 	# 捏合 (Mac 触控板/iPad 双指) 与触控板滚动缩放
 	if event is InputEventMagnifyGesture:
 		zoom_at(event.position, cam_zoom * event.factor)
@@ -8144,16 +8339,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
-			KEY_1: switch_weapon("katana")
-			KEY_2: switch_weapon("spear")
-			KEY_3: switch_weapon("daggers")
-			KEY_4: switch_weapon("great")
-			KEY_5: switch_weapon("single")
-			KEY_6: switch_weapon("shield")
+			KEY_1: if dev_mode: switch_weapon("katana")
+			KEY_2: if dev_mode: switch_weapon("spear")
+			KEY_3: if dev_mode: switch_weapon("daggers")
+			KEY_4: if dev_mode: switch_weapon("great")
+			KEY_5: if dev_mode: switch_weapon("single")
+			KEY_6: if dev_mode: switch_weapon("shield")
 			KEY_EQUAL, KEY_KP_ADD: set_zoom(cam_zoom * 1.15)
 			KEY_MINUS, KEY_KP_SUBTRACT: set_zoom(cam_zoom / 1.15)
-			KEY_0: reset_camera()
-			KEY_SPACE: set_game_speed(1.0 if game_speed == 0.0 else 0.0)
+			KEY_0: if dev_mode: reset_camera()
+			KEY_SPACE: if dev_mode: set_game_speed(1.0 if game_speed == 0.0 else 0.0)
 		return
 	# 滚轮缩放
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -8240,7 +8435,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			last_drag_pos = event.position
 
 func handle_click(at: Vector2) -> void:
-	if shop_open_id != "":
+	if shop_open_id != "" or menu_open_id != "":
 		return
 	if try_interact_at(at):
 		return
@@ -8311,6 +8506,2135 @@ func start_3v3() -> void:
 	log_msg("3对3开始：点地面全队撤退，点敌人集火")
 	print("[3v3] started mine=", mine.size(), " foes=", foes.size())
 
+## P2-1 HUD 审计: 真实注入点击/触摸, 验按钮消费不穿透地图/菜单防误触/开发模式默认隐藏
+func hud_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	if dev_panel.visible: fails.append("dev_visible_by_default")
+	# 右列五入口+地图: 平面图标代替文字 (有 HudIcon, 无常驻文字标签, 提示名齐)
+	for eid in ["bag", "char", "quest", "team", "settings"]:
+		var eb2: Button = entry_btns.get(eid)
+		if eb2 == null or not eb2.has_meta("hud_icon"):
+			fails.append("entry_no_icon:" + eid)
+			continue
+		if eb2.tooltip_text == "": fails.append("entry_no_tooltip:" + eid)
+		for ch in eb2.get_children():
+			if ch is Label:
+				fails.append("entry_has_text_label:" + eid)
+	# 底部攻/防/守/包扎: 平面图标代替文字 (刀/刀+盾/盾/绷带), 包扎仅数量角标
+	for snm in ["进攻", "防反", "死守", "包扎"]:
+		var sb2: Button = stance_btns.get(snm)
+		if sb2 == null or not sb2.has_meta("hud_icon"):
+			fails.append("stance_no_icon:" + snm)
+			continue
+		if sb2.tooltip_text == "": fails.append("stance_no_tooltip:" + snm)
+		for ch2 in sb2.get_children():
+			if ch2 is Label and not (snm == "包扎" and (ch2 as Label).text.begins_with("×")):
+				fails.append("stance_has_text_label:" + snm)
+	var dest0: Vector3 = hero_e["dest"]
+	# 鼠标点「进攻」图标: 应切打法, 不应给主角下移动指令
+	var atk: Button = stance_btns["进攻"]
+	var c := atk.get_global_rect().get_center()
+	var mot := InputEventMouseMotion.new()
+	mot.position = c
+	get_viewport().push_input(mot, true) # local coords
+	await get_tree().process_frame
+	for pressed in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = pressed
+		ev.position = c
+		ev.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		get_viewport().push_input(ev, true) # local coords
+		await get_tree().process_frame
+		await get_tree().process_frame
+	if stance != "进攻": fails.append("stance_click_no_effect")
+	if hero_e["has_dest"] or hero_e["dest"] != dest0: fails.append("stance_click_penetrated_map")
+	# 触摸点「设置」入口: 应开菜单
+	var setb: Button = entry_btns["settings"]
+	var c2 := setb.get_global_rect().get_center()
+	for pressed in [true, false]:
+		var tev := InputEventScreenTouch.new()
+		tev.index = 0
+		tev.pressed = pressed
+		tev.position = c2
+		get_viewport().push_input(tev, true) # local coords
+		await get_tree().process_frame
+	if menu_open_id != "settings": fails.append("settings_touch_no_open:" + menu_open_id)
+	# 菜单打开时点地图中央: 不移动
+	var vp := get_viewport().get_visible_rect().size
+	for pressed in [true, false]:
+		var ev2 := InputEventMouseButton.new()
+		ev2.button_index = MOUSE_BUTTON_LEFT
+		ev2.pressed = pressed
+		ev2.position = Vector2(vp.x * 0.5, vp.y * 0.45)
+		get_viewport().push_input(ev2, true) # local coords
+		await get_tree().process_frame
+	if hero_e["has_dest"]: fails.append("menu_open_map_click_moved")
+	close_menu()
+	# F9 开关开发模式
+	for i in range(2):
+		var kev := InputEventKey.new()
+		kev.keycode = KEY_F9
+		kev.pressed = true
+		get_viewport().push_input(kev, true) # local coords
+		await get_tree().process_frame
+		if i == 0 and not dev_panel.visible: fails.append("f9_dev_not_shown")
+		if i == 1 and dev_panel.visible: fails.append("f9_dev_not_hidden")
+	# P2-2: 点小地图展开全图(不瞬移/不下移动指令), 再点关闭
+	if minimap_view == null or minimap_btn == null:
+		fails.append("minimap_missing")
+	else:
+		var hp_before: Vector3 = (hero_e["rig"] as Rig).position
+		var mc := minimap_btn.get_global_rect().get_center()
+		for pressed in [true, false]:
+			var mev := InputEventMouseButton.new()
+			mev.button_index = MOUSE_BUTTON_LEFT
+			mev.pressed = pressed
+			mev.position = mc
+			get_viewport().push_input(mev, true)
+			await get_tree().process_frame
+		if menu_open_id != "map" or not fullmap_panel.visible:
+			fails.append("minimap_click_no_fullmap:" + menu_open_id)
+		if hero_e["has_dest"] or (hero_e["rig"] as Rig).position.distance_to(hp_before) > 0.01:
+			fails.append("minimap_click_teleport_or_move")
+		var fc := fullmap_panel.get_global_rect().get_center()
+		for pressed in [true, false]:
+			var fev := InputEventMouseButton.new()
+			fev.button_index = MOUSE_BUTTON_LEFT
+			fev.pressed = pressed
+			fev.position = fc
+			get_viewport().push_input(fev, true)
+			await get_tree().process_frame
+		if menu_open_id != "" or fullmap_panel.visible:
+			fails.append("fullmap_click_no_close:" + menu_open_id)
+	# P2-3: 事件栏默认3条, 点栏头展开历史, 关闭恢复
+	if event_labels.size() != 3:
+		fails.append("event_bar_not_3")
+	if event_head_btn == null:
+		fails.append("event_head_missing")
+	else:
+		var ec := event_head_btn.get_global_rect().get_center()
+		for pressed in [true, false]:
+			var eev := InputEventMouseButton.new()
+			eev.button_index = MOUSE_BUTTON_LEFT
+			eev.pressed = pressed
+			eev.position = ec
+			get_viewport().push_input(eev, true)
+			await get_tree().process_frame
+		if menu_open_id != "log" or not event_panel.visible:
+			fails.append("event_head_no_history:" + menu_open_id)
+		close_menu()
+		if event_panel.visible:
+			fails.append("event_history_no_close")
+	print("HUD_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" stance=", stance, " menu=", menu_open_id, " dev=", dev_mode)
+	get_tree().quit()
+
+# ---------- P2-2 小地图 + P2-3 事件栏 (只加 UI/记录层) ----------
+# 小地图数据与世界同源: 道路=WALK_RECTS, 建筑=obstacles 碰撞矩形,
+# 店铺=interact_points+初版五摊/夜诊所/蛋烘糕坐标, 街口=EXIT_POINTS。
+# 不手绘假图, 建筑绝不画成道路。敌人仅 <=14m 或已仇恨(已发现)显示。
+# 事件栏: 分类颜色/合并/筛选/时间戳, 与右列日志入口同一数据;
+# 最小存档 user://ye_shi_save.json 只存事件记录+已发现店铺, 非完整存档系统。
+
+const MAP_ENEMY_RADIUS := 14.0 # 与自动锁敌范围一致
+const MAP_DISCOVER_RADIUS := 8.0
+var map_test := false
+var event_test := false
+var minimap_btn: Button
+var minimap_view: MinimapView
+var fullmap_panel: Panel
+var fullmap_view: MinimapView
+var map_tick := 0.0
+var discover_tick := 0.0
+var discovered_shops := {}
+var _map_shops_cache: Array = []
+var events: Array = [] # {t,cat,text,base,key,count,amount,amount2}
+var event_labels: Array = []
+var event_head_btn: Button
+var event_panel: Panel
+var event_list_box: VBoxContainer
+var event_filter := "all"
+var event_filter_btns := {}
+var save_path := "user://ye_shi_save.json"
+var save_dirty := false
+var save_tick := 0.0
+const EVENT_COLORS := {
+	"combat": Color(0.98, 0.58, 0.50), "loot": Color(0.98, 0.85, 0.50),
+	"trade": Color(0.55, 0.95, 0.80), "npc": Color(0.68, 0.82, 0.98),
+	"quest": Color(0.88, 0.72, 0.98)}
+const EVENT_CAT_NAMES := {"combat": "战斗", "loot": "拾取", "trade": "交易",
+	"npc": "NPC", "quest": "任务"}
+
+class MinimapView:
+	extends Control
+	var roads: Array = [] # [Rect2, Color]
+	var buildings: Array = [] # Rect2
+	var shops: Array = [] # {name, pos:Vector2, disc:bool}
+	var exits: Array = [] # Vector2
+	var enemies: Array = [] # Vector2
+	var player := Vector2.ZERO
+	var player_dir := Vector2(0, 1)
+	var bounds := Rect2(-70.0, -50.0, 106.0, 79.0) # = WORLD_BOUNDS
+	var full_mode := false
+	var font_ref: Font
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip_contents = true # 裁切范围外道路/建筑, 不溢出盖货币
+	func map_rect() -> Rect2:
+		var pad := 14.0 if full_mode else 6.0
+		var avail := size - Vector2(pad * 2.0, pad * 2.0)
+		var sc := minf(avail.x / bounds.size.x, avail.y / bounds.size.y)
+		var w := bounds.size.x * sc
+		var h := bounds.size.y * sc
+		return Rect2((size.x - w) * 0.5, (size.y - h) * 0.5, w, h)
+	func world_to_map(p: Vector2) -> Vector2:
+		var r := map_rect()
+		return r.position + Vector2(
+			(p.x - bounds.position.x) / bounds.size.x * r.size.x,
+			(p.y - bounds.position.y) / bounds.size.y * r.size.y)
+	func map_to_world(p: Vector2) -> Vector2:
+		var r := map_rect()
+		return bounds.position + Vector2(
+			(p.x - r.position.x) / r.size.x * bounds.size.x,
+			(p.y - r.position.y) / r.size.y * bounds.size.y)
+	func rect_to_map(r: Rect2) -> Rect2:
+		var a := world_to_map(r.position)
+		var b := world_to_map(r.end)
+		return Rect2(a, b - a)
+	func is_road_at(p: Vector2) -> bool:
+		var on_road := false
+		for rd in roads:
+			if (rd[0] as Rect2).has_point(p):
+				on_road = true
+				break
+		if not on_road:
+			return false
+		for b in buildings:
+			if (b as Rect2).has_point(p):
+				return false # 建筑覆盖道路, 绝不显示为道路
+		return true
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.07, 0.08, 0.10, 0.90))
+		for rd in roads:
+			draw_rect(rect_to_map(rd[0]), rd[1])
+		for b in buildings:
+			var br := rect_to_map(b)
+			if br.size.x < 1.0 or br.size.y < 1.0:
+				continue
+			draw_rect(br, Color(0.12, 0.14, 0.18, 0.98))
+			if full_mode or br.size.x > 7.0:
+				draw_rect(br, Color(0.30, 0.34, 0.40, 0.85), false, 1.0)
+		# 双街口: 琥珀菱形
+		for ex in exits:
+			var c := world_to_map(ex)
+			var r := 6.0 if full_mode else 4.0
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r),
+				c + Vector2(r, 0), c + Vector2(0, r), c + Vector2(-r, 0)]),
+				Color(0.98, 0.78, 0.35))
+			if full_mode and font_ref:
+				draw_string(font_ref, c + Vector2(-24, r + 15),
+					"西街口" if ex.x < 0.0 else "东街口",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.98, 0.85, 0.55))
+		# 已发现店铺: 暖黄点+圈, 全图标名; 未发现不显示
+		for sh in shops:
+			if not sh["disc"]:
+				continue
+			var c2 := world_to_map(sh["pos"])
+			draw_circle(c2, 4.6 if full_mode else 3.2, Color(0.98, 0.80, 0.42))
+			draw_arc(c2, 7.0 if full_mode else 5.0, 0, TAU, 24,
+				Color(0.98, 0.80, 0.42, 0.65), 1.4)
+			if full_mode and font_ref:
+				draw_string(font_ref, c2 + Vector2(9, 5), str(sh["name"]),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.94, 0.90, 0.80))
+		# 敌对: 暗红点 (仅近距/已发现, 由外层过滤)
+		for en in enemies:
+			var c3 := world_to_map(en)
+			draw_circle(c3, 4.4 if full_mode else 3.4, Color(0.62, 0.16, 0.14))
+			draw_arc(c3, 4.4 if full_mode else 3.4, 0, TAU, 20,
+				Color(0.92, 0.42, 0.36, 0.9), 1.2)
+		# 玩家: 青色方向三角+白心
+		var pc := world_to_map(player)
+		var d := player_dir.normalized()
+		if d.length() < 0.1:
+			d = Vector2(0, 1)
+		var nor := Vector2(-d.y, d.x)
+		var pr := 8.0 if full_mode else 6.0
+		draw_colored_polygon(PackedVector2Array([pc + d * pr,
+			pc - d * pr * 0.72 + nor * pr * 0.58,
+			pc - d * pr * 0.72 - nor * pr * 0.58]), Color(0.30, 0.95, 0.90))
+		draw_circle(pc, 2.0, Color(0.96, 1.0, 1.0))
+		if font_ref:
+			draw_string(font_ref, Vector2(8, 18), "北",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 13 if full_mode else 11,
+				Color(0.62, 0.78, 0.84))
+
+func map_shops() -> Array:
+	if not _map_shops_cache.is_empty():
+		return _map_shops_cache
+	var out: Array = []
+	for ip in interact_points:
+		out.append({"id": ip["id"], "name": ip["name"],
+			"pos": Vector2((ip["pos"] as Vector3).x, (ip["pos"] as Vector3).z)})
+	# 初版五摊+夜诊所+蛋烘糕 (原坐标, 与 build_stalls_and_signs 同源)
+	for spec in [["clinic", "夜诊所", Vector2(6.4, -6.9)],
+			["bbq", "串烧摊", Vector2(-6.3, -5.0)],
+			["repair", "修理摊", Vector2(-2.3, -5.95)],
+			["noodle", "面馆", Vector2(1.45, -5.45)],
+			["supply", "补给摊", Vector2(-8.9, -0.6)],
+			["liquor", "酒水摊", Vector2(-8.7, 3.4)],
+			["egg", "蛋烘糕", Vector2(10.55, 3.6)]]:
+		out.append({"id": spec[0], "name": spec[1], "pos": spec[2]})
+	_map_shops_cache = out
+	return out
+
+func visible_enemies() -> Array:
+	var out: Array = []
+	if hero_e.is_empty():
+		return out
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	for e in entities:
+		if e["kind"] == "hero" or int(e.get("team", 1)) == 0:
+			continue
+		if e["dead"] or e.get("parked", false):
+			continue
+		var ep: Vector3 = (e["rig"] as Rig).position
+		# 仅近距离(<=14m)或已发现(仇恨中)才显示, 脱离即消失
+		if hp.distance_to(ep) <= MAP_ENEMY_RADIUS or bool(e.get("aggro", false)):
+			out.append(e)
+	return out
+
+func refresh_map_data(view: MinimapView) -> void:
+	if view == null or hero_e.is_empty():
+		return
+	var roads: Array = []
+	for i in range(WALK_RECTS.size()):
+		var c := Color(0.46, 0.48, 0.52, 0.96) # 灰色道路
+		if i == 0:
+			c = Color(0.52, 0.53, 0.56, 0.96) # 中央广场稍亮
+		elif i == 6:
+			c = Color(0.20, 0.28, 0.42, 0.96) # 篮球场深蓝
+		roads.append([WALK_RECTS[i], c])
+	view.roads = roads
+	var blds: Array = []
+	for r in obstacles:
+		var rr: Rect2 = r
+		if rr.get_area() >= 1.2 and rr.size.x >= 0.7 and rr.size.y >= 0.7:
+			blds.append(rr)
+	view.buildings = blds
+	var shs: Array = []
+	for sh in map_shops():
+		shs.append({"name": sh["name"], "pos": sh["pos"],
+			"disc": bool(discovered_shops.get(sh["id"], false))})
+	view.shops = shs
+	var exs: Array = []
+	for ex in EXIT_POINTS:
+		exs.append(Vector2(ex.x, ex.z))
+	view.exits = exs
+	var ens: Array = []
+	for e in visible_enemies():
+		var ep: Vector3 = (e["rig"] as Rig).position
+		ens.append(Vector2(ep.x, ep.z))
+	view.enemies = ens
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	view.player = Vector2(hp.x, hp.z)
+	if view.full_mode:
+		view.bounds = WORLD_BOUNDS
+	else:
+		var district := Rect2(-42.0, -32.0, 78.0, 61.0) # 街区裁切放大, 清晰优先
+		view.bounds = district if district.grow(-2.0).has_point(view.player) else WORLD_BOUNDS
+	var ry: float = (hero_e["rig"] as Rig).rotation.y
+	view.player_dir = Vector2(-sin(ry), -cos(ry)) # 与 atan2(-dx,-dz) 朝向约定一致
+	view.queue_redraw()
+
+func mark_shop_discovered(id: String, announce := true) -> void:
+	if discovered_shops.get(id, false):
+		return
+	discovered_shops[id] = true
+	save_dirty = true
+	if announce:
+		for sh in map_shops():
+			if sh["id"] == id:
+				add_event("npc", "发现店铺：「%s」" % sh["name"], "disc:" + id)
+				break
+
+func check_shop_discovery() -> void:
+	if hero_e.is_empty():
+		return
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	for sh in map_shops():
+		if discovered_shops.get(sh["id"], false):
+			continue
+		var sp: Vector2 = sh["pos"]
+		if Vector2(hp.x, hp.z).distance_to(sp) <= MAP_DISCOVER_RADIUS:
+			mark_shop_discovered(sh["id"], hud_shot == "")
+
+# ---- 事件栏 ----
+func classify_log(s: String) -> Array:
+	# 返回 [cat, merge_key, amount, amount2]; [] = 无意义消息不入栏
+	for pre in ["换武器", "打法：", "倍速：", "视角回正", "声音已开启",
+			"画质：", "点地面移动", "锁定「", "目标倒下，自动锁定",
+			"前往「", "蹲下包扎中", "3对3开始", "格挡反击"]:
+		if s.begins_with(pre):
+			return []
+	if "熟练度：" in s:
+		return []
+	if s.begins_with("搜刮："):
+		var nums := []
+		var cur := ""
+		for ch in s:
+			if ch.is_valid_int():
+				cur += ch
+			elif cur != "":
+				nums.append(int(cur)); cur = ""
+		if cur != "":
+			nums.append(int(cur))
+		return ["loot", "loot", float(nums[1]) if nums.size() > 1 else 0.0,
+			float(nums[0]) if nums.size() > 0 else 0.0]
+	if "倒下了" in s and not s.begins_with("你"):
+		return ["combat", "kill", 0.0, 0.0]
+	if s.begins_with("你倒在了") or s.begins_with("出血了") \
+			or "包扎被" in s or "出招被打断" in s:
+		return ["combat", "", 0.0, 0.0]
+	if "招架" in s or "格挡" in s or "闪身" in s:
+		return [] # 连续攻防微事件不刷栏
+	for pre2 in ["买了", "卖零件", "卖出", "欧元不足", "睡了一晚", "小睡",
+			"一杯下肚", "请全场", "义体修复", "义体校准", "武器外观", "换上",
+			"装备：", "卸下：", "吃了"]:
+		if s.begins_with(pre2):
+			return ["trade", "", 0.0, 0.0]
+	if s.begins_with("拾取："):
+		return ["loot", "", 0.0, 0.0]
+	if s.begins_with("任务完成") or s.begins_with("任务奖励") \
+			or "熟练度提升" in s or s.begins_with("等级提升"):
+		return ["quest", "", 0.0, 0.0]
+	if "心脏是租来的" in s:
+		return ["quest", "heart", 0.0, 0.0]
+	if s.begins_with("走进「") or "盯上" in s or s.begins_with("街口") \
+			or s.begins_with("包扎完成") or s.begins_with("在诊所门口重生") \
+			or s.begins_with("没有绷带"):
+		return ["npc", "", 0.0, 0.0]
+	# 招式名等其余短消息不入栏 (只收六类有意义事件)
+	return []
+
+func event_text(e: Dictionary) -> String:
+	var n := int(e["count"])
+	match str(e["key"]):
+		"hurt":
+			return "受伤 -%d%s" % [int(round(float(e["amount"]))),
+				"（×%d）" % n if n > 1 else ""]
+		"kill":
+			if n > 1:
+				return "击倒 ×%d（最近%s）" % [n, str(e["base"]).get_slice("」", 0) + "」"]
+			return str(e["base"])
+		"loot":
+			return "搜刮：零件+%d，欧元+%d%s" % [int(e["amount2"]),
+				int(e["amount"]), "（×%d）" % n if n > 1 else ""]
+	return str(e["base"]) + (" ×%d" % n if n > 1 else "")
+
+func add_event(cat: String, base: String, key := "", amount := 0.0,
+		amount2 := 0.0, window := 6.0) -> void:
+	if key != "" and not events.is_empty():
+		var last: Dictionary = events[events.size() - 1]
+		if str(last["key"]) == key and game_t - float(last["t"]) <= window:
+			last["count"] = int(last["count"]) + 1
+			last["amount"] = float(last["amount"]) + amount
+			last["amount2"] = float(last["amount2"]) + amount2
+			last["base"] = base
+			last["t"] = game_t
+			last["text"] = event_text(last)
+			_after_event_change()
+			return
+	var e := {"t": game_t, "cat": cat, "base": base, "key": key,
+		"count": 1, "amount": amount, "amount2": amount2, "text": ""}
+	e["text"] = event_text(e)
+	events.append(e)
+	if events.size() > 200:
+		events.pop_front()
+	_after_event_change()
+
+func _after_event_change() -> void:
+	log_history = []
+	for e in events:
+		log_history.append(e["text"])
+	refresh_event_bar()
+	if event_panel and event_panel.visible:
+		rebuild_event_list()
+	save_dirty = true
+
+func refresh_event_bar() -> void:
+	if event_labels.is_empty():
+		return
+	var recent: Array = events.slice(maxi(0, events.size() - 3))
+	for i in range(3):
+		var lab: Label = event_labels[i]
+		if i < recent.size():
+			var e: Dictionary = recent[i]
+			lab.text = "● " + str(e["text"])
+			lab.add_theme_color_override("font_color",
+				EVENT_COLORS.get(e["cat"], Color(0.88, 0.92, 0.94)))
+		else:
+			lab.text = ""
+
+func event_filter_match(cat: String) -> bool:
+	match event_filter:
+		"all": return true
+		"combat": return cat == "combat"
+		"loottrade": return cat in ["loot", "trade"]
+		"npcquest": return cat in ["npc", "quest"]
+	return true
+
+func rebuild_event_list() -> void:
+	if event_list_box == null:
+		return
+	for ch in event_list_box.get_children():
+		ch.queue_free()
+	var shown := 0
+	for i in range(events.size() - 1, -1, -1): # 最新在上, 可滚动回看
+		var e: Dictionary = events[i]
+		if not event_filter_match(str(e["cat"])):
+			continue
+		shown += 1
+		var mm := int(float(e["t"])) / 60
+		var ss := int(float(e["t"])) % 60
+		var lab := Label.new()
+		lab.text = "[%02d:%02d] %s · %s" % [mm, ss,
+			EVENT_CAT_NAMES.get(e["cat"], e["cat"]), e["text"]]
+		lab.add_theme_font_override("font", font)
+		lab.add_theme_font_size_override("font_size", 16)
+		lab.add_theme_color_override("font_color",
+			EVENT_COLORS.get(e["cat"], Color(0.9, 0.92, 0.94)))
+		lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lab.custom_minimum_size = Vector2(500, 0)
+		event_list_box.add_child(lab)
+	if shown == 0:
+		var lab2 := Label.new()
+		lab2.text = "（此分类暂无记录）"
+		lab2.add_theme_font_override("font", font)
+		lab2.add_theme_font_size_override("font_size", 16)
+		lab2.add_theme_color_override("font_color", Color(0.62, 0.70, 0.76))
+		event_list_box.add_child(lab2)
+	for fid in event_filter_btns.keys():
+		(event_filter_btns[fid] as Button).modulate = \
+			Color(1.45, 1.45, 1.45) if fid == event_filter else Color(0.75, 0.75, 0.75)
+
+func build_map_event_panels(root: Control) -> void:
+	# 全图面板: 点击任意处关闭, 不瞬移/不下指令
+	fullmap_panel = Panel.new()
+	fullmap_panel.anchor_left = 0.5; fullmap_panel.anchor_right = 0.5
+	fullmap_panel.anchor_top = 0.5; fullmap_panel.anchor_bottom = 0.5
+	fullmap_panel.position = Vector2(-470, -330)
+	fullmap_panel.size = Vector2(940, 660)
+	fullmap_panel.add_theme_stylebox_override("panel",
+		_hud_style(Color(0.04, 0.05, 0.07, 0.95), Color(0.35, 0.85, 0.85, 0.45), 8))
+	fullmap_panel.visible = false
+	root.add_child(fullmap_panel)
+	_hud_label(fullmap_panel, "下城区 · 夜市街（点击关闭）", Vector2(24, 14),
+		24, Color(0.45, 0.95, 0.90))
+	_hud_label(fullmap_panel,
+		"青=你 · 暗红=近距/已发现敌对 · 暖黄=已发现店铺 · 琥珀=街口",
+		Vector2(24, 48), 15, Color(0.72, 0.78, 0.84))
+	fullmap_view = MinimapView.new()
+	fullmap_view.full_mode = true
+	fullmap_view.font_ref = font
+	fullmap_view.position = Vector2(16, 80)
+	fullmap_view.size = Vector2(908, 564)
+	fullmap_panel.add_child(fullmap_view)
+	var fbtn := Button.new()
+	fbtn.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fbtn.focus_mode = Control.FOCUS_NONE
+	fbtn.modulate = Color(1, 1, 1, 0)
+	fullmap_panel.add_child(fbtn)
+	fbtn.pressed.connect(func() -> void:
+		unlock_audio(); play_sfx("ui", -12.0, 1.0); close_menu())
+	# 事件历史面板: 筛选+滚动回看+时间戳, 查看不暂停战斗
+	event_panel = Panel.new()
+	event_panel.anchor_left = 0.5; event_panel.anchor_right = 0.5
+	event_panel.anchor_top = 0.5; event_panel.anchor_bottom = 0.5
+	event_panel.position = Vector2(-300, -280)
+	event_panel.size = Vector2(600, 560)
+	event_panel.add_theme_stylebox_override("panel",
+		_hud_style(Color(0.04, 0.05, 0.07, 0.95), Color(0.35, 0.85, 0.85, 0.45), 8))
+	event_panel.visible = false
+	root.add_child(event_panel)
+	_hud_label(event_panel, "事件记录", Vector2(24, 16), 26, Color(0.45, 0.95, 0.90))
+	var filters := [["all", "全部"], ["combat", "战斗"],
+		["loottrade", "拾取/交易"], ["npcquest", "NPC/任务"]]
+	for i in range(filters.size()):
+		var fid: String = filters[i][0]
+		var fb := _row_btn(event_panel, filters[i][1],
+			Rect2(24 + i * 138, 58, 128, 40))
+		event_filter_btns[fid] = fb
+		fb.pressed.connect(func() -> void:
+			event_filter = fid
+			rebuild_event_list())
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(24, 110)
+	scroll.size = Vector2(552, 368)
+	event_panel.add_child(scroll)
+	event_list_box = VBoxContainer.new()
+	event_list_box.add_theme_constant_override("separation", 7)
+	scroll.add_child(event_list_box)
+	var eclose := _row_btn(event_panel, "关闭", Rect2(24, 492, 552, 48))
+	eclose.pressed.connect(func() -> void:
+		unlock_audio(); play_sfx("ui", -12.0, 1.0); close_menu())
+
+func seed_hud_demo_events() -> void:
+	# 截图演示: 经真实 log_msg/add_event 路径注入, 非伪造界面
+	add_event("combat", "受伤", "hurt", 18.0)
+	add_event("combat", "受伤", "hurt", 24.0)
+	log_msg("「爪刃混混」倒下了，点尸体搜刮（稍后街口刷新）")
+	log_msg("搜刮：零件+2，欧元+41")
+	log_msg("买了绷带")
+	refresh_event_bar()
+
+# ---- 存档 v2: 事件/店铺 + 背包/装备/货币/成长/生存 (自动读档) ----
+func save_game() -> void:
+	var data := {"version": 2, "events": events,
+		"discovered": discovered_shops.keys(),
+		"money": money, "bag": bag, "equip": equip,
+		"weapon_xp": weapon_xp, "level": hero_level, "exp": hero_exp,
+		"hunger": hunger, "fatigue": fatigue, "wounds": wounds,
+		"cyber_integrity": cyber_integrity, "kills": kills_total,
+		"quests": quests, "clues": clues, "weapon_skin": weapon_skin,
+		"hp": float(hero_e.get("hp", 240.0)),
+		"maxhp": float(hero_e.get("maxhp", 240.0)),
+		"bleed": bool(hero_e.get("bleed", false))}
+	var f := FileAccess.open(save_path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(data))
+		f.close()
+	save_dirty = false
+
+func load_save() -> void:
+	if not FileAccess.file_exists(save_path):
+		return
+	var f := FileAccess.open(save_path, FileAccess.READ)
+	if f == null:
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return
+	events = (parsed.get("events", []) as Array).slice(-200)
+	for id in parsed.get("discovered", []):
+		discovered_shops[str(id)] = true
+	log_history = []
+	for e in events:
+		log_history.append(e.get("text", ""))
+	# 测试/截图运行不读 RPG 进度, 保证回归确定性 (bagtest 内手动往返验证)
+	if is_test_run() or int(parsed.get("version", 1)) < 2:
+		return
+	money = int(parsed.get("money", 60))
+	bag = {}
+	for id in (parsed.get("bag", {}) as Dictionary).keys():
+		if ITEM_DEFS.has(str(id)):
+			bag[str(id)] = int(parsed["bag"][id])
+	if bag.is_empty():
+		init_new_game()
+		return
+	equip = {"main": "w_single_cheap", "off": "", "head": "", "body": "",
+		"legs": "", "cyber": ""}
+	for slot in SLOT_ORDER:
+		var id := str((parsed.get("equip", {}) as Dictionary).get(slot, ""))
+		if id != "" and owns_item(id) and str(item_def(id).get("slot", "")) == slot:
+			equip[slot] = id
+	if str(equip["main"]) == "" or not owns_item(str(equip["main"])):
+		equip["main"] = "w_single_cheap"
+		if not owns_item("w_single_cheap"):
+			bag["w_single_cheap"] = 1
+	weapon_xp = {}
+	for k in (parsed.get("weapon_xp", {}) as Dictionary).keys():
+		weapon_xp[str(k)] = int(parsed["weapon_xp"][k])
+	hero_level = maxi(1, int(parsed.get("level", 1)))
+	hero_exp = int(parsed.get("exp", 0))
+	hunger = clampf(float(parsed.get("hunger", 82.0)), 0.0, 100.0)
+	fatigue = clampf(float(parsed.get("fatigue", 88.0)), 0.0, 100.0)
+	for k in wounds.keys():
+		wounds[k] = clampf(float((parsed.get("wounds", {}) as Dictionary).get(k, 0.0)), 0.0, 100.0)
+	cyber_integrity = clampf(float(parsed.get("cyber_integrity", 100.0)), 0.0, 100.0)
+	kills_total = int(parsed.get("kills", 0))
+	quests = parsed.get("quests", {"rent": {"state": "active"},
+		"cleaner": {"state": "active"}})
+	clues = parsed.get("clues", clues)
+	weapon_skin = int(parsed.get("weapon_skin", 0))
+	sync_bag_mirrors()
+	if not hero_e.is_empty():
+		hero_e["maxhp"] = float(parsed.get("maxhp", 240.0))
+		hero_e["hp"] = clampf(float(parsed.get("hp", hero_e["maxhp"])), 1.0,
+			float(hero_e["maxhp"]))
+		hero_e["bleed"] = bool(parsed.get("bleed", false))
+		hero_e["armor"] = equip_def_total()
+		switch_weapon(equipped_weapon_kind(), true)
+		apply_weapon_skin()
+	update_hero_prof()
+
+func reset_save() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	events = []
+	discovered_shops = {"clinic": true}
+	init_new_game()
+	if not hero_e.is_empty():
+		hero_e["maxhp"] = 240.0
+		hero_e["hp"] = 240.0
+		hero_e["bleed"] = false
+	weapon_skin = 0
+	apply_weapon_skin()
+	refresh_event_bar()
+	refresh_hud()
+	log_msg("存档已重置，新开局：廉价直刀，欧元 €60")
+
+## P2-3 验收: 合并/过滤/筛选/存档读写 (同步审计)
+func event_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	events = []
+	discovered_shops = {}
+	game_t = 125.0
+	add_event("combat", "受伤", "hurt", 10.0)
+	add_event("combat", "受伤", "hurt", 15.0)
+	add_event("combat", "受伤", "hurt", 5.0)
+	if events.size() != 1 or int(events[0]["count"]) != 3 \
+			or float(events[0]["amount"]) != 30.0:
+		fails.append("hurt_merge")
+	log_msg("「爪刃混混」倒下了，点尸体搜刮（稍后街口刷新）")
+	log_msg("「长矛安保」倒下了，点尸体搜刮（稍后街口刷新）")
+	if events.size() != 2 or int(events[1]["count"]) != 2:
+		fails.append("kill_merge")
+	log_msg("搜刮：零件+2，欧元+40")
+	log_msg("搜刮：零件+1，欧元+25")
+	if events.size() != 3 or int(events[2]["amount"]) != 65 \
+			or int(events[2]["amount2"]) != 3:
+		fails.append("loot_merge")
+	var before := events.size()
+	log_msg("换武器：太刀（均衡六招）")
+	log_msg("打法：进攻")
+	log_msg("面")
+	if events.size() != before:
+		fails.append("noise_not_filtered")
+	log_msg("买了绷带")
+	log_msg("走进「面馆」")
+	# 筛选计数
+	var counts := {}
+	for fid in ["all", "combat", "loottrade", "npcquest"]:
+		event_filter = fid
+		var n := 0
+		for e in events:
+			if event_filter_match(str(e["cat"])):
+				n += 1
+		counts[fid] = n
+	if counts != {"all": 5, "combat": 2, "loottrade": 2, "npcquest": 1}:
+		fails.append("filter_counts:" + str(counts))
+	# 默认栏只显示最近3条且非空
+	refresh_event_bar()
+	var bar_shown := 0
+	for lab in event_labels:
+		if (lab as Label).text != "":
+			bar_shown += 1
+	if bar_shown != 3:
+		fails.append("bar_not_3_shown:%d" % bar_shown)
+	# 存档读写往返
+	mark_shop_discovered("noodle", false)
+	save_game()
+	var saved_events := events.size()
+	events = []
+	discovered_shops = {}
+	load_save()
+	if events.size() != saved_events or not discovered_shops.get("noodle", false):
+		fails.append("save_roundtrip")
+	print("EVENT_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" events=", events.size(), " counts=", counts,
+		" texts=", events.map(func(e: Dictionary) -> String: return str(e["text"])))
+	get_tree().quit()
+
+## P2-2 验收: 真实点击跑完整环路, 采样小地图映射/建筑道路/敌人显隐
+var map_step := 0
+var map_t := 0.0
+var map_leg := 1
+var map_log: Array = []
+var map_max_err := 0.0
+func map_test_update(delta: float) -> void:
+	if shop_menu and shop_menu.visible:
+		close_shop()
+	map_t += delta
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	match map_step:
+		0:
+			if map_t > 0.4:
+				unlock_audio()
+				# 敌人显隐单元检查 (同步, 不等帧)
+				var foe: Dictionary = entities[1]
+				foe["parked"] = false
+				foe["dead"] = false
+				(foe["rig"] as Rig).visible = true
+				(foe["rig"] as Rig).position = hp + Vector3(30, 0, 0)
+				foe["aggro"] = false
+				var far_hidden: bool = not visible_enemies().has(foe)
+				(foe["rig"] as Rig).position = hp + Vector3(6, 0, 0)
+				var near_shown: bool = visible_enemies().has(foe)
+				(foe["rig"] as Rig).position = hp + Vector3(30, 0, 0)
+				foe["aggro"] = true
+				var aggro_shown: bool = visible_enemies().has(foe)
+				foe["aggro"] = false
+				map_log.append("enemy_visibility far_hidden=%s near=%s aggro_far=%s %s" % [
+					str(far_hidden), str(near_shown), str(aggro_shown),
+					"PASS" if far_hidden and near_shown and aggro_shown else "FAIL"])
+				_park_all_foes()
+				hero_e["hp"] = 999.0
+				# 建筑不显示为道路: 武器店建筑矩形中心 vs 西主干道点
+				refresh_map_data(minimap_view)
+				var bld_ok := false
+				for b in minimap_view.buildings:
+					var br: Rect2 = b
+					if br.get_area() > 20.0:
+						bld_ok = not minimap_view.is_road_at(br.get_center())
+						break
+				var road_ok: bool = minimap_view.is_road_at(Vector2(-19.5, 0.0))
+				map_log.append("building_not_road=%s road_is_road=%s %s" % [
+					str(bld_ok), str(road_ok),
+					"PASS" if bld_ok and road_ok else "FAIL"])
+				base_time_scale = 4.0
+				Engine.time_scale = 4.0
+				map_leg = 1
+				map_step = 1
+				map_t = 0.0
+		1:
+			var dest: Vector3 = V10_RING[map_leg][1]
+			_v09_click_world(dest)
+			cam_pan = Vector3.ZERO
+			map_step = 2
+			map_t = 0.0
+		2:
+			var dest2: Vector3 = V10_RING[map_leg][1]
+			var arrived: bool = hp.distance_to(dest2) < 1.4 \
+				and hero_e["state"] == "idle"
+			if not arrived and hero_e["state"] == "idle" and map_t > 1.0:
+				_v09_click_world(dest2)
+				cam_pan = Vector3.ZERO
+			if arrived or map_t > 45.0:
+				# 映射采样: 世界->小地图->世界 往返误差 + 标记在图内
+				refresh_map_data(minimap_view)
+				var mp := minimap_view.world_to_map(Vector2(hp.x, hp.z))
+				var back := minimap_view.map_to_world(mp)
+				var err := back.distance_to(Vector2(hp.x, hp.z))
+				map_max_err = maxf(map_max_err, err)
+				var in_map: bool = minimap_view.map_rect().grow(2.0).has_point(mp)
+				map_log.append("leg %s %s pos=(%.1f,%.1f) map_err=%.4fm in_map=%s disc=%d" % [
+					V10_RING[map_leg][0], "PASS" if arrived and in_map else "FAIL",
+					hp.x, hp.z, err, str(in_map), discovered_shops.size()])
+				if DisplayServer.get_name() != "headless":
+					await RenderingServer.frame_post_draw
+					var img := get_viewport().get_texture().get_image()
+					img.save_png("res://screenshots/map-ring-%s.png" % V10_RING[map_leg][0])
+				map_leg += 1
+				map_step = 3 if map_leg >= V10_RING.size() else 1
+				map_t = 0.0
+		3:
+			var all_pass := true
+			for line in map_log:
+				if "FAIL" in line:
+					all_pass = false
+			print("MAP_TEST ", "PASS" if all_pass else "FAIL",
+				" max_map_err=%.4fm discovered=%d/%d" % [
+					map_max_err, discovered_shops.size(), map_shops().size()],
+				" | ", " | ".join(map_log))
+			get_tree().quit()
+
+
+
+# ---------- P2-4 背包/装备/交易 + P2-5 RPG 角色菜单 (真实数据层) ----------
+# 背包为唯一数据源: 商铺交易/搜刮拾取/装备菜单共用 bag+equip;
+# money 为欧元, parts/bandages 为 bag 内零件/绷带数量镜像 (sync_bag_mirrors)。
+# 开局只有廉价直刀, 其余五武器购买/搜刮/任务获得; 正式界面无免费切换,
+# 六武器切换仅开发模式 (F9)。装备属性走独立修正 (攻击倍率/减伤/出血抗性/
+# 移速), 不改招式判定数值与 26 招池。负重上限 25kg(+1kg/级), 超重减速。
+const ITEM_QUALITY_NAMES := ["劣质", "普通", "精良", "稀有"]
+const ITEM_QUALITY_COLORS := [Color(0.62, 0.64, 0.66), Color(0.92, 0.94, 0.96),
+	Color(0.45, 0.95, 0.90), Color(0.98, 0.72, 0.40)]
+const SLOT_NAMES := {"main": "主手", "off": "副手", "head": "头部",
+	"body": "身体", "legs": "腿部", "cyber": "义体"}
+const SLOT_ORDER := ["main", "off", "head", "body", "legs", "cyber"]
+const BASE_DEF := 0.04 # 主角基础减伤; 开局装备合计 0.04, 总计 0.08 与旧 armor 一致
+const CARRY_BASE := 25.0
+const PROF_XP_TIERS := [0, 8, 25] # 武器熟练度: 新手/熟练/高手所需命中次数
+const ITEM_DEFS := {
+	"w_single_cheap": {"name": "廉价直刀", "slot": "main", "weapon": "single",
+		"quality": 0, "value": 35, "weight": 1.1, "atk": 0.92,
+		"desc": "开局的廉价直刀，刃口有缺。单手直刃招式，攻击×0.92。"},
+	"w_single": {"name": "单手直刃", "slot": "main", "weapon": "single",
+		"quality": 1, "value": 120, "weight": 1.2, "atk": 1.00,
+		"desc": "均衡精准的制式直刃。单手直刃招式，攻击×1.00，可配副手小盾。"},
+	"w_katana": {"name": "太刀", "slot": "main", "weapon": "katana",
+		"quality": 2, "value": 260, "weight": 1.3, "atk": 1.05,
+		"desc": "剑道六招：面/小手/胴/突刺/摺上打手/切落。双手握持，攻击×1.05。"},
+	"w_spear": {"name": "电弧长矛", "slot": "main", "weapon": "spear",
+		"quality": 2, "value": 320, "weight": 2.4, "atk": 1.04,
+		"desc": "安保制式电弧长矛，长距慢攻。双手握持，攻击×1.04。"},
+	"w_daggers": {"name": "双匕", "slot": "main", "weapon": "daggers",
+		"quality": 1, "value": 220, "weight": 0.9, "atk": 0.98,
+		"desc": "贴身快攻双匕，副手同套。攻击×0.98，闪身见长。"},
+	"w_great": {"name": "双手重刃", "slot": "main", "weapon": "great",
+		"quality": 2, "value": 380, "weight": 3.6, "atk": 1.10,
+		"desc": "怪猎式阔刃巨剑，慢重破防。双手握持，攻击×1.10。"},
+	"w_shield": {"name": "剑盾", "slot": "main", "weapon": "shield",
+		"quality": 1, "value": 300, "weight": 3.0, "atk": 0.96, "def": 0.04,
+		"desc": "直刃+长方形防爆盾，格挡最强。攻击×0.96，减伤+4%。"},
+	"off_buckler": {"name": "旧防暴小盾", "slot": "off",
+		"quality": 1, "value": 90, "weight": 1.6, "def": 0.05,
+		"desc": "副手小盾，仅单手武器时可装备。减伤+5%。"},
+	"head_visor": {"name": "绿色霓虹眼罩", "slot": "head",
+		"quality": 1, "value": 60, "weight": 0.2, "bleed_res": 0.10,
+		"desc": "主角的绿色霓虹眼罩。出血概率-10%。"},
+	"head_mask": {"name": "防暴面甲", "slot": "head",
+		"quality": 2, "value": 150, "weight": 0.8, "def": 0.03, "bleed_res": 0.15,
+		"desc": "安保防暴面甲。减伤+3%，出血概率-15%。"},
+	"body_jacket": {"name": "旧夹克", "slot": "body",
+		"quality": 0, "value": 45, "weight": 1.4, "def": 0.03,
+		"desc": "穿了多年的旧夹克。减伤+3%。"},
+	"body_vest": {"name": "夜市防刺服", "slot": "body",
+		"quality": 2, "value": 240, "weight": 2.6, "def": 0.09,
+		"desc": "夜市黑市防刺服，衬陶瓷片。减伤+9%。"},
+	"legs_worn": {"name": "破护腿", "slot": "legs",
+		"quality": 0, "value": 30, "weight": 0.8, "def": 0.01,
+		"desc": "磨破的护腿。减伤+1%。"},
+	"legs_cyber": {"name": "义体护腿", "slot": "legs",
+		"quality": 2, "value": 200, "weight": 1.8, "def": 0.04, "speed": 0.04,
+		"desc": "带助力关节的义体护腿。减伤+4%，移速+4%。"},
+	"cyber_arm": {"name": "铬合金义体臂", "slot": "cyber",
+		"quality": 1, "value": 180, "weight": 2.2, "atk": 1.03,
+		"desc": "主角的铬合金左臂。攻击×1.03。"},
+	"cyber_arm_hf": {"name": "高频义体臂", "slot": "cyber",
+		"quality": 3, "value": 520, "weight": 2.4, "atk": 1.08, "speed": 0.02,
+		"desc": "高频震荡义体臂。攻击×1.08，移速+2%。"},
+	"bandage": {"name": "绷带", "slot": "use",
+		"quality": 1, "value": 20, "weight": 0.1,
+		"desc": "包扎止血并回55血（底部包扎按钮/背包使用）。"},
+	"food_cake": {"name": "蛋烘糕", "slot": "use",
+		"quality": 1, "value": 12, "weight": 0.2, "heal": 10, "hunger": 35,
+		"desc": "地铁口推车的蛋烘糕。饥饿+35，生命+10。"},
+	"food_noodle": {"name": "牛肉面", "slot": "use",
+		"quality": 1, "value": 25, "weight": 0.4, "heal": 25, "hunger": 60,
+		"desc": "夜市牛肉面。饥饿+60，生命+25。"},
+	"part": {"name": "零件", "slot": "mat",
+		"quality": 1, "value": 18, "weight": 0.3,
+		"desc": "搜刮来的义体/武器零件，当铺 €18/个收购。"},
+}
+var bag := {} # item_id -> count (含已装备件; 装备状态在 equip)
+var equip := {} # slot -> item_id (""=空)
+var weapon_xp := {} # weapon kind -> 命中次数
+var dev_prof_override := -1 # 开发模式熟练度覆盖 (-1=按武器熟练度真实档)
+var hero_level := 1
+var hero_exp := 0
+var hunger := 82.0 # 0-100, 约25分钟耗尽; <25 攻击x0.92
+var fatigue := 88.0 # 0-100, 活动消耗休息恢复; <25 移速x0.92
+var wounds := {"head": 0.0, "torso": 0.0, "arm": 0.0, "leg": 0.0} # 部位伤势0-100
+var cyber_integrity := 100.0
+var cyber_heat := 0.0 # 出招积热, >=80 攻击x0.90, 自然冷却
+var kills_total := 0
+var quests := {} # id -> {state, progress}
+var clues: Array = []
+var bag_test := false
+var menu_test := false
+var font_test := false
+
+func item_def(id: String) -> Dictionary:
+	return ITEM_DEFS.get(id, {})
+
+func item_count(id: String) -> int:
+	return int(bag.get(id, 0))
+
+func owns_item(id: String) -> bool:
+	return item_count(id) > 0
+
+func is_unique_item(id: String) -> bool:
+	return str(item_def(id).get("slot", "")) in SLOT_ORDER
+
+func sync_bag_mirrors() -> void:
+	parts = item_count("part")
+	bandages = item_count("bandage")
+
+func add_item(id: String, n := 1, announce := false) -> void:
+	if id == "" or n == 0:
+		return
+	bag[id] = maxi(0, item_count(id) + n)
+	if int(bag[id]) <= 0:
+		bag.erase(id)
+	sync_bag_mirrors()
+	save_dirty = true
+	if announce:
+		log_msg("拾取：%s%s" % [item_def(id).get("name", id),
+			" ×%d" % n if n > 1 else ""])
+
+func consume_item(id: String, n := 1) -> bool:
+	if item_count(id) < n:
+		return false
+	add_item(id, -n)
+	return true
+
+func bag_weight() -> float:
+	var w := 0.0
+	for id in bag.keys():
+		w += float(item_def(id).get("weight", 0.0)) * int(bag[id])
+	return w
+
+func carry_cap() -> float:
+	return CARRY_BASE + float(hero_level - 1) * 1.0
+
+func overweight_factor() -> float:
+	var over := bag_weight() - carry_cap()
+	if over <= 0.0:
+		return 1.0
+	return maxf(0.55, 1.0 - over / carry_cap() * 0.8)
+
+func equip_stat(key: String, base := 0.0) -> float:
+	var v := base
+	for slot in SLOT_ORDER:
+		var id := str(equip.get(slot, ""))
+		if id != "":
+			v += float(item_def(id).get(key, 0.0))
+	return v
+
+func equip_atk_mult() -> float:
+	var m := 1.0
+	for slot in ["main", "cyber"]:
+		var id := str(equip.get(slot, ""))
+		if id != "":
+			m *= float(item_def(id).get("atk", 1.0))
+	if hunger < 25.0:
+		m *= 0.92
+	if float(wounds.get("arm", 0.0)) >= 50.0:
+		m *= 0.94
+	if cyber_heat >= 80.0:
+		m *= 0.90
+	return m
+
+func equip_def_total() -> float:
+	return BASE_DEF + equip_stat("def")
+
+func equip_bleed_resist() -> float:
+	return clampf(equip_stat("bleed_res"), 0.0, 0.85)
+
+func move_speed_mult() -> float:
+	var m := (1.0 + equip_stat("speed")) * overweight_factor()
+	if fatigue < 25.0:
+		m *= 0.92
+	if float(wounds.get("leg", 0.0)) >= 50.0:
+		m *= 0.90
+	return m
+
+func equipped_weapon_kind() -> String:
+	return str(item_def(str(equip.get("main", ""))).get("weapon", "single"))
+
+func weapon_prof_tier(kind: String) -> int:
+	var xp := int(weapon_xp.get(kind, 0))
+	if xp >= PROF_XP_TIERS[2]:
+		return 2
+	if xp >= PROF_XP_TIERS[1]:
+		return 1
+	return 0
+
+func update_hero_prof() -> void:
+	hero_prof = dev_prof_override if dev_prof_override >= 0 \
+		else weapon_prof_tier(hero_weapon)
+
+func gain_weapon_xp(kind: String, n := 1) -> void:
+	var before := weapon_prof_tier(kind)
+	weapon_xp[kind] = int(weapon_xp.get(kind, 0)) + n
+	if weapon_prof_tier(kind) > before:
+		log_msg("%s熟练度提升：%s" % [WEAPON_STATS[kind]["name"],
+			PROF_NAMES[weapon_prof_tier(kind)]])
+		spawn_float(hero_e, "熟练度·" + PROF_NAMES[weapon_prof_tier(kind)],
+			Color(0.55, 0.98, 0.92))
+	update_hero_prof()
+	save_dirty = true
+
+func gain_exp(n: int) -> void:
+	hero_exp += n
+	while hero_exp >= hero_level * 20:
+		hero_exp -= hero_level * 20
+		hero_level += 1
+		hero_e["maxhp"] = float(hero_e["maxhp"]) + 6.0
+		hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 6.0)
+		log_msg("等级提升：Lv%d（生命上限+6，负重上限+1kg）" % hero_level)
+		spawn_float(hero_e, "Lv%d" % hero_level, Color(0.98, 0.85, 0.5))
+	save_dirty = true
+
+func init_new_game() -> void:
+	bag = {"w_single_cheap": 1, "head_visor": 1, "body_jacket": 1,
+		"legs_worn": 1, "cyber_arm": 1, "bandage": 2}
+	equip = {"main": "w_single_cheap", "off": "", "head": "head_visor",
+		"body": "body_jacket", "legs": "legs_worn", "cyber": "cyber_arm"}
+	weapon_xp = {}
+	dev_prof_override = -1
+	hero_level = 1
+	hero_exp = 0
+	hunger = 82.0
+	fatigue = 88.0
+	wounds = {"head": 0.0, "torso": 0.0, "arm": 0.0, "leg": 0.0}
+	cyber_integrity = 100.0
+	cyber_heat = 0.0
+	kills_total = 0
+	quests = {"rent": {"state": "active"}, "cleaner": {"state": "active"}}
+	clues = ["心脏是租来的，今晚先活下去。"]
+	money = 60
+	sync_bag_mirrors()
+	if not hero_e.is_empty():
+		hero_e["armor"] = equip_def_total()
+		switch_weapon("single", true) # 开局只有廉价直刀
+	update_hero_prof()
+
+## 装备/卸下 (正式换装入口; 战斗中不可换装, 脱战后换)
+func equip_item(id: String) -> bool:
+	var def := item_def(id)
+	var slot := str(def.get("slot", ""))
+	if slot not in SLOT_ORDER or not owns_item(id):
+		return false
+	if hero_e["state"] == "combat" or not hero_e["act"].is_empty():
+		log_msg("战斗中不能换装，脱战后再换")
+		return false
+	if slot == "off" and equipped_weapon_kind() != "single":
+		log_msg("副手装备仅单手武器时可用")
+		return false
+	equip[slot] = id
+	if slot == "main":
+		var kind := str(def.get("weapon", "single"))
+		if kind != "single" and str(equip.get("off", "")) != "":
+			equip["off"] = "" # 双手/双持武器卸下副手小盾回背包
+			log_msg("副手小盾已收回背包")
+		switch_weapon(kind)
+		update_hero_prof()
+	hero_e["armor"] = equip_def_total()
+	log_msg("装备：%s（%s）" % [def["name"], SLOT_NAMES[slot]])
+	save_dirty = true
+	refresh_hud()
+	return true
+
+func unequip_slot(slot: String) -> bool:
+	if slot == "main":
+		log_msg("主手不能空手，换另一把武器即可")
+		return false
+	if str(equip.get(slot, "")) == "":
+		return false
+	if hero_e["state"] == "combat" or not hero_e["act"].is_empty():
+		log_msg("战斗中不能换装，脱战后再换")
+		return false
+	log_msg("卸下：%s" % item_def(str(equip[slot]))["name"])
+	equip[slot] = ""
+	hero_e["armor"] = equip_def_total()
+	save_dirty = true
+	refresh_hud()
+	return true
+
+func use_item(id: String) -> bool:
+	var def := item_def(id)
+	if str(def.get("slot", "")) != "use" or not owns_item(id):
+		return false
+	if id == "bandage":
+		cmd_bandage() # 走真实包扎流程, 完成才扣1
+		return hero_e["state"] == "bandage"
+	consume_item(id)
+	hunger = clampf(hunger + float(def.get("hunger", 0.0)), 0.0, 100.0)
+	hero_e["hp"] = minf(float(hero_e["maxhp"]),
+		float(hero_e["hp"]) + float(def.get("heal", 0.0)))
+	fatigue = clampf(fatigue + 4.0, 0.0, 100.0)
+	log_msg("吃了%s（饥饿%d）" % [def["name"], int(hunger)])
+	spawn_float(hero_e, "+%d" % int(def.get("heal", 0.0)), Color(0.65, 1.0, 0.9))
+	save_dirty = true
+	refresh_hud()
+	return true
+
+func sell_price(id: String) -> int:
+	return int(round(float(item_def(id).get("value", 0)) * 0.55)) \
+		if id != "part" else 18
+
+## 任务奖励接口 (最小任务系统): 发放物品/欧元并记事件, 供任务完成调用
+func grant_quest_reward(item_id: String, cash := 0) -> void:
+	if item_id != "":
+		if is_unique_item(item_id) and owns_item(item_id):
+			cash += sell_price(item_id)
+			log_msg("任务奖励%s已拥有，折现 €%d" % [item_def(item_id)["name"],
+				sell_price(item_id)])
+		else:
+			add_item(item_id, 1, true)
+	if cash > 0:
+		money += cash
+		log_msg("任务奖励欧元 +%d" % cash)
+	save_dirty = true
+	refresh_hud()
+
+func check_quests() -> void:
+	if str(quests.get("rent", {}).get("state", "")) == "active" and money >= 300:
+		quests["rent"]["state"] = "done"
+		clues.append("凑够 €300：心脏租金有着落了（缴纳入口待剧情开放）。")
+		log_msg("任务完成：凑够心脏租金 €300")
+		gain_exp(10)
+	if str(quests.get("cleaner", {}).get("state", "")) == "active" \
+			and kills_total >= 5:
+		quests["cleaner"]["state"] = "done"
+		log_msg("任务完成：街区清道夫（击倒5名敌对）")
+		grant_quest_reward("w_daggers", 0)
+		gain_exp(15)
+
+func add_clue(s: String) -> void:
+	if s not in clues:
+		clues.append(s)
+		save_dirty = true
+
+## 搜刮掉落表 (尸体): 武器/防具未拥有才掉, 已拥有折零件; 与背包同一数据
+func loot_drop_for(corpse: Dictionary) -> Array:
+	var out: Array = []
+	var kind := str(corpse.get("kind", ""))
+	var roll := rng.randf()
+	if kind == "claw" and roll < 0.35 and not owns_item("w_daggers"):
+		out.append("w_daggers")
+	elif kind == "spear" and roll < 0.35 and not owns_item("w_spear"):
+		out.append("w_spear")
+	elif roll < 0.45:
+		for cand in ["body_vest", "head_mask", "legs_cyber", "off_buckler"]:
+			if not owns_item(cand):
+				out.append(cand)
+				break
+	if rng.randf() < 0.30:
+		out.append("bandage" if rng.randf() < 0.6 else "food_cake")
+	return out
+
+func apply_hero_wound(dmg: float) -> void:
+	var r := rng.randf()
+	var part := "torso" if r < 0.45 else ("arm" if r < 0.65 \
+		else ("leg" if r < 0.88 else "head"))
+	wounds[part] = clampf(float(wounds[part]) + dmg * 0.55, 0.0, 100.0)
+	cyber_integrity = clampf(cyber_integrity - dmg * 0.06, 0.0, 100.0)
+
+func heal_wounds(amount: float) -> void:
+	for k in wounds.keys():
+		wounds[k] = clampf(float(wounds[k]) - amount, 0.0, 100.0)
+
+func wound_label(v: float) -> String:
+	if v < 8.0: return "完好"
+	if v < 30.0: return "轻伤"
+	if v < 55.0: return "中伤"
+	if v < 80.0: return "重伤"
+	return "危重"
+
+func is_test_run() -> bool:
+	return bag_test or menu_test or hud_test or map_test or event_test \
+		or v08_test or exit_test or retarget_test or switch_test \
+		or shot_mode != "" or hud_shot != "" or demo or demo3v3
+
+
+
+# ---------- P2-4/P2-5 RPG 面板 (背包/装备/角色/技能/日志/队伍, 真实数据) ----------
+var rpg_panel: Panel
+var rpg_title: Label
+var rpg_content: VBoxContainer
+var rpg_page := "bag"
+var rpg_sel_item := ""
+var reset_btn: Button
+var rpg_close_btn: Button
+var reset_armed := false
+
+func _rpg_btn(parent: Control, text: String, h := 42, px := 16) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, h)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_override("font", font)
+	b.add_theme_font_size_override("font_size", px)
+	b.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+	b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.54))
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_stylebox_override("normal", _hud_style(Color(0.05, 0.07, 0.09, 0.85), Color(0.35, 0.85, 0.85, 0.30)))
+	b.add_theme_stylebox_override("hover", _hud_style(Color(0.08, 0.13, 0.15, 0.90), Color(0.45, 0.95, 0.90, 0.55)))
+	b.add_theme_stylebox_override("pressed", _hud_style(Color(0.10, 0.26, 0.26, 0.90), Color(0.45, 0.95, 0.90, 0.80)))
+	b.add_theme_stylebox_override("disabled", _hud_style(Color(0.04, 0.05, 0.07, 0.55), Color(0.35, 0.85, 0.85, 0.15)))
+	parent.add_child(b)
+	return b
+
+func _rpg_label(parent: Control, text: String, px := 16,
+		c := Color(0.90, 0.92, 0.94)) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", font)
+	l.add_theme_font_size_override("font_size", px)
+	l.add_theme_color_override("font_color", c)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+func build_rpg_panel(root: Control) -> void:
+	rpg_panel = Panel.new()
+	rpg_panel.anchor_left = 0.5; rpg_panel.anchor_right = 0.5
+	rpg_panel.anchor_top = 0.5; rpg_panel.anchor_bottom = 0.5
+	rpg_panel.position = Vector2(-460, -310)
+	rpg_panel.size = Vector2(920, 620)
+	rpg_panel.add_theme_stylebox_override("panel",
+		_hud_style(Color(0.04, 0.05, 0.07, 0.95), Color(0.35, 0.85, 0.85, 0.45), 8))
+	rpg_panel.visible = false
+	root.add_child(rpg_panel)
+	rpg_title = _hud_label(rpg_panel, "", Vector2(24, 14), 26, Color(0.45, 0.95, 0.90))
+	var tabs := [["bag", "背包·装备"], ["char", "角色"], ["skills", "技能"],
+		["quest", "日志"], ["team", "队伍"]]
+	for i in range(tabs.size()):
+		var tb := _row_btn(rpg_panel, tabs[i][1], Rect2(24 + i * 132, 52, 124, 40))
+		var pid: String = tabs[i][0]
+		tb.pressed.connect(func() -> void:
+			unlock_audio(); play_sfx("ui", -12.0, 1.0); open_menu(pid))
+	rpg_content = VBoxContainer.new()
+	rpg_content.position = Vector2(24, 104)
+	rpg_content.size = Vector2(872, 440)
+	rpg_content.add_theme_constant_override("separation", 8)
+	rpg_panel.add_child(rpg_content)
+	rpg_close_btn = _row_btn(rpg_panel, "关闭", Rect2(24, 556, 872, 48))
+	rpg_close_btn.pressed.connect(func() -> void:
+		unlock_audio(); play_sfx("ui", -12.0, 1.0); close_menu())
+
+func open_rpg_page(page: String) -> void:
+	rpg_page = page
+	menu_open_id = page
+	if menu_panel: menu_panel.visible = false
+	if fullmap_panel: fullmap_panel.visible = false
+	if event_panel: event_panel.visible = false
+	# 适配小屏: 面板不超视口 (iPad横屏920x620, 手机横屏等比收)
+	var vp := get_viewport().get_visible_rect().size
+	var pw := minf(920.0, vp.x - 16.0)
+	var ph := minf(620.0, vp.y - 16.0)
+	rpg_panel.offset_left = -pw * 0.5
+	rpg_panel.offset_top = -ph * 0.5
+	rpg_panel.offset_right = pw * 0.5
+	rpg_panel.offset_bottom = ph * 0.5
+	rpg_content.size = Vector2(pw - 48.0, ph - 180.0)
+	if rpg_close_btn:
+		rpg_close_btn.position = Vector2(24, ph - 64.0)
+		rpg_close_btn.size = Vector2(pw - 48.0, 48)
+	rpg_panel.visible = true
+	rebuild_rpg_page()
+	refresh_hud()
+
+func rebuild_rpg_page() -> void:
+	if rpg_content == null:
+		return
+	for ch in rpg_content.get_children():
+		ch.queue_free()
+	match rpg_page:
+		"bag":
+			rpg_title.text = "背包 · 装备栏"
+			_build_bag_page()
+		"char":
+			rpg_title.text = "角色"
+			_build_text_page(char_text())
+		"skills":
+			rpg_title.text = "技能 · 武器熟练度"
+			_build_text_page(skills_text())
+		"quest":
+			rpg_title.text = "日志 · 任务与线索"
+			_build_text_page(quest_text())
+			var eb := _rpg_btn(rpg_content, "查看事件记录（历史/筛选）", 44, 17)
+			eb.pressed.connect(func() -> void: open_menu("log"))
+		"team":
+			rpg_title.text = "队伍"
+			_build_text_page(team_text())
+
+func _build_text_page(text: String) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rpg_content.add_child(scroll)
+	var l := _rpg_label(scroll, text, 17)
+	l.custom_minimum_size = Vector2(rpg_content.size.x - 24.0, 0)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+func _build_bag_page() -> void:
+	_rpg_label(rpg_content, "欧元 €%d · 负重 %.1f / %.0f kg%s · 战斗中不能换装" % [
+		money, bag_weight(), carry_cap(),
+		"（超重！移速×%.2f）" % overweight_factor() if bag_weight() > carry_cap() else ""],
+		16, Color(0.98, 0.82, 0.55))
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 12)
+	hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rpg_content.add_child(hbox)
+	# 左: 装备栏六部位 (点选查看, 详情区卸下)
+	var equip_box := VBoxContainer.new()
+	equip_box.custom_minimum_size = Vector2(212, 0)
+	equip_box.add_theme_constant_override("separation", 7)
+	hbox.add_child(equip_box)
+	_rpg_label(equip_box, "装备栏", 17, Color(0.45, 0.95, 0.90))
+	for slot in SLOT_ORDER:
+		var id := str(equip.get(slot, ""))
+		var label := "%s：%s" % [SLOT_NAMES[slot],
+			item_def(id)["name"] if id != "" else "（空）"]
+		if slot == "off" and id == "" and equipped_weapon_kind() in ["daggers", "shield"]:
+			label = "副手：%s（同套）" % ("左手匕" if hero_weapon == "daggers" else "防爆盾")
+		elif slot == "off" and id == "" and equipped_weapon_kind() in ["katana", "spear", "great"]:
+			label = "副手：（双手武器）"
+		var b := _rpg_btn(equip_box, label, 44, 15)
+		if id != "":
+			b.add_theme_color_override("font_color",
+				ITEM_QUALITY_COLORS[int(item_def(id)["quality"])])
+			var sel_id := id
+			b.pressed.connect(func() -> void:
+				rpg_sel_item = sel_id
+				rebuild_rpg_page())
+		else:
+			b.disabled = true
+	# 中: 背包物品列表 (数量/品质/价值/负重)
+	var list_box := VBoxContainer.new()
+	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.add_child(list_box)
+	_rpg_label(list_box, "背包物品（点选看详情）", 17, Color(0.45, 0.95, 0.90))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_box.add_child(scroll)
+	var items_box := VBoxContainer.new()
+	items_box.add_theme_constant_override("separation", 6)
+	items_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(items_box)
+	var ids := bag.keys()
+	ids.sort_custom(func(a: String, b2: String) -> bool:
+		var sa := SLOT_ORDER.find(str(item_def(a).get("slot", "")))
+		var sb2 := SLOT_ORDER.find(str(item_def(b2).get("slot", "")))
+		return sa < sb2 if sa != sb2 else a < b2)
+	if rpg_sel_item == "" or not owns_item(rpg_sel_item):
+		rpg_sel_item = str(equip.get("main", ""))
+	for item_id in ids:
+		var def := item_def(item_id)
+		var equipped: bool = item_id in equip.values()
+		var b := _rpg_btn(items_box, "%s%s ×%d [%s] €%d · %.1fkg" % [
+			"● " if equipped else "", def["name"], item_count(item_id),
+			ITEM_QUALITY_NAMES[int(def["quality"])], int(def["value"]),
+			float(def["weight"]) * item_count(item_id)], 42, 15)
+		b.add_theme_color_override("font_color",
+			ITEM_QUALITY_COLORS[int(def["quality"])])
+		if item_id == rpg_sel_item:
+			b.modulate = Color(1.35, 1.35, 1.35)
+		var sel2: String = item_id
+		b.pressed.connect(func() -> void:
+			rpg_sel_item = sel2
+			rebuild_rpg_page())
+	# 右: 详情 + 装备/卸下/使用
+	var detail_box := VBoxContainer.new()
+	detail_box.custom_minimum_size = Vector2(300, 0)
+	detail_box.add_theme_constant_override("separation", 8)
+	hbox.add_child(detail_box)
+	_rpg_label(detail_box, "详情", 17, Color(0.45, 0.95, 0.90))
+	var sel := rpg_sel_item
+	if sel != "" and owns_item(sel):
+		var def2 := item_def(sel)
+		var slot2 := str(def2.get("slot", ""))
+		var stat_lines: Array = []
+		if def2.has("atk"): stat_lines.append("攻击×%.2f" % float(def2["atk"]))
+		if def2.has("def"): stat_lines.append("减伤+%d%%" % int(float(def2["def"]) * 100.0))
+		if def2.has("bleed_res"): stat_lines.append("出血概率-%d%%" % int(float(def2["bleed_res"]) * 100.0))
+		if def2.has("speed"): stat_lines.append("移速+%d%%" % int(float(def2["speed"]) * 100.0))
+		if def2.has("heal"): stat_lines.append("生命+%d" % int(def2["heal"]))
+		if def2.has("hunger"): stat_lines.append("饥饿+%d" % int(def2["hunger"]))
+		_rpg_label(detail_box, "%s [%s]\n部位：%s · 数量 ×%d\n价值 €%d（出售 €%d）· 单重 %.1fkg\n%s\n\n%s" % [
+			def2["name"], ITEM_QUALITY_NAMES[int(def2["quality"])],
+			SLOT_NAMES.get(slot2, "消耗品" if slot2 == "use" else "材料"),
+			item_count(sel), int(def2["value"]), sell_price(sel),
+			float(def2["weight"]),
+			" · ".join(stat_lines) if not stat_lines.is_empty() else "无属性修正",
+			def2["desc"]], 16)
+		var is_equipped: bool = sel in equip.values()
+		if slot2 in SLOT_ORDER and not is_equipped:
+			var eb := _rpg_btn(detail_box, "装备到%s" % SLOT_NAMES[slot2], 46, 17)
+			eb.pressed.connect(func() -> void:
+				unlock_audio(); play_sfx("gear_leather", -11.0, 1.0)
+				equip_item(sel)
+				rebuild_rpg_page())
+		if is_equipped and slot2 != "main":
+			var ub := _rpg_btn(detail_box, "卸下", 46, 17)
+			ub.pressed.connect(func() -> void:
+				unlock_audio(); play_sfx("gear_leather", -11.0, 0.9)
+				unequip_slot(slot2)
+				rebuild_rpg_page())
+		if slot2 == "use":
+			var use_b := _rpg_btn(detail_box,
+				"包扎（止血）" if sel == "bandage" else "使用", 46, 17)
+			use_b.pressed.connect(func() -> void:
+				unlock_audio(); play_sfx("ui", -12.0, 1.0)
+				if use_item(sel) and sel == "bandage":
+					close_menu()
+				else:
+					rebuild_rpg_page())
+	else:
+		_rpg_label(detail_box, "（背包是空的）", 16)
+
+## ---- P2-5 真实数据文本 (UI 与验收共用同一构建) ----
+func char_text() -> String:
+	var main_id := str(equip.get("main", ""))
+	return """YH · Lv%d（经验 %d/%d）
+生命 %d/%d%s · 打法 %s
+主手 %s · 攻击倍率 ×%.2f · 减伤 %d%% · 出血抗性 %d%%
+移速倍率 ×%.2f · 负重 %.1f/%.0fkg%s
+
+身体部位伤势
+头部 %s（%d）· 躯干 %s（%d）
+手臂 %s（%d）· 腿部 %s（%d）
+（臂伤≥50攻击×0.94，腿伤≥50移速×0.90；包扎/休息恢复）
+
+基础属性（真实生效值）
+战斗熟练度 %s（当前武器命中 %d 次）
+击倒敌对 %d · 欧元 €%d · 零件 %d
+
+义体状态
+%s · 完好度 %d%% · 过热 %d%%（≥80攻击×0.90）
+饥饿 %d/100%s · 疲劳 %d/100%s""" % [
+		hero_level, hero_exp, hero_level * 20,
+		int(hero_e["hp"]), int(hero_e["maxhp"]),
+		" · 出血" if hero_e["bleed"] else "", stance,
+		item_def(main_id).get("name", "无"), equip_atk_mult(),
+		int(round(equip_def_total() * 100.0)), int(round(equip_bleed_resist() * 100.0)),
+		move_speed_mult(), bag_weight(), carry_cap(),
+		" 超重" if bag_weight() > carry_cap() else "",
+		wound_label(float(wounds["head"])), int(wounds["head"]),
+		wound_label(float(wounds["torso"])), int(wounds["torso"]),
+		wound_label(float(wounds["arm"])), int(wounds["arm"]),
+		wound_label(float(wounds["leg"])), int(wounds["leg"]),
+		PROF_NAMES[hero_prof], int(weapon_xp.get(hero_weapon, 0)),
+		kills_total, money, parts,
+		item_def(str(equip.get("cyber", ""))).get("name", "无义体"),
+		int(cyber_integrity), int(cyber_heat),
+		int(hunger), "（<25攻击×0.92）" if hunger < 25.0 else "",
+		int(fatigue), "（<25移速×0.92）" if fatigue < 25.0 else ""]
+
+func skills_text() -> String:
+	var lines: Array = []
+	for kind in ["single", "katana", "spear", "daggers", "great", "shield"]:
+		var owned := false
+		for id in bag.keys():
+			if str(item_def(id).get("weapon", "")) == kind:
+				owned = true
+		var xp := int(weapon_xp.get(kind, 0))
+		var tier := weapon_prof_tier(kind)
+		var moves: Array = {"single": single_moves(), "katana": katana_moves(),
+			"spear": spear_moves(), "daggers": dagger_moves(),
+			"great": great_moves(), "shield": shield_moves()}[kind]
+		var mastered: Array = []
+		var locked: Array = []
+		for mv in moves:
+			if int(MOVE_TIER.get(mv["name"], 0)) <= tier:
+				mastered.append(mv["name"])
+			else:
+				locked.append(mv["name"])
+		var next_txt := "已达高手" if tier >= 2 else \
+			"距%s还需命中 %d 次" % [PROF_NAMES[tier + 1],
+				PROF_XP_TIERS[tier + 1] - xp]
+		lines.append("%s%s · 熟练度 %s（命中 %d）· %s\n  已掌握：%s%s" % [
+			WEAPON_STATS[kind]["name"], "" if owned else "（未获得）",
+			PROF_NAMES[tier], xp, next_txt, "、".join(mastered),
+			"\n  未解锁：" + "、".join(locked) if not locked.is_empty() else ""])
+	lines.append("\n熟练度靠真实命中成长（新手→熟练 8 次→高手 25 次），档位决定招式池与攻防修正。开发模式可临时覆盖档位测试。")
+	return "\n\n".join(lines)
+
+func quest_text() -> String:
+	var rent_done: bool = str(quests.get("rent", {}).get("state", "")) == "done"
+	var cleaner_done: bool = str(quests.get("cleaner", {}).get("state", "")) == "done"
+	var lines: Array = ["当前任务"]
+	if not rent_done:
+		lines.append("· 凑够心脏租金：欧元 €%d / €300" % money)
+	if not cleaner_done:
+		lines.append("· 街区清道夫：击倒敌对 %d / 5（奖励：双匕）" % kills_total)
+	if rent_done and cleaner_done:
+		lines.append("· （暂无，活下去）")
+	lines.append("\n已完成任务")
+	if rent_done:
+		lines.append("· 凑够心脏租金 €300")
+	if cleaner_done:
+		lines.append("· 街区清道夫（击倒5名敌对）")
+	if not rent_done and not cleaner_done:
+		lines.append("· （无）")
+	lines.append("\n已获得线索")
+	for c in clues:
+		lines.append("· " + str(c))
+	var disc: Array = []
+	for s2 in map_shops():
+		if discovered_shops.get(s2["id"], false):
+			disc.append(s2["name"])
+	lines.append("· 已发现店铺：%s" % ("、".join(disc) if not disc.is_empty() else "无"))
+	lines.append("\n（最小任务系统：两条真实追踪任务+线索记录，完整任务链待开发）")
+	return "\n".join(lines)
+
+func team_text() -> String:
+	return """队伍（未招募队友，只显示主角）
+
+YH · Lv%d
+状态 生命 %d/%d%s · 打法 %s
+伤势 头%s/躯干%s/臂%s/腿%s
+装备 主手%s · 副手%s · 头部%s
+     身体%s · 腿部%s · 义体%s
+战术 %s（底部图标切换：进攻/防反/死守）
+
+招募系统待开发（3对3 仅为开发模式测试编成）。""" % [
+		hero_level, int(hero_e["hp"]), int(hero_e["maxhp"]),
+		" · 出血" if hero_e["bleed"] else "", stance,
+		wound_label(float(wounds["head"])), wound_label(float(wounds["torso"])),
+		wound_label(float(wounds["arm"])), wound_label(float(wounds["leg"])),
+		item_def(str(equip.get("main", ""))).get("name", "无"),
+		item_def(str(equip.get("off", ""))).get("name", "无"),
+		item_def(str(equip.get("head", ""))).get("name", "无"),
+		item_def(str(equip.get("body", ""))).get("name", "无"),
+		item_def(str(equip.get("legs", ""))).get("name", "无"),
+		item_def(str(equip.get("cyber", ""))).get("name", "无"), stance]
+
+## 截图演示数据: 经真实 add_item/equip_item 路径注入, 非伪造界面
+func seed_rpg_demo() -> void:
+	money = 180
+	add_item("w_katana")
+	add_item("body_vest")
+	add_item("off_buckler")
+	add_item("food_cake", 2)
+	add_item("food_noodle")
+	add_item("part", 7)
+	equip_item("w_katana")
+	equip_item("body_vest")
+	weapon_xp["katana"] = 11
+	weapon_xp["single"] = 5
+	update_hero_prof()
+	wounds = {"head": 6.0, "torso": 34.0, "arm": 18.0, "leg": 12.0}
+	hero_e["hp"] = 186.0
+	kills_total = 3
+	hunger = 64.0
+	fatigue = 71.0
+	cyber_heat = 22.0
+	discovered_shops["weapon"] = true
+	discovered_shops["pawn"] = true
+	add_clue("武器店老板说：太刀要配剑道步法。")
+	seed_hud_demo_events()
+	refresh_hud()
+
+
+
+## P2-4 验收: 开局/买入/出售/换装属性/负重/搜刮/存档往返 (同步审计)
+func bag_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	init_new_game()
+	hero_e["hp"] = 240.0
+	hero_e["maxhp"] = 240.0
+	hero_e["state"] = "idle"
+	hero_e["act"] = {}
+	# 开局只有廉价直刀, 其余五武器未拥有, 正式界面无免费切换
+	if equipped_weapon_kind() != "single" or hero_weapon != "single":
+		fails.append("start_weapon_not_single")
+	for wid in ["w_katana", "w_spear", "w_daggers", "w_great", "w_shield"]:
+		if owns_item(wid):
+			fails.append("start_owns:" + wid)
+	if dev_panel.visible:
+		fails.append("dev_visible_formal_switch")
+	for wk in weapon_btns.keys():
+		if not dev_panel.is_ancestor_of(weapon_btns[wk]):
+			fails.append("weapon_btn_outside_dev:" + wk)
+	if bandages != 2 or money != 60:
+		fails.append("start_currency")
+	# 买入: 武器店买太刀扣钱入包
+	money = 500
+	open_shop("weapon")
+	var buy_idx := -1
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["kind"] == "buy" and shop_rows[i]["item"] == "w_katana":
+			buy_idx = i
+	if buy_idx < 0:
+		fails.append("katana_not_stocked")
+	else:
+		shop_action(buy_idx)
+		if money != 240 or not owns_item("w_katana"):
+			fails.append("buy_katana money=%d owns=%s" % [money, owns_item("w_katana")])
+	close_shop()
+	# 换装属性生效: 太刀攻击倍率 > 廉价直刀; 防刺服减伤实测
+	var atk_cheap := equip_atk_mult()
+	if not equip_item("w_katana") or hero_weapon != "katana":
+		fails.append("equip_katana")
+	if equip_atk_mult() <= atk_cheap:
+		fails.append("atk_mult_not_up %.3f->%.3f" % [atk_cheap, equip_atk_mult()])
+	var foe: Dictionary = entities[1]
+	var mv: Dictionary = katana_moves()[0]
+	var dmg_katana := calc_damage(hero_e, foe, mv)
+	equip_item("w_single_cheap")
+	var dmg_cheap := calc_damage(hero_e, foe, mv)
+	if dmg_katana <= dmg_cheap:
+		fails.append("dmg_not_up %.1f->%.1f" % [dmg_cheap, dmg_katana])
+	add_item("body_vest")
+	var def_before := equip_def_total()
+	equip_item("body_vest")
+	if equip_def_total() <= def_before or absf(float(hero_e["armor"]) - equip_def_total()) > 0.001:
+		fails.append("def_not_applied")
+	# 出售: 当铺卖零件与食物, 已装备不卖
+	add_item("part", 3)
+	add_item("food_cake")
+	open_shop("pawn")
+	var money0 := money
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["kind"] == "sell" and shop_rows[i]["item"] == "part":
+			shop_action(i)
+			break
+	if money != money0 + 18 or parts != 2:
+		fails.append("sell_part money=%d parts=%d" % [money, parts])
+	var vest_row_disabled := false
+	for row in shop_rows:
+		if row["kind"] == "sell" and row["item"] == "body_vest":
+			vest_row_disabled = bool(row["disabled"])
+	if not vest_row_disabled:
+		fails.append("equipped_sellable")
+	close_shop()
+	# 负重超重减速
+	var spd0 := move_speed_mult()
+	add_item("part", 80)
+	if bag_weight() <= carry_cap() or move_speed_mult() >= spd0:
+		fails.append("overweight_no_slow w=%.1f cap=%.0f spd=%.2f" % [
+			bag_weight(), carry_cap(), move_speed_mult()])
+	consume_item("part", 80)
+	# 搜刮入包 (真实 loot 状态机在 v08 覆盖; 此处掉落表+入包)
+	var drops := loot_drop_for({"kind": "claw"})
+	for d in drops:
+		add_item(d, 1, true)
+		if not owns_item(d):
+			fails.append("loot_not_in_bag:" + d)
+	# 存档退出读档往返: 背包/装备/货币/负重一致
+	equip_item("w_katana")
+	save_game()
+	var snap := {"money": money, "bag": bag.duplicate(), "equip": equip.duplicate(),
+		"weight": bag_weight(), "xp": weapon_xp.duplicate()}
+	init_new_game()
+	money = 1
+	# 手动读档 (测试运行 load_save 跳过 RPG, 此处临时关标志验证往返)
+	var keep_bag_test := bag_test
+	bag_test = false
+	load_save()
+	bag_test = keep_bag_test
+	if money != int(snap["money"]) or bag != snap["bag"] \
+			or equip != snap["equip"] or absf(bag_weight() - float(snap["weight"])) > 0.001:
+		fails.append("save_roundtrip money=%d/%d bag=%s equip=%s" % [
+			money, int(snap["money"]), str(bag), str(equip)])
+	if hero_weapon != "katana":
+		fails.append("load_weapon_not_katana:" + hero_weapon)
+	print("BAG_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" money=", money, " weight=%.1f/%.0f" % [bag_weight(), carry_cap()],
+		" atk_mult=%.2f def=%.2f" % [equip_atk_mult(), equip_def_total()])
+	get_tree().quit()
+
+## P2-5 验收: 角色/技能/日志/队伍页数据与游戏状态一致
+func menu_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	init_new_game()
+	hero_e["hp"] = 240.0
+	hero_e["maxhp"] = 240.0
+	hero_e["state"] = "idle"
+	hero_e["act"] = {}
+	# 受伤后伤势页变化
+	var char0 := char_text()
+	hurt(hero_e, 30.0, (hero_e["rig"] as Rig).position + Vector3(1, 0, 0))
+	var char1 := char_text()
+	if char0 == char1 or "210/240" not in char1:
+		fails.append("char_not_reflect_hurt")
+	var wound_sum := 0.0
+	for k in wounds.keys():
+		wound_sum += float(wounds[k])
+	if wound_sum <= 0.0:
+		fails.append("wound_not_recorded")
+	# 武器使用后熟练度增长 + 技能页一致
+	var xp0 := int(weapon_xp.get("single", 0))
+	for i in range(8):
+		gain_weapon_xp("single", 1)
+	if int(weapon_xp.get("single", 0)) != xp0 + 8 or hero_prof != 1:
+		fails.append("prof_not_grown xp=%d prof=%d" % [
+			int(weapon_xp.get("single", 0)), hero_prof])
+	var sk := skills_text()
+	if "单手直刃" not in sk or "熟练" not in sk or "太刀（未获得）" not in sk:
+		fails.append("skills_text_mismatch")
+	# 日志页任务进度真实 (欧元/击倒)
+	money = 150
+	kills_total = 2
+	var q := quest_text()
+	if "€150 / €300" not in q or "2 / 5" not in q:
+		fails.append("quest_progress_mismatch")
+	# 队伍页只主角 + 真实装备/战术
+	var tm := team_text()
+	if "YH" not in tm or "廉价直刀" not in tm or stance not in tm:
+		fails.append("team_text_mismatch")
+	# 面板可开: 背包/角色/技能/日志/队伍
+	for page in ["bag", "char", "skills", "quest", "team"]:
+		open_menu(page)
+		if menu_open_id != page or not rpg_panel.visible:
+			fails.append("panel_no_open:" + page)
+	close_menu()
+	if rpg_panel.visible:
+		fails.append("panel_no_close")
+	print("MENU_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" hp=", int(hero_e["hp"]), " xp_single=", int(weapon_xp.get("single", 0)),
+		" prof=", PROF_NAMES[hero_prof])
+	get_tree().quit()
+
+
+# 字体缺字自动化检查: 脚本全部字符 ⊆ font_sc.otf cmap, 新增文案缺字自动报
+func font_audit() -> void:
+	var missing: Array = []
+	var checked := {}
+	for path in ["res://scripts/main.gd", "res://scripts/lowpoly_actor.gd",
+			"res://scripts/protagonist_test.gd", "res://main.tscn",
+			"res://project.godot"]:
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			missing.append("unreadable:" + path)
+			continue
+		var text := f.get_as_text()
+		for i in text.length():
+			var code := text.unicode_at(i)
+			if code < 32 or checked.has(code):
+				continue
+			checked[code] = true
+			if not font.has_char(code):
+				missing.append(String.chr(code) + "(U+%04X)" % code)
+	print("FONT_TEST ", "PASS" if missing.is_empty() else "FAIL missing=" + ",".join(missing),
+		" checked=", checked.size(), " euro=", font.has_char(0x20AC))
+	get_tree().quit()
+
+# ---------- P2-1 正式 HUD (只动 UI: 战斗/数值/地图不动) ----------
+# 左上 地区/时间/血量/体力(待开发)/异常; 右上 货币+地图预留;
+# 右列 背包/角色/日志/队伍/设置入口; 底部 当前装备+进攻/防反/死守/包扎小图标。
+# 调试(熟练度/3对3/倍速/六武器/回正)全进开发模式(F9 或设置开关), 默认不显示。
+
+var dev_mode := false
+var dev_panel: Panel
+var menu_panel: Panel
+var menu_title: Label
+var menu_body: Label
+var menu_settings_box: VBoxContainer
+var menu_open_id := ""
+var hud_time: Label
+var hud_hp_num: Label
+var hud_stamina: ColorRect
+var hud_stamina_num: Label
+var hud_abnormal: Label
+var hud_equip: Label
+var hud_bandage_lab: Label
+var pause_btn: Button
+var dev_btn: Button
+var entry_btns := {}
+var log_history: Array = []
+
+func _hud_style(bg: Color, border: Color, radius := 6) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(radius)
+	return sb
+
+## 小型图标按钮: 大字形 + 小字标签, 黑灰半透明底+低调青边。点击由 GUI 消费, 不穿透地图。
+func _icon_btn(parent: Control, glyph: String, label: String, rect: Rect2,
+		anchor := Vector2.ZERO, glyph_px := 22) -> Button:
+	var b := Button.new()
+	b.anchor_left = anchor.x; b.anchor_right = anchor.x
+	b.anchor_top = anchor.y; b.anchor_bottom = anchor.y
+	b.position = rect.position
+	b.size = rect.size
+	b.focus_mode = Control.FOCUS_NONE
+	var normal := _hud_style(Color(0.04, 0.05, 0.07, 0.66), Color(0.35, 0.85, 0.85, 0.30))
+	var hover := _hud_style(Color(0.08, 0.13, 0.15, 0.82), Color(0.45, 0.95, 0.90, 0.55))
+	var pressed := _hud_style(Color(0.10, 0.26, 0.26, 0.90), Color(0.45, 0.95, 0.90, 0.80))
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("disabled", _hud_style(Color(0.04, 0.05, 0.07, 0.45), Color(0.35, 0.85, 0.85, 0.15)))
+	parent.add_child(b)
+	var g := Label.new()
+	g.text = glyph
+	g.add_theme_font_override("font", font)
+	g.add_theme_font_size_override("font_size", glyph_px)
+	g.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+	g.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	g.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	g.offset_top = 3
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(g)
+	var l := Label.new()
+	l.text = label
+	l.add_theme_font_override("font", font)
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", Color(0.72, 0.80, 0.84))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	l.offset_top = -19
+	l.offset_bottom = -2
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(l)
+	b.set_meta("glyph_lab", g)
+	b.set_meta("name_lab", l)
+	return b
+
+## 平面图标 (Hao: 右侧菜单用平面图标代替文字): 单色+青色点缀自绘,
+## 背包/立方体头角色/书/双立方体头队伍/齿轮/折叠地图。32x32 设计坐标缩放。
+class HudIcon:
+	extends Control
+	var kind := "bag"
+	const INK := Color(0.93, 0.97, 0.97) # 主形: 近白
+	const DIM := Color(0.62, 0.72, 0.76) # 后景/次形: 灰青
+	const CY := Color(0.37, 0.91, 0.86) # 点缀: 低调青
+	const DARK := Color(0.10, 0.16, 0.19) # 切线/镂空: 深灰青
+	func _init(k: String) -> void:
+		kind = k
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _rr(r: Rect2, c: Color, rad: float) -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = c
+		sb.set_corner_radius_all(int(rad))
+		draw_style_box(sb, r)
+	func _cube_head(cx: float, top: float, w: float, face: Color) -> void:
+		# 立方体头: 正面 + 顶面 + 右侧面 (三档明暗)
+		var h := w * 0.92
+		var dx := w * 0.30
+		var dy := w * 0.24
+		var x0 := cx - w * 0.5
+		draw_colored_polygon(PackedVector2Array([Vector2(x0, top), Vector2(x0 + dx, top - dy),
+			Vector2(x0 + w + dx, top - dy), Vector2(x0 + w, top)]), face.lightened(0.35))
+		draw_colored_polygon(PackedVector2Array([Vector2(x0 + w, top), Vector2(x0 + w + dx, top - dy),
+			Vector2(x0 + w + dx, top - dy + h), Vector2(x0 + w, top + h)]), face.darkened(0.38))
+		draw_rect(Rect2(x0, top, w, h), face)
+	func _figure(cx: float, top: float, w: float, face: Color, body: Color) -> void:
+		_cube_head(cx, top, w, face)
+		var by := top + w * 0.92 + w * 0.20 # 脖子留缝
+		var bw := w * 1.95
+		# 宽肩躯干: 肩线平直微斜, 两侧近垂直收至腰, 圆角肩
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = body
+		sb.corner_radius_top_left = int(w * 0.42)
+		sb.corner_radius_top_right = int(w * 0.42)
+		sb.corner_radius_bottom_left = int(w * 0.16)
+		sb.corner_radius_bottom_right = int(w * 0.16)
+		draw_style_box(sb, Rect2(cx - bw * 0.5, by, bw, w * 1.02))
+	func _katana(tip: Vector2, guard: Vector2, handle_end: Vector2) -> void:
+		# 太刀: 斜刀身(微弯上翘刀尖)+青色刃口+圆形护手+柄缠线
+		var dir := (tip - guard).normalized()
+		var nor := Vector2(-dir.y, dir.x)
+		var mid := guard.lerp(tip, 0.55) + nor * 1.1 # 刀身微弯
+		draw_colored_polygon(PackedVector2Array([
+			guard + nor * 2.5, mid + nor * 2.1, tip, mid - nor * 1.7, guard - nor * 2.5]), INK)
+		draw_polyline(PackedVector2Array([guard - nor * 2.3, mid - nor * 1.5, tip]), CY, 1.3)
+		draw_line(guard, handle_end, DIM.darkened(0.28), 4.4) # 柄
+		for i in range(3):
+			var hp := guard.lerp(handle_end, 0.30 + i * 0.24)
+			draw_line(hp - nor * 2.2, hp + nor * 2.2, INK, 1.1) # 柄缠线
+		draw_circle(guard, 3.1, CY.darkened(0.30)) # 护手
+		draw_circle(guard, 1.35, DARK)
+	func _shield(cx: float, top: float, w: float, h: float) -> void:
+		# 盾牌: 平顶弧边收至底尖 + 内盾 + 中央凸饰
+		var pts := PackedVector2Array()
+		pts.append(Vector2(cx - w * 0.5, top))
+		pts.append(Vector2(cx + w * 0.5, top))
+		for i in range(1, 7):
+			var k := float(i) / 6.0
+			pts.append(Vector2(cx + w * 0.5 * cos(k * PI * 0.52), top + h * (0.18 + 0.82 * k)))
+		for i in range(5, -1, -1):
+			var k2 := float(i) / 6.0
+			pts.append(Vector2(cx - w * 0.5 * cos(k2 * PI * 0.52), top + h * (0.18 + 0.82 * k2)))
+		draw_colored_polygon(pts, INK)
+		var inner := PackedVector2Array()
+		for pt in pts:
+			inner.append(Vector2(cx, top + h * 0.46).lerp(pt, 0.74))
+		draw_colored_polygon(inner, CY.darkened(0.28))
+		draw_line(Vector2(cx, top + 2.2), Vector2(cx, top + h - 4.2), INK, 1.6) # 中脊
+		draw_circle(Vector2(cx, top + h * 0.40), w * 0.13, INK) # 凸饰
+		draw_circle(Vector2(cx, top + h * 0.40), w * 0.06, DARK)
+	func _draw() -> void:
+		var s := size.x / 32.0
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(s, s))
+		match kind:
+			"bag": # 背包: 顶环+双肩带+包身+翻盖+搭扣+前袋
+				draw_arc(Vector2(16, 7.6), 3.4, PI, TAU, 20, DIM, 2.4)
+				_rr(Rect2(6.8, 8.2, 18.4, 19.6), INK, 5.0)
+				draw_line(Vector2(10.2, 9.6), Vector2(10.2, 26.4), DIM, 2.2) # 肩带竖线
+				draw_line(Vector2(21.8, 9.6), Vector2(21.8, 26.4), DIM, 2.2)
+				draw_colored_polygon(PackedVector2Array([Vector2(6.8, 11), Vector2(25.2, 11),
+					Vector2(25.2, 15.8), Vector2(16, 19.2), Vector2(6.8, 15.8)]), CY.darkened(0.18))
+				_rr(Rect2(13.7, 16.6, 4.6, 4.4), DARK, 1.2)
+				draw_circle(Vector2(16, 18.8), 1.1, CY)
+				_rr(Rect2(10.6, 22.2, 10.8, 4.2), DIM.lightened(0.10), 1.8) # 前袋
+				draw_line(Vector2(10.6, 23.6), Vector2(21.4, 23.6), DARK, 1.2)
+			"char": # 角色: 立方体头 + 身体
+				_figure(15.2, 5.2, 10.5, INK, CY.darkened(0.22))
+			"team": # 队伍: 两个立方体头和身体, 前后错开
+				_figure(10.6, 7.6, 8.2, DIM, DIM.darkened(0.25))
+				_figure(20.6, 5.4, 9.6, INK, CY.darkened(0.22))
+			"log": # 日志: 一本书 (封面+书页+页线+书签)
+				_rr(Rect2(6.0, 4.5, 18.5, 23), CY.darkened(0.30), 2.0)
+				_rr(Rect2(10.0, 6.5, 14.5, 19), INK, 1.2)
+				for i in range(4):
+					var y := 10.5 + i * 3.6
+					draw_line(Vector2(12.2, y), Vector2(21.8 - (2.6 if i == 3 else 0.0), y), DIM, 1.7)
+				draw_colored_polygon(PackedVector2Array([Vector2(19.6, 4.5), Vector2(22.6, 4.5),
+					Vector2(22.6, 11.5), Vector2(21.1, 9.8), Vector2(19.6, 11.5)]), Color(0.95, 0.55, 0.45))
+				draw_line(Vector2(8.6, 6), Vector2(8.6, 26), DARK, 1.6)
+			"settings": # 设置: 齿轮 (8齿+轮圈+轴孔)
+				var c := Vector2(16, 16)
+				for i in range(8):
+					var a := TAU * float(i) / 8.0 + PI / 8.0
+					var dir := Vector2(cos(a), sin(a))
+					var nor := Vector2(-dir.y, dir.x)
+					var p0 := c + dir * 8.6
+					var p1 := c + dir * 13.4
+					draw_colored_polygon(PackedVector2Array([
+						p0 - nor * 2.5, p0 + nor * 2.5, p1 + nor * 1.9, p1 - nor * 1.9]), INK)
+				draw_circle(c, 10.2, INK)
+				draw_circle(c, 6.4, CY.darkened(0.25))
+				draw_circle(c, 3.4, DARK)
+			"map": # 地图预留: 折叠地图+路线+定位点
+				draw_colored_polygon(PackedVector2Array([Vector2(4, 8), Vector2(12, 5.5),
+					Vector2(12, 24), Vector2(4, 26.5)]), DIM)
+				draw_colored_polygon(PackedVector2Array([Vector2(12, 5.5), Vector2(20, 8),
+					Vector2(20, 26.5), Vector2(12, 24)]), INK)
+				draw_colored_polygon(PackedVector2Array([Vector2(20, 8), Vector2(28, 5.5),
+					Vector2(28, 24), Vector2(20, 26.5)]), DIM.lightened(0.12))
+				draw_polyline(PackedVector2Array([Vector2(6.5, 21), Vector2(11, 15.5),
+					Vector2(16, 18), Vector2(21.5, 11.5)]), CY.darkened(0.15), 2.0)
+				draw_circle(Vector2(23.2, 10.2), 2.7, Color(0.95, 0.55, 0.45))
+				draw_circle(Vector2(23.2, 10.2), 1.15, INK)
+			"atk": # 进攻: 一把太刀斜劈 + 青色刀光弧
+				draw_arc(Vector2(15, 17), 13.6, -1.15, 0.35, 24, Color(0.37, 0.91, 0.86, 0.32), 1.8)
+				_katana(Vector2(27.5, 3.8), Vector2(11.5, 19.5), Vector2(4.8, 26.2))
+			"parry": # 防反: 盾与刀左右分开并排 (左盾右刀, 中间留隙不重叠)
+				_shield(8.8, 6.0, 13.0, 20.0)
+				_katana(Vector2(27.2, 2.6), Vector2(23.2, 18.0), Vector2(21.2, 27.2))
+			"guard": # 死守: 一面盾牌
+				_shield(16.0, 3.8, 21.0, 25.0)
+			"bandage": # 包扎: 交叉绷带贴 (双条+中央敷垫+透气孔)
+				for ang in [-0.62, 0.62]:
+					draw_set_transform(Vector2(16, 16) * s, ang, Vector2(s, s))
+					_rr(Rect2(-13.5, -4.6, 27, 9.2), INK if ang < 0.0 else DIM.lightened(0.16), 4.4)
+					for dx in [-10.5, -7.0, 7.0, 10.5]:
+						draw_circle(Vector2(dx, 0), 1.05, DARK)
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2(s, s))
+				_rr(Rect2(11.2, 11.2, 9.6, 9.6), CY.darkened(0.16), 2.2) # 中央敷垫
+				_rr(Rect2(13.4, 13.4, 5.2, 5.2), INK, 1.4)
+
+## 平面图标按钮: 纯图标无常驻文字, 名称放悬停提示; 底/边与 _icon_btn 一致。
+## sub_label 非空时在图标下方留极小字 (仅地图预留的「待开发」标识)。
+func _flat_icon_btn(parent: Control, kind: String, tip: String, rect: Rect2,
+		anchor := Vector2.ZERO, sub_label := "") -> Button:
+	var b := Button.new()
+	b.anchor_left = anchor.x; b.anchor_right = anchor.x
+	b.anchor_top = anchor.y; b.anchor_bottom = anchor.y
+	b.position = rect.position
+	b.size = rect.size
+	b.focus_mode = Control.FOCUS_NONE
+	b.tooltip_text = tip
+	b.add_theme_stylebox_override("normal", _hud_style(Color(0.04, 0.05, 0.07, 0.66), Color(0.35, 0.85, 0.85, 0.30)))
+	b.add_theme_stylebox_override("hover", _hud_style(Color(0.08, 0.13, 0.15, 0.82), Color(0.45, 0.95, 0.90, 0.55)))
+	b.add_theme_stylebox_override("pressed", _hud_style(Color(0.10, 0.26, 0.26, 0.90), Color(0.45, 0.95, 0.90, 0.80)))
+	b.add_theme_stylebox_override("disabled", _hud_style(Color(0.04, 0.05, 0.07, 0.45), Color(0.35, 0.85, 0.85, 0.15)))
+	parent.add_child(b)
+	var icon := HudIcon.new(kind)
+	var isz := minf(rect.size.x, rect.size.y) - (26.0 if sub_label != "" else 10.0)
+	icon.position = Vector2((rect.size.x - isz) * 0.5,
+		(rect.size.y - isz - (16.0 if sub_label != "" else 0.0)) * 0.5)
+	icon.size = Vector2(isz, isz)
+	b.add_child(icon)
+	b.set_meta("hud_icon", icon)
+	if sub_label != "":
+		var l := Label.new()
+		l.text = sub_label
+		l.add_theme_font_override("font", font)
+		l.add_theme_font_size_override("font_size", 12)
+		l.add_theme_color_override("font_color", Color(0.72, 0.80, 0.84))
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		l.offset_top = -19
+		l.offset_bottom = -2
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(l)
+	return b
+
+## 设置/开发面板内的整行文字按钮
+func _row_btn(parent: Control, text: String, rect: Rect2, anchor := Vector2.ZERO) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_override("font", font)
+	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+	b.anchor_left = anchor.x; b.anchor_right = anchor.x
+	b.anchor_top = anchor.y; b.anchor_bottom = anchor.y
+	b.position = rect.position
+	b.size = rect.size
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_stylebox_override("normal", _hud_style(Color(0.05, 0.07, 0.09, 0.80), Color(0.35, 0.85, 0.85, 0.32)))
+	b.add_theme_stylebox_override("hover", _hud_style(Color(0.08, 0.13, 0.15, 0.88), Color(0.45, 0.95, 0.90, 0.55)))
+	b.add_theme_stylebox_override("pressed", _hud_style(Color(0.10, 0.26, 0.26, 0.90), Color(0.45, 0.95, 0.90, 0.80)))
+	parent.add_child(b)
+	return b
+
+func set_dev_mode(on: bool) -> void:
+	dev_mode = on
+	if dev_panel:
+		dev_panel.visible = on
+	if dev_btn:
+		dev_btn.text = "开发模式：" + ("开（F9 关闭）" if on else "关（F9 开启）")
+	refresh_hud()
+
+func open_menu(id: String) -> void:
+	if id in ["bag", "char", "skills", "quest", "team"]:
+		open_rpg_page(id) # P2-4/P2-5 真实面板
+		return
+	menu_open_id = id
+	if rpg_panel: rpg_panel.visible = false
+	if id == "map": # P2-2 全图面板 (再点击关闭, 不瞬移)
+		menu_panel.visible = false
+		if event_panel: event_panel.visible = false
+		fullmap_panel.visible = true
+		refresh_map_data(fullmap_view)
+		refresh_hud()
+		return
+	if id == "log": # P2-3 事件历史与左下事件栏同一数据
+		menu_panel.visible = false
+		if fullmap_panel: fullmap_panel.visible = false
+		event_panel.visible = true
+		rebuild_event_list()
+		refresh_hud()
+		return
+	if fullmap_panel: fullmap_panel.visible = false
+	if event_panel: event_panel.visible = false
+	menu_panel.visible = true
+	menu_settings_box.visible = id == "settings"
+	match id:
+		"bag":
+			menu_title.text = "背包"
+			menu_body.text = "绷带 ×%d\n零件 ×%d\n欧元 €%d\n\n完整背包（装备穿戴/物品使用）待开发。\n当前武器切换在开发模式（F9）中。" % [bandages, parts, money]
+		"char":
+			menu_title.text = "角色"
+			menu_body.text = "当前装备：%s\n打法：%s\n血量：%d / %d%s\n\n属性/成长/义体面板待开发。" % [
+				WEAPON_STATS[hero_weapon]["name"], stance,
+				int(hero_e["hp"]), int(hero_e["maxhp"]),
+				"\n异常：出血" if hero_e["bleed"] else ""]
+		"log":
+			menu_title.text = "日志" # 已改走事件历史面板, 此分支不达
+		"team":
+			menu_title.text = "队伍"
+			menu_body.text = "暂无队友。\n队伍系统待开发。\n（3对3 仅为开发模式测试编成）"
+		"map":
+			menu_title.text = "地图" # 已改走全图面板, 此分支不达
+		"settings":
+			menu_title.text = "设置"
+			menu_body.text = ""
+	refresh_hud()
+
+func close_menu() -> void:
+	menu_open_id = ""
+	if rpg_panel:
+		rpg_panel.visible = false
+	if menu_panel:
+		menu_panel.visible = false
+	if fullmap_panel:
+		fullmap_panel.visible = false
+	if event_panel:
+		event_panel.visible = false
+
 func build_game_hud() -> void:
 	var layer := CanvasLayer.new()
 	hud_layer = layer
@@ -8322,144 +10646,131 @@ func build_game_hud() -> void:
 	var cyan := Color(0.45, 0.95, 0.90)
 	var warm := Color(0.98, 0.82, 0.55)
 	var muted := Color(0.72, 0.78, 0.84)
-	_panel(root, Rect2(24, 22, 330, 96))
-	_hud_label(root, "下城区 · 夜市街", Vector2(44, 30), 29, Color(0.94, 0.97, 0.98))
-	hud_status = _hud_label(root, "太刀 · 防反", Vector2(44, 66), 20, cyan)
-	# 生命条
-	var bg := ColorRect.new()
-	bg.color = Color(0.04, 0.05, 0.06, 0.85)
-	bg.position = Vector2(44, 94)
-	bg.size = Vector2(286, 12)
-	root.add_child(bg)
+	var panel_bg := Color(0.04, 0.05, 0.07, 0.62)
+	var panel_edge := Color(0.35, 0.85, 0.85, 0.28)
+	# ---- 左上: 地区 / 时间 / 血量 / 体力 / 异常 ----
+	var lp := _panel(root, Rect2(18, 16, 296, 126))
+	lp.add_theme_stylebox_override("panel", _hud_style(panel_bg, panel_edge))
+	_hud_label(root, "下城区 · 夜市街", Vector2(34, 24), 23, Color(0.94, 0.97, 0.98))
+	hud_time = _hud_label(root, "深夜 00:00", Vector2(214, 30), 15, muted)
+	_hud_label(root, "血量", Vector2(34, 60), 15, muted)
+	var hp_bg := ColorRect.new()
+	hp_bg.color = Color(0.10, 0.12, 0.14, 0.85)
+	hp_bg.position = Vector2(82, 63)
+	hp_bg.size = Vector2(148, 10)
+	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hp_bg)
 	hud_hp = ColorRect.new()
 	hud_hp.color = Color(0.35, 0.92, 0.72)
-	hud_hp.position = Vector2(44, 94)
-	hud_hp.size = Vector2(286, 12)
+	hud_hp.position = Vector2(82, 63)
+	hud_hp.size = Vector2(148, 10)
+	hud_hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud_hp)
-	_panel(root, Rect2(-300, 22, 276, 70), Vector2(1, 0))
-	hud_money = _hud_label(root, "", Vector2(-280, 32), 24, warm, Vector2(1, 0))
-	_hud_label(root, "夜市断刃 v0.12-3d · 六武器", Vector2(-280, 62), 17, muted, Vector2(1, 0))
-	hud_log = _hud_label(root, "", Vector2(28, -216), 20, Color(0.88, 0.92, 0.94), Vector2(0, 1))
-	hud_log.size = Vector2(440, 90)
+	hud_hp_num = _hud_label(root, "", Vector2(238, 58), 15, Color(0.92, 0.97, 0.97))
+	_hud_label(root, "体力", Vector2(34, 84), 15, muted)
+	var st_bg := ColorRect.new() # P2-5 体力=疲劳真实值
+	st_bg.color = Color(0.10, 0.12, 0.14, 0.85)
+	st_bg.position = Vector2(82, 87)
+	st_bg.size = Vector2(148, 10)
+	st_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(st_bg)
+	hud_stamina = ColorRect.new()
+	hud_stamina.color = Color(0.45, 0.80, 0.95)
+	hud_stamina.position = Vector2(82, 87)
+	hud_stamina.size = Vector2(148, 10)
+	hud_stamina.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hud_stamina)
+	hud_stamina_num = _hud_label(root, "", Vector2(238, 82), 13, muted)
+	hud_abnormal = _hud_label(root, "● 状态正常", Vector2(34, 108), 15, muted)
+	hud_status = hud_abnormal # 兼容旧引用
+	# ---- 右上: 货币 + 地图预留区 ----
+	var mp := _panel(root, Rect2(-238, 16, 220, 44), Vector2(1, 0))
+	mp.add_theme_stylebox_override("panel", _hud_style(panel_bg, panel_edge))
+	hud_money = _hud_label(root, "", Vector2(-222, 26), 20, warm, Vector2(1, 0))
+	# P2-2 小地图: 真实道路/建筑轮廓, 点击展开全图再点关闭, 不瞬移
+	minimap_btn = Button.new()
+	minimap_btn.anchor_left = 1.0; minimap_btn.anchor_right = 1.0
+	minimap_btn.position = Vector2(-214, 68)
+	minimap_btn.size = Vector2(196, 150)
+	minimap_btn.focus_mode = Control.FOCUS_NONE
+	minimap_btn.tooltip_text = "小地图（点击展开街区全图）"
+	minimap_btn.add_theme_stylebox_override("normal", _hud_style(Color(0.04, 0.05, 0.07, 0.55), Color(0.35, 0.85, 0.85, 0.35)))
+	minimap_btn.add_theme_stylebox_override("hover", _hud_style(Color(0.06, 0.09, 0.11, 0.65), Color(0.45, 0.95, 0.90, 0.55)))
+	minimap_btn.add_theme_stylebox_override("pressed", _hud_style(Color(0.08, 0.14, 0.15, 0.75), Color(0.45, 0.95, 0.90, 0.80)))
+	root.add_child(minimap_btn)
+	minimap_view = MinimapView.new()
+	minimap_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	minimap_view.font_ref = font
+	minimap_btn.add_child(minimap_view)
+	minimap_btn.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); open_menu("map"))
+	entry_btns["map"] = minimap_btn
+	# ---- 右列入口: 背包 / 角色 / 日志 / 队伍 / 设置 (平面图标, 无常驻文字) ----
+	var entries := [["bag", "背包"], ["char", "角色"], ["quest", "日志"],
+		["team", "队伍"], ["settings", "设置"]]
+	for i in range(entries.size()):
+		var eb := _flat_icon_btn(root, "log" if entries[i][0] == "quest" else entries[i][0], entries[i][1],
+			Rect2(-66, 226 + i * 56, 48, 48), Vector2(1, 0))
+		var eid: String = entries[i][0]
+		eb.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); open_menu(eid))
+		entry_btns[eid] = eb
+	# ---- P2-3 左下事件栏: 窄条半透明, 栏头+最近3条, 点栏头展开历史 ----
+	var logp := _panel(root, Rect2(14, -118, 404, 104), Vector2(0, 1))
+	logp.add_theme_stylebox_override("panel", _hud_style(Color(0.04, 0.05, 0.07, 0.52), Color(0.35, 0.85, 0.85, 0.20)))
+	event_head_btn = Button.new()
+	event_head_btn.anchor_top = 1.0; event_head_btn.anchor_bottom = 1.0
+	event_head_btn.position = Vector2(14, -118)
+	event_head_btn.size = Vector2(404, 26)
+	event_head_btn.focus_mode = Control.FOCUS_NONE
+	event_head_btn.tooltip_text = "事件记录（点击展开历史）"
+	event_head_btn.add_theme_stylebox_override("normal", _hud_style(Color(0.05, 0.08, 0.10, 0.55), Color(0.35, 0.85, 0.85, 0.22)))
+	event_head_btn.add_theme_stylebox_override("hover", _hud_style(Color(0.08, 0.13, 0.15, 0.70), Color(0.45, 0.95, 0.90, 0.45)))
+	event_head_btn.add_theme_stylebox_override("pressed", _hud_style(Color(0.10, 0.26, 0.26, 0.85), Color(0.45, 0.95, 0.90, 0.70)))
+	root.add_child(event_head_btn)
+	var ehl := _hud_label(event_head_btn, "事件记录 · 点击展开历史", Vector2(12, 3), 14, Color(0.62, 0.82, 0.86))
+	ehl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	event_head_btn.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); open_menu("log"))
+	event_labels = []
+	for i in range(3):
+		var el := _hud_label(root, "", Vector2(26, -88 + i * 24), 15, Color(0.88, 0.92, 0.94), Vector2(0, 1))
+		el.size = Vector2(384, 22)
+		el.clip_text = true
+		el.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		event_labels.append(el)
+	hud_log = event_labels[0]
 	respawn_flash = ColorRect.new()
 	respawn_flash.color = Color(0, 0, 0, 0)
 	respawn_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
 	respawn_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(respawn_flash)
-	# 倍速/暂停 + 视角回正 (右上扁平小按钮)
-	var speeds := [[0.0, "暂停"], [0.5, "0.5x"], [1.0, "1x"], [2.0, "2x"]]
-	for i in range(speeds.size()):
-		var sb3 := Button.new()
-		sb3.text = speeds[i][1]
-		sb3.add_theme_font_override("font", font)
-		sb3.add_theme_font_size_override("font_size", 17)
-		sb3.anchor_left = 1.0; sb3.anchor_right = 1.0
-		sb3.position = Vector2(-300 + i * 70, 100)
-		sb3.size = Vector2(64, 40)
-		var st3 := StyleBoxFlat.new()
-		st3.bg_color = Color(0.06, 0.09, 0.12, 0.82)
-		st3.border_color = Color(0.45, 0.85, 0.90, 0.45)
-		st3.set_border_width_all(1)
-		st3.set_corner_radius_all(6)
-		sb3.add_theme_stylebox_override("normal", st3)
-		sb3.add_theme_stylebox_override("hover", st3)
-		sb3.add_theme_stylebox_override("pressed", st3)
-		sb3.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
-		root.add_child(sb3)
-		speed_btns[speeds[i][0]] = sb3
-		var spv: float = speeds[i][0]
-		sb3.pressed.connect(func() -> void: set_game_speed(spv))
-	var rb := Button.new()
-	rb.text = "回正"
-	rb.add_theme_font_override("font", font)
-	rb.add_theme_font_size_override("font_size", 17)
-	rb.anchor_left = 1.0; rb.anchor_right = 1.0
-	rb.position = Vector2(-92, 148)
-	rb.size = Vector2(68, 40)
-	var rst := StyleBoxFlat.new()
-	rst.bg_color = Color(0.06, 0.09, 0.12, 0.82)
-	rst.border_color = Color(0.98, 0.72, 0.40, 0.50)
-	rst.set_border_width_all(1)
-	rst.set_corner_radius_all(6)
-	rb.add_theme_stylebox_override("normal", rst)
-	rb.add_theme_stylebox_override("hover", rst)
-	rb.add_theme_stylebox_override("pressed", rst)
-	rb.add_theme_color_override("font_color", Color(0.98, 0.94, 0.88))
-	root.add_child(rb)
-	rb.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); reset_camera())
-	# 画质档手动切换 (右上扁平小按钮, 回正左侧, 不遮画面)
-	quality_btn = Button.new()
-	quality_btn.text = "画质·" + QUALITY_NAMES[quality]
-	quality_btn.add_theme_font_override("font", font)
-	quality_btn.add_theme_font_size_override("font_size", 17)
-	quality_btn.anchor_left = 1.0; quality_btn.anchor_right = 1.0
-	quality_btn.position = Vector2(-196, 148)
-	quality_btn.size = Vector2(92, 40)
-	var qst := StyleBoxFlat.new()
-	qst.bg_color = Color(0.06, 0.09, 0.12, 0.82)
-	qst.border_color = Color(0.45, 0.85, 0.90, 0.45)
-	qst.set_border_width_all(1)
-	qst.set_corner_radius_all(6)
-	quality_btn.add_theme_stylebox_override("normal", qst)
-	quality_btn.add_theme_stylebox_override("hover", qst)
-	quality_btn.add_theme_stylebox_override("pressed", qst)
-	quality_btn.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
-	root.add_child(quality_btn)
-	quality_btn.pressed.connect(func() -> void:
-		unlock_audio(); play_sfx("ui", -12.0, 1.0)
-		apply_quality(1 - quality, true)
-		log_msg("画质：" + QUALITY_NAMES[quality] +
-			("（关辉光·缩放0.70·手机推荐）" if quality == 0 else "（辉光·缩放0.85）")))
-	# 武器切换按钮 (打法行上方, 扁平科技小按钮)
-	var wnames := [["katana", "太刀"], ["spear", "长矛"], ["daggers", "双匕"],
-		["great", "重刃"], ["single", "直刃"], ["shield", "剑盾"]]
-	for i in range(wnames.size()):
-		var wb := Button.new()
-		wb.text = wnames[i][1]
-		wb.add_theme_font_override("font", font)
-		wb.add_theme_font_size_override("font_size", 19)
-		wb.anchor_left = 0.5; wb.anchor_right = 0.5; wb.anchor_top = 1.0; wb.anchor_bottom = 1.0
-		wb.position = Vector2(-267 + i * 90, -138)
-		wb.size = Vector2(84, 48)
-		var wsb := StyleBoxFlat.new()
-		wsb.bg_color = Color(0.06, 0.09, 0.12, 0.82)
-		wsb.border_color = Color(0.98, 0.72, 0.40, 0.50)
-		wsb.set_border_width_all(1)
-		wsb.set_corner_radius_all(6)
-		wb.add_theme_stylebox_override("normal", wsb)
-		var wsb2 := wsb.duplicate() as StyleBoxFlat
-		wsb2.bg_color = Color(0.32, 0.20, 0.08, 0.92)
-		wb.add_theme_stylebox_override("hover", wsb2)
-		wb.add_theme_stylebox_override("pressed", wsb2)
-		wb.add_theme_color_override("font_color", Color(0.98, 0.94, 0.88))
-		root.add_child(wb)
-		weapon_btns[wnames[i][0]] = wb
-		var wk: String = wnames[i][0]
-		wb.pressed.connect(func() -> void: switch_weapon(wk))
-	# 底部打法按钮
-	var names := ["进攻", "防反", "死守", "包扎"]
-	for i in range(names.size()):
-		var b := Button.new()
-		b.text = names[i]
-		b.add_theme_font_override("font", font)
-		b.add_theme_font_size_override("font_size", 24)
-		b.anchor_left = 0.5; b.anchor_right = 0.5; b.anchor_top = 1.0; b.anchor_bottom = 1.0
-		b.position = Vector2(-216 + i * 112, -76)
-		b.size = Vector2(100, 54)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.05, 0.08, 0.10, 0.82)
-		sb.border_color = Color(0.35, 0.85, 0.85, 0.45)
-		sb.set_border_width_all(1)
-		sb.set_corner_radius_all(6)
-		b.add_theme_stylebox_override("normal", sb)
-		var sb2 := sb.duplicate() as StyleBoxFlat
-		sb2.bg_color = Color(0.10, 0.28, 0.28, 0.92)
-		b.add_theme_stylebox_override("hover", sb2)
-		b.add_theme_stylebox_override("pressed", sb2)
-		b.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
-		root.add_child(b)
-		stance_btns[names[i]] = b
-		var nm: String = names[i]
+	# ---- 底部: 当前装备 + 进攻/防反/死守/包扎 小图标 (紧凑一簇, 不占整排) ----
+	var eq := _panel(root, Rect2(-252, -80, 148, 56), Vector2(0.5, 1))
+	eq.add_theme_stylebox_override("panel", _hud_style(panel_bg, panel_edge))
+	hud_equip = _hud_label(root, "太刀", Vector2(-240, -76), 21, Color(0.98, 0.94, 0.88), Vector2(0.5, 1))
+	_hud_label(root, "当前装备", Vector2(-240, -48), 12, muted, Vector2(0.5, 1))
+	# 攻=太刀 / 防=刀+盾 / 守=盾牌 / 包扎=交叉绷带贴+数量角标 (纯图标, 名称悬停提示)
+	var stance_defs := [["进攻", "atk"], ["防反", "parry"], ["死守", "guard"], ["包扎", "bandage"]]
+	for i in range(stance_defs.size()):
+		var nm: String = stance_defs[i][0]
+		var b := _flat_icon_btn(root, stance_defs[i][1], nm,
+			Rect2(-96 + i * 72, -80, 64, 56), Vector2(0.5, 1))
+		stance_btns[nm] = b
+		if nm == "包扎":
+			var badge := Label.new()
+			badge.text = "×2"
+			badge.add_theme_font_override("font", font)
+			badge.add_theme_font_size_override("font_size", 14)
+			badge.add_theme_color_override("font_color", Color(0.55, 0.98, 0.92))
+			badge.add_theme_stylebox_override("normal",
+				_hud_style(Color(0.04, 0.10, 0.11, 0.92), Color(0.35, 0.85, 0.85, 0.55), 7))
+			badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			badge.anchor_left = 1.0; badge.anchor_right = 1.0
+			badge.anchor_top = 1.0; badge.anchor_bottom = 1.0
+			badge.position = Vector2(-30, -22)
+			badge.size = Vector2(28, 20)
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(badge)
+			hud_bandage_lab = badge
+			b.set_meta("name_lab", badge)
 		b.pressed.connect(func() -> void:
 			unlock_audio()
 			play_sfx("ui", -12.0, 1.0)
@@ -8469,52 +10780,125 @@ func build_game_hud() -> void:
 				stance = nm
 				log_msg("打法：" + nm)
 				refresh_hud())
-	# 熟练度选择: 我方/敌方各三档 (左上状态栏下, 扁平小按钮不遮画面)
+	# ---- 菜单面板 (背包/角色/日志/队伍/地图/设置共用; 未实现标待开发) ----
+	menu_panel = Panel.new()
+	menu_panel.anchor_left = 0.5; menu_panel.anchor_right = 0.5
+	menu_panel.anchor_top = 0.5; menu_panel.anchor_bottom = 0.5
+	menu_panel.position = Vector2(-230, -196)
+	menu_panel.size = Vector2(460, 392)
+	menu_panel.add_theme_stylebox_override("panel",
+		_hud_style(Color(0.04, 0.05, 0.07, 0.92), Color(0.35, 0.85, 0.85, 0.45), 8))
+	menu_panel.visible = false
+	root.add_child(menu_panel)
+	menu_title = _hud_label(menu_panel, "", Vector2(28, 20), 27, cyan)
+	menu_body = _hud_label(menu_panel, "", Vector2(28, 66), 18, Color(0.90, 0.92, 0.94))
+	menu_body.size = Vector2(404, 240)
+	menu_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_settings_box = VBoxContainer.new()
+	menu_settings_box.position = Vector2(28, 66)
+	menu_settings_box.size = Vector2(404, 240)
+	menu_settings_box.add_theme_constant_override("separation", 12)
+	menu_panel.add_child(menu_settings_box)
+	pause_btn = Button.new()
+	pause_btn.custom_minimum_size = Vector2(404, 52)
+	menu_settings_box.add_child(pause_btn)
+	quality_btn = Button.new()
+	quality_btn.custom_minimum_size = Vector2(404, 52)
+	menu_settings_box.add_child(quality_btn)
+	dev_btn = Button.new()
+	dev_btn.custom_minimum_size = Vector2(404, 52)
+	menu_settings_box.add_child(dev_btn)
+	for sb4 in [pause_btn, quality_btn, dev_btn]:
+		sb4.add_theme_font_override("font", font)
+		sb4.add_theme_font_size_override("font_size", 19)
+		sb4.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+		sb4.focus_mode = Control.FOCUS_NONE
+		sb4.add_theme_stylebox_override("normal", _hud_style(Color(0.05, 0.07, 0.09, 0.85), Color(0.35, 0.85, 0.85, 0.35)))
+		sb4.add_theme_stylebox_override("hover", _hud_style(Color(0.08, 0.13, 0.15, 0.90), Color(0.45, 0.95, 0.90, 0.55)))
+		sb4.add_theme_stylebox_override("pressed", _hud_style(Color(0.10, 0.26, 0.26, 0.90), Color(0.45, 0.95, 0.90, 0.80)))
+	pause_btn.pressed.connect(func() -> void:
+		set_game_speed(1.0 if game_speed == 0.0 else 0.0)
+		refresh_hud())
+	quality_btn.pressed.connect(func() -> void:
+		unlock_audio(); play_sfx("ui", -12.0, 1.0)
+		apply_quality(1 - quality, true)
+		log_msg("画质：" + QUALITY_NAMES[quality] +
+			("（关辉光·缩放0.70·手机推荐）" if quality == 0 else "（辉光·缩放0.85）")))
+	dev_btn.pressed.connect(func() -> void:
+		unlock_audio(); play_sfx("ui", -12.0, 1.0)
+		set_dev_mode(not dev_mode))
+	reset_btn = Button.new()
+	reset_btn.text = "重置存档（新开局）"
+	reset_btn.custom_minimum_size = Vector2(404, 52)
+	menu_settings_box.add_child(reset_btn)
+	reset_btn.add_theme_font_override("font", font)
+	reset_btn.add_theme_font_size_override("font_size", 19)
+	reset_btn.add_theme_color_override("font_color", Color(0.98, 0.72, 0.55))
+	reset_btn.focus_mode = Control.FOCUS_NONE
+	reset_btn.add_theme_stylebox_override("normal", _hud_style(Color(0.05, 0.07, 0.09, 0.85), Color(0.98, 0.55, 0.40, 0.40)))
+	reset_btn.add_theme_stylebox_override("hover", _hud_style(Color(0.13, 0.08, 0.08, 0.90), Color(0.98, 0.55, 0.40, 0.65)))
+	reset_btn.add_theme_stylebox_override("pressed", _hud_style(Color(0.26, 0.10, 0.10, 0.90), Color(0.98, 0.55, 0.40, 0.85)))
+	reset_btn.pressed.connect(func() -> void:
+		unlock_audio(); play_sfx("ui", -12.0, 1.0)
+		if not reset_armed:
+			reset_armed = true
+			reset_btn.text = "确认重置？背包/装备/进度全清"
+		else:
+			reset_armed = false
+			reset_btn.text = "重置存档（新开局）"
+			reset_save()
+			close_menu())
+	build_map_event_panels(root)
+	build_rpg_panel(root) # P2-4/P2-5 背包/角色/技能/日志/队伍
+	var close_b := _row_btn(menu_panel, "关闭", Rect2(28, 322, 404, 50))
+	close_b.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); close_menu())
+	# ---- 开发模式面板 (默认隐藏; 熟练度/3对3/倍速/六武器/回正) ----
+	dev_panel = Panel.new()
+	dev_panel.position = Vector2(18, 152)
+	dev_panel.size = Vector2(348, 356)
+	dev_panel.add_theme_stylebox_override("panel",
+		_hud_style(Color(0.05, 0.04, 0.03, 0.88), Color(0.98, 0.72, 0.40, 0.45), 8))
+	dev_panel.visible = false
+	root.add_child(dev_panel)
+	_hud_label(dev_panel, "开发模式 · F9 关闭", Vector2(16, 10), 18, warm)
 	for row in range(2):
 		var is_hero_row := row == 0
-		_hud_label(root, "我方" if is_hero_row else "敌方", Vector2(28, 132 + row * 42), 18, cyan)
+		_hud_label(dev_panel, "我方" if is_hero_row else "敌方",
+			Vector2(16, 46 + row * 40), 16, cyan)
 		for pi in range(3):
-			var pb := Button.new()
-			pb.text = PROF_NAMES[pi]
-			pb.add_theme_font_override("font", font)
-			pb.add_theme_font_size_override("font_size", 17)
-			pb.position = Vector2(76 + pi * 66, 128 + row * 42)
-			pb.size = Vector2(60, 34)
-			var psb := StyleBoxFlat.new()
-			psb.bg_color = Color(0.05, 0.08, 0.10, 0.78)
-			psb.border_color = Color(0.98, 0.72, 0.40, 0.45) if is_hero_row else Color(0.95, 0.45, 0.40, 0.45)
-			psb.set_border_width_all(1)
-			psb.set_corner_radius_all(5)
-			pb.add_theme_stylebox_override("normal", psb)
-			var psb2 := psb.duplicate() as StyleBoxFlat
-			psb2.bg_color = Color(0.30, 0.20, 0.08, 0.92) if is_hero_row else Color(0.32, 0.10, 0.10, 0.92)
-			pb.add_theme_stylebox_override("hover", psb2)
-			pb.add_theme_stylebox_override("pressed", psb2)
-			pb.add_theme_color_override("font_color", Color(0.94, 0.96, 0.96))
-			root.add_child(pb)
+			var pb := _row_btn(dev_panel, PROF_NAMES[pi],
+				Rect2(64 + pi * 68, 42 + row * 40, 62, 34))
 			prof_btns[("hero" if is_hero_row else "enemy") + str(pi)] = pb
 			var ih := is_hero_row
 			var pp := pi
 			pb.pressed.connect(func() -> void: set_prof(ih, pp))
-	_hud_label(root, "熟练度切换即时生效", Vector2(28, 216), 14, muted)
-	var tb := Button.new()
-	tb.text = "3对3测试"
-	tb.add_theme_font_override("font", font)
-	tb.add_theme_font_size_override("font_size", 18)
-	tb.position = Vector2(28, 240)
-	tb.size = Vector2(112, 42)
-	var tsb := StyleBoxFlat.new()
-	tsb.bg_color = Color(0.10, 0.16, 0.14, 0.85)
-	tsb.border_color = Color(0.45, 0.95, 0.85, 0.55)
-	tsb.set_border_width_all(1)
-	tsb.set_corner_radius_all(6)
-	tb.add_theme_stylebox_override("normal", tsb)
-	tb.add_theme_stylebox_override("hover", tsb)
-	tb.add_theme_stylebox_override("pressed", tsb)
-	tb.add_theme_color_override("font_color", Color(0.85, 1.0, 0.95))
-	root.add_child(tb)
+	_hud_label(dev_panel, "武器", Vector2(16, 130), 16, cyan)
+	var wnames := [["katana", "太刀"], ["spear", "长矛"], ["daggers", "双匕"],
+		["great", "重刃"], ["single", "直刃"], ["shield", "剑盾"]]
+	for i in range(wnames.size()):
+		var wb := _row_btn(dev_panel, wnames[i][1],
+			Rect2(64 + (i % 3) * 68, 126 + (i / 3) * 40, 62, 34))
+		weapon_btns[wnames[i][0]] = wb
+		var wk: String = wnames[i][0]
+		wb.pressed.connect(func() -> void: switch_weapon(wk))
+	_hud_label(dev_panel, "倍速", Vector2(16, 218), 16, cyan)
+	var speeds := [[0.0, "暂停"], [0.5, "0.5x"], [1.0, "1x"], [2.0, "2x"]]
+	for i in range(speeds.size()):
+		var spb := _row_btn(dev_panel, speeds[i][1],
+			Rect2(64 + i * 68, 214, 62, 34))
+		speed_btns[speeds[i][0]] = spb
+		var spv: float = speeds[i][0]
+		spb.pressed.connect(func() -> void: set_game_speed(spv))
+	var tb := _row_btn(dev_panel, "3对3测试", Rect2(16, 262, 130, 40))
 	tb.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); start_3v3())
+	var rb := _row_btn(dev_panel, "视角回正", Rect2(158, 262, 130, 40))
+	rb.pressed.connect(func() -> void: unlock_audio(); play_sfx("ui", -12.0, 1.0); reset_camera())
+	_hud_label(dev_panel, "键盘 1-6 换武器 · 空格暂停（仅开发模式）",
+		Vector2(16, 316), 13, muted)
 	build_shop_menu(root)
+	refresh_map_data(minimap_view) # 首帧即有轮廓, 不等10Hz节流
+	refresh_event_bar()
 	log_msg("点地面移动 · 点敌人自动交战 · 点店铺光圈进店")
 	log_msg("心脏是租来的，今晚先活下去")
 
@@ -8522,24 +10906,61 @@ func refresh_hud() -> void:
 	if hud_hp == null:
 		return
 	var frac := clampf(float(hero_e["hp"]) / float(hero_e["maxhp"]), 0, 1)
-	hud_hp.size.x = 286.0 * frac
+	hud_hp.size.x = 148.0 * frac
 	hud_hp.color = Color(0.92, 0.32, 0.26) if hero_e["bleed"] else Color(0.35, 0.92, 0.72)
-	hud_status.text = "%s·%s·我%s/敌%s%s" % [WEAPON_STATS[hero_weapon]["name"], stance,
-		PROF_NAMES[hero_prof], PROF_NAMES[enemy_prof], " · 出血！" if hero_e["bleed"] else ""]
-	hud_money.text = "¥%d · 零件%d · 绷带%d" % [money, parts, bandages]
+	hud_hp_num.text = "%d/%d" % [int(hero_e["hp"]), int(hero_e["maxhp"])]
+	if hud_stamina:
+		hud_stamina.size.x = 148.0 * clampf(fatigue / 100.0, 0.0, 1.0)
+		hud_stamina.color = Color(0.95, 0.55, 0.40) if fatigue < 25.0 else Color(0.45, 0.80, 0.95)
+		hud_stamina_num.text = "%d" % int(fatigue)
+	var mm := int(game_t) / 60
+	var ss := int(game_t) % 60
+	hud_time.text = "深夜 %02d:%02d" % [mm, ss] # 无昼夜系统: 深夜+已停留时长
+	var abn: Array = []
+	if hero_e["bleed"]: abn.append("出血")
+	if hunger < 25.0: abn.append("饥饿")
+	if fatigue < 25.0: abn.append("疲劳")
+	if bag_weight() > carry_cap(): abn.append("超重")
+	if abn.is_empty():
+		hud_abnormal.text = "● 状态正常"
+		hud_abnormal.add_theme_color_override("font_color", Color(0.72, 0.78, 0.84))
+	else:
+		hud_abnormal.text = "● " + " · ".join(abn)
+		hud_abnormal.add_theme_color_override("font_color", Color(0.95, 0.42, 0.36))
+	hud_money.text = "€%d · 零件 %d" % [money, parts]
+	hud_equip.text = str(item_def(str(equip.get("main", ""))).get("name", WEAPON_STATS[hero_weapon]["name"]))
 	for nm in stance_btns.keys():
 		var b: Button = stance_btns[nm]
-		b.modulate = Color(1.25, 1.25, 1.25) if nm == stance else Color(0.82, 0.82, 0.82)
-	# 包扎按钮状态随状态机复位: 包扎中禁用显"包扎中", 打断/完成立刻可再点
+		var sel: bool = nm == stance
+		if b.has_meta("hud_icon"):
+			# 当前架势高亮: 青底+亮青边(2px)+图标全亮; 非当前暗底+图标压暗
+			var nst := _hud_style(Color(0.07, 0.30, 0.30, 0.92), Color(0.45, 0.98, 0.92, 0.95)) if sel \
+				else _hud_style(Color(0.04, 0.05, 0.07, 0.66), Color(0.35, 0.85, 0.85, 0.30))
+			if sel: nst.set_border_width_all(2)
+			b.add_theme_stylebox_override("normal", nst)
+			(b.get_meta("hud_icon") as Control).modulate = Color(1.12, 1.12, 1.12) if sel else Color(0.78, 0.82, 0.84)
+			b.modulate = Color(1, 1, 1)
+		else:
+			b.modulate = Color(1.5, 1.5, 1.5) if sel else Color(0.82, 0.82, 0.82)
+			(b.get_meta("glyph_lab") as Label).add_theme_color_override("font_color",
+				Color(0.45, 0.98, 0.92) if sel else Color(0.92, 0.97, 0.97))
+			(b.get_meta("name_lab") as Label).add_theme_color_override("font_color",
+				Color(0.45, 0.98, 0.92) if sel else Color(0.72, 0.80, 0.84))
 	if stance_btns.has("包扎"):
 		var bb: Button = stance_btns["包扎"]
 		var bandaging: bool = hero_e["state"] == "bandage" and str(hero_e["act"].get("type", "")) == "bandage"
-		bb.text = "包扎中" if bandaging else "包扎"
+		hud_bandage_lab.text = "×%d" % bandages # 数量角标 (包扎中靠按钮禁用态+进度环)
 		bb.disabled = bandaging or bandages <= 0
-		bb.modulate = Color(0.55, 0.55, 0.55) if bb.disabled else Color(1.15, 1.15, 1.15)
+		bb.modulate = Color(0.50, 0.50, 0.50) if bb.disabled else Color(1, 1, 1)
+	if pause_btn:
+		pause_btn.text = "继续游戏" if game_speed == 0.0 else "暂停游戏"
+	if quality_btn:
+		quality_btn.text = "画质：" + QUALITY_NAMES[quality] + "（点按切换）"
+	if dev_btn:
+		dev_btn.text = "开发模式：" + ("开（F9 关闭）" if dev_mode else "关（F9 开启）")
 	for wk in weapon_btns.keys():
 		var wb2: Button = weapon_btns[wk]
-		wb2.modulate = Color(1.3, 1.3, 1.3) if wk == hero_weapon else Color(0.78, 0.78, 0.78)
+		wb2.modulate = Color(1.35, 1.35, 1.35) if wk == hero_weapon else Color(0.78, 0.78, 0.78)
 	for pk in prof_btns.keys():
 		var pb2: Button = prof_btns[pk]
 		var sel: bool = (pk == "hero" + str(hero_prof)) or (pk == "enemy" + str(enemy_prof))
@@ -9818,6 +12239,12 @@ func _process(delta: float) -> void:
 		hitstop_until_msec = 0
 		Engine.time_scale = base_time_scale
 	game_t += delta
+	# P2-5 生存真实衰减: 饥饿约25分钟耗尽, 疲劳活动消耗, 义体自然冷却
+	if not hero_e.is_empty() and not hero_e["dead"]:
+		hunger = clampf(hunger - delta * 0.067, 0.0, 100.0)
+		var act_now: bool = hero_e["state"] in ["move", "combat", "loot"]
+		fatigue = clampf(fatigue - delta * (0.055 if act_now else 0.018), 0.0, 100.0)
+		cyber_heat = clampf(cyber_heat - delta * 6.0, 0.0, 100.0)
 	if demo07:
 		demo07_update(delta)
 	if demo08:
@@ -9832,6 +12259,8 @@ func _process(delta: float) -> void:
 		retarget_test_update(delta)
 	if exit_test:
 		exit_test_update(delta)
+	if map_test:
+		map_test_update(delta)
 	if switch_test:
 		switch_test_update(delta)
 	elif demo:
@@ -9921,6 +12350,23 @@ func _process(delta: float) -> void:
 		cam_target = cam_target.lerp(want, clampf(delta * 3.2, 0, 1))
 	set_camera(cam_target, cam_ortho)
 	refresh_hud()
+	# P2-2/P2-3 节流更新: 小地图10Hz重绘, 店铺发现2Hz, 存档脏写2s合并
+	map_tick -= delta
+	if map_tick <= 0.0:
+		map_tick = 0.1
+		if minimap_view:
+			refresh_map_data(minimap_view)
+		if fullmap_panel and fullmap_panel.visible and fullmap_view:
+			refresh_map_data(fullmap_view)
+	discover_tick -= delta
+	if discover_tick <= 0.0:
+		discover_tick = 0.5
+		check_shop_discovery()
+	if save_dirty:
+		save_tick -= delta
+		if save_tick <= 0.0:
+			save_tick = 2.0
+			save_game()
 	# 录像帧捕获
 	if capture_dir != "":
 		capture_acc += delta
