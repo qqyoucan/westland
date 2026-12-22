@@ -2879,6 +2879,7 @@ func build_district_v12() -> void:
 		{"id": "bar", "name": "酒吧", "pos": Vector3(17.5, 0, -21.6)},
 		{"id": "cyber", "name": "义体维修", "pos": Vector3(26.6, 0, 13.0)},
 		{"id": "metro", "name": "地铁入口", "pos": Vector3(15.9, 0, 0.2)},
+		{"id": "clinic", "name": "夜诊所", "pos": Vector3(6.4, 0, -3.4)},
 	]
 	for ip in interact_points:
 		var pp: Vector3 = ip["pos"]
@@ -3544,6 +3545,8 @@ func shop_stock(id: String) -> Array:
 			return ["food_noodle", "bandage"]
 		"bar":
 			return ["food_noodle", "food_cake"]
+		"clinic":
+			return ["bandage"]
 	return []
 
 func shop_buys(id: String, item_id: String) -> bool:
@@ -3565,10 +3568,20 @@ func shop_services(id: String) -> Array:
 				["恢复原色 免费", 0, "skin0"]]
 		"pawn":
 			return [["打听心脏租金情报 免费", 0, "intel"]]
-		"hotel":
-			return [["休息一晚 €30（回满血·疲劳全恢复）", 30, "rest"],
-				["小睡 €12（回80血·疲劳+35）", 12, "nap"],
+		"hotel": # 旅馆=休息恢复疲劳/少量生命, 不止血不治伤(与诊所区别)
+			return [["休息一晚 €30（疲劳全恢复·回50%生命·伤势-20）", 30, "rest"],
+				["小睡 €12（疲劳+35·回40血）", 12, "nap"],
 				["打听消息 免费", 0, "intel"]]
+		"clinic": # 夜诊所付费治疗: 费用/效果预览, 钱不足赊账进医疗债务
+			var miss := int(maxf(0.0, float(hero_e["maxhp"]) - float(hero_e["hp"])))
+			var wsum := 0.0
+			for k in wounds.keys(): wsum += float(wounds[k])
+			var full_cost := clinic_full_cost()
+			return [["止血处理 €18（立即止血）%s" % ("·当前出血" if hero_e["bleed"] else "·未出血"), 18, "clinic_stop"],
+				["恢复生命 €30（回100血·现%d/%d）" % [int(hero_e["hp"]), int(hero_e["maxhp"])], 30, "clinic_heal"],
+				["部位修复 €40（各部位伤势-60·现总伤势%d）" % int(wsum), 40, "clinic_wounds"],
+				["全面治疗 €%d（止血·回满%d血·伤势清零）" % [full_cost, miss], full_cost, "clinic_full"],
+				["偿还医疗债务 €%d（现欠 €%d·无息）" % [mini(money, medical_debt), medical_debt], mini(money, medical_debt), "clinic_repay"]]
 		"bar":
 			return [["喝一杯 €15（回60血）", 15, "drink"],
 				["请全场 €45（回满血）", 45, "feast"],
@@ -3590,8 +3603,12 @@ func build_shop_rows(id: String) -> Array:
 				ITEM_QUALITY_NAMES[int(def["quality"])], int(def["value"]),
 				float(def["weight"]), "（已拥有）" if owned else ""]})
 	for svc in shop_services(id):
+		var dis := false
+		if svc[2] == "clinic_stop" and not hero_e["bleed"]: dis = true
+		if svc[2] == "clinic_heal" and float(hero_e["hp"]) >= float(hero_e["maxhp"]): dis = true
+		if svc[2] == "clinic_repay" and (medical_debt <= 0 or money <= 0): dis = true
 		rows.append({"kind": "service", "item": svc[2], "cost": int(svc[1]),
-			"disabled": false, "label": svc[0]})
+			"disabled": dis, "label": svc[0]})
 	# 出售: 背包内可卖件 (已装备的不卖, 先卸下; 唯一主手不卖防无武器)
 	var ids := bag.keys()
 	ids.sort()
@@ -3610,19 +3627,23 @@ func build_shop_rows(id: String) -> Array:
 func open_shop(id: String) -> void:
 	shop_open_id = id
 	pending_interact = ""
-	var names := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆", "bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口"}
+	var names := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆", "bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口", "clinic": "夜诊所"}
 	var descs := {
 		"weapon": "墙上挂满改装冷兵器。买武器进背包，装备菜单换装。",
 		"pawn": "柜台后堆着零件和旧义体。什么都收，只认钱不问来路。",
 		"hotel": "前台打着哈欠。热水、干净床单，还有不问问题的规矩。",
 		"bar": "霓虹映着酒杯，露天圆桌坐满夜归人。",
 		"cyber": "维修台青光刺眼。电弧长矛与高频义体臂有售。",
+		"clinic": "青光下消毒水味刺鼻。止血、输血、缝合明码标价；钱不够先欠着，无息，收入自动抵扣一半。治疗不恢复疲劳。",
 		"metro": "楼梯向下没入黑暗，管灯在潮气里滋滋作响。闸门后有列车经过的震动——现在还不是下去的时候。（后续剧情入口，未开放）",
 	}
 	shop_title.text = names.get(id, id)
-	shop_body.text = "%s\n欧元 €%d · 负重 %.1f/%.0fkg · 生命 %d/%d" % [
-		descs.get(id, ""), money, bag_weight(), carry_cap(),
-		int(hero_e["hp"]), int(hero_e["maxhp"])]
+	shop_body.text = "%s\n欧元 €%d%s · 负重 %.1f/%.0fkg · 生命 %d/%d%s" % [
+		descs.get(id, ""), money,
+		" · 医疗债务 €%d" % medical_debt if medical_debt > 0 else "",
+		bag_weight(), carry_cap(),
+		int(hero_e["hp"]), int(hero_e["maxhp"]),
+		" · 出血中" if hero_e["bleed"] else ""]
 	shop_rows = build_shop_rows(id) if id != "metro" else []
 	for ch in shop_list_box.get_children():
 		ch.queue_free()
@@ -3636,7 +3657,7 @@ func open_shop(id: String) -> void:
 		b.add_theme_font_override("font", font)
 		b.add_theme_font_size_override("font_size", 18)
 		b.focus_mode = Control.FOCUS_NONE
-		b.disabled = bool(row["disabled"]) or (int(row["cost"]) > 0 and money < int(row["cost"]))
+		b.disabled = bool(row["disabled"]) or (int(row["cost"]) > 0 and money < int(row["cost"]) and id != "clinic") # 诊所可赊账
 		var bs := StyleBoxFlat.new()
 		bs.bg_color = Color(0.08, 0.13, 0.15, 0.95)
 		bs.border_color = Color(0.35, 0.85, 0.85, 0.35)
@@ -3675,7 +3696,7 @@ func shop_action(idx: int) -> void:
 	var cost := int(row["cost"])
 	if bool(row["disabled"]):
 		return
-	if cost > 0 and money < cost:
+	if cost > 0 and money < cost and not (shop_open_id == "clinic" and str(row["kind"]) == "service" and str(row["item"]) != "clinic_repay"):
 		log_msg("欧元不足，还差 €%d" % (cost - money))
 		spawn_float(hero_e, "欧元不足", Color(1.0, 0.6, 0.45))
 		play_sfx("ui", -10.0, 0.7)
@@ -3692,30 +3713,53 @@ func shop_action(idx: int) -> void:
 			var item_id := str(row["item"])
 			if not consume_item(item_id):
 				return
-			money += sell_price(item_id)
+			add_money(sell_price(item_id)) # 收入一半自动抵医疗债务
 			log_msg("卖出%s +%d 欧元" % [item_def(item_id)["name"],
 				sell_price(item_id)])
 			spawn_float(hero_e, "+€%d" % sell_price(item_id),
 				Color(0.98, 0.85, 0.5))
 		"service":
-			money -= cost
+			if id == "clinic" and str(row["item"]) != "clinic_repay":
+				pay_medical(cost) # 钱不足部分进医疗债务, 不阻止治疗
+			else:
+				money -= cost
 			match str(row["item"]):
+				"clinic_stop":
+					hero_e["bleed"] = false
+					log_msg("诊所止血完成（€18）")
+					spawn_float(hero_e, "止血", Color(0.65, 1.0, 0.9))
+				"clinic_heal":
+					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 100.0)
+					log_msg("诊所输血恢复，生命 %d/%d（€30）" % [int(hero_e["hp"]), int(hero_e["maxhp"])])
+					spawn_float(hero_e, "+100", Color(0.65, 1.0, 0.9))
+				"clinic_wounds":
+					heal_wounds(60.0)
+					log_msg("诊所部位修复，各部位伤势-60（€40）")
+					spawn_float(hero_e, "伤势修复", Color(0.65, 1.0, 0.9))
+				"clinic_full":
+					hero_e["bleed"] = false
+					hero_e["hp"] = hero_e["maxhp"]
+					heal_wounds(100.0)
+					log_msg("诊所全面治疗完成：止血·生命回满·伤势清零（€%d）" % cost)
+					spawn_float(hero_e, "全面治疗", Color(0.65, 1.0, 0.9))
+				"clinic_repay":
+					medical_debt = maxi(0, medical_debt - cost)
+					log_msg("偿还医疗债务 €%d，剩余欠 €%d" % [cost, medical_debt])
 				"skin1", "skin2", "skin0":
 					weapon_skin = {"skin1": 1, "skin2": 2, "skin0": 0}[str(row["item"])]
 					apply_weapon_skin()
 					log_msg("武器外观恢复原色" if weapon_skin == 0 else
 						"换上" + ["", "赤霓", "青霓"][weapon_skin] + "外观")
-				"rest":
-					hero_e["hp"] = hero_e["maxhp"]
-					hero_e["bleed"] = false
+				"rest": # 旅馆休息: 疲劳全恢复+回50%生命, 不止血(诊所才止血治伤)
+					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + float(hero_e["maxhp"]) * 0.5)
 					fatigue = 100.0
-					heal_wounds(60.0)
-					log_msg("睡了一晚，状态回满")
+					heal_wounds(20.0)
+					log_msg("睡了一晚，疲劳恢复（出血/重伤需去夜诊所）")
 					spawn_float(hero_e, "休息回满", Color(0.65, 1.0, 0.9))
 				"nap":
-					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 80.0)
+					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 40.0)
 					fatigue = clampf(fatigue + 35.0, 0.0, 100.0)
-					heal_wounds(25.0)
+					heal_wounds(10.0)
 					log_msg("小睡片刻")
 				"drink":
 					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 60.0)
@@ -3746,6 +3790,46 @@ func shop_action(idx: int) -> void:
 	refresh_hud()
 	open_shop(id) # 刷新交易列表数值
 
+
+# ---- P2收尾 医疗债务/诊所计价 ----
+func clinic_full_cost() -> int:
+	var miss := maxf(0.0, float(hero_e["maxhp"]) - float(hero_e["hp"]))
+	var wsum := 0.0
+	for k in wounds.keys(): wsum += float(wounds[k])
+	return int(ceil(20.0 + miss * 0.30 + wsum * 0.25 + (18.0 if hero_e["bleed"] else 0.0)))
+
+func rescue_fee() -> int:
+	# 战败抢救费: 基础45 + 部位伤势总和x0.3(上限60) + 出血10
+	var wsum := 0.0
+	for k in wounds.keys(): wsum += float(wounds[k])
+	return 45 + int(minf(60.0, wsum * 0.3)) + (10 if hero_e["bleed"] else 0)
+
+func pay_medical(cost: int) -> int:
+	# 先付现金, 不足进医疗债务(无息, 上限600, 超出部分诊所减免防死循环)
+	var paid := mini(money, cost)
+	money -= paid
+	var short := cost - paid
+	var added := mini(short, maxi(0, 600 - medical_debt))
+	medical_debt += added
+	if added > 0:
+		log_msg("医疗欠费 €%d 记入债务（现欠 €%d，无息）" % [added, medical_debt])
+	if short > added:
+		log_msg("债务已达上限 €600，超出 €%d 诊所减免" % (short - added))
+	save_dirty = true
+	return added
+
+func add_money(amount: int) -> int:
+	# 收入入账: 有医疗债务时一半自动抵扣, 另一半留作行动资金防死循环
+	if amount <= 0:
+		return 0
+	var repay := 0
+	if medical_debt > 0:
+		repay = mini(medical_debt, int(ceil(amount * 0.5)))
+		medical_debt -= repay
+		log_msg("收入抵扣医疗债务 €%d（剩余欠 €%d）" % [repay, medical_debt])
+	money += amount - repay
+	save_dirty = true
+	return repay
 
 func apply_weapon_skin() -> void:
 	var overlay: StandardMaterial3D = null
@@ -4137,6 +4221,11 @@ func build_hud() -> void:
 
 # ---------- 入口 / 截图 ----------
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if not hero_e.is_empty() and not is_test_run() and shot_mode == "":
+			save_game() # 退出/切后台存档, 重进不脱战不回状态
+
 func _ready() -> void:
 	rng.seed = 20261222
 	var args := OS.get_cmdline_user_args()
@@ -4171,7 +4260,8 @@ func _ready() -> void:
 	bag_test = "--bagtest" in args
 	menu_test = "--menutest" in args
 	font_test = "--fonttest" in args
-	if map_test or event_test or hud_test or bag_test or menu_test:
+	survival_test = "--survivaltest" in args
+	if map_test or event_test or hud_test or bag_test or menu_test or survival_test:
 		save_path = "user://ye_shi_save_test.json" # 测试存档隔离, 不污染正式记录
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
@@ -4446,6 +4536,30 @@ func _ready() -> void:
 				seed_rpg_demo()
 				money = 420
 				open_shop("weapon")
+			"survival_clinic":
+				seed_rpg_demo()
+				money = 35
+				medical_debt = 72
+				hero_e["hp"] = 86.0
+				hero_e["bleed"] = true
+				wounds = {"head": 20.0, "torso": 55.0, "arm": 40.0, "leg": 30.0}
+				(hero_e["rig"] as Rig).position = Vector3(6.4, 0, -3.4)
+				cam_target = Vector3(6.4, 0.6, -3.4)
+				open_shop("clinic")
+			"survival_rescue":
+				seed_rpg_demo()
+				money = 20
+				medical_debt = 0
+				wounds = {"head": 30.0, "torso": 60.0, "arm": 45.0, "leg": 35.0}
+				hero_e["bleed"] = true
+				seed_hud_demo_events()
+				respawn_hero()
+			"survival_debt":
+				seed_rpg_demo()
+				money = 42
+				medical_debt = 128
+				hero_e["hp"] = 120.0
+				open_menu("char")
 		refresh_hud()
 	if hud_test:
 		hud_audit()
@@ -4457,6 +4571,8 @@ func _ready() -> void:
 		menu_audit()
 	if font_test:
 		font_audit()
+	if survival_test:
+		survival_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -4499,6 +4615,9 @@ const WEAPON_STATS := {
 		"cool_mult": 1.05, "parry": 0.28, "dodge": 0.06, "speed": 0.94, "desc": "格挡最强"},
 }
 var money := 60
+var medical_debt := 0 # P2收尾 医疗债务(无息,上限600,收入抵扣一半)
+var last_rescue := {} # 最近战败结算 {fee,paid,debt_added}
+var autosave_tick := 10.0
 var parts := 0
 var bandages := 2
 var auto_suppress_t := 0.0 # v0.8 玩家点击地面/搜刮后的自动对峙抑制窗(撤退覆盖)
@@ -7116,6 +7235,33 @@ func death_audit() -> void:
 		"PASS" if gate_ok and not hero_e["dead"] and total < 1.35 else "FAIL"])
 	print("DEATH_TEST_DONE ", " | ".join(log))
 
+func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hit_info: Dictionary = {}) -> void:
+	if e["dead"]:
+		return
+	e["hp"] = 0.0
+	e["dead"] = true
+	e["state"] = "dead"
+	e["act"] = {}
+	e["vel"] = Vector3.ZERO
+	e["knock_vel"] = Vector3.ZERO
+	e["respawn_t"] = 5.0 # 测试阶段: 5秒后街口刷新 (尸体上限=敌人数, 复用清理)
+	if e["kind"] == "hero":
+		hero_respawn_t = 0.30 # 倒地动画(.78s)后才开始重生计时+黑闪, 总约1.1s
+		if bandage_ring:
+			bandage_ring.visible = false
+			bandage_lab.visible = false
+	if e["kind"] != "hero" and int(e.get("team", 1)) == 1 \
+			and not attacker.is_empty() and int(attacker.get("team", 0)) == 0:
+		kills_total += 1
+		gain_exp(4)
+		if attacker["kind"] == "hero":
+			gain_weapon_xp(hero_weapon, 2)
+		check_quests()
+	start_death(e, from_pos, hit_info) # 按最后一击方向倒地动画, 不瞬发平躺(Hao)
+	log_msg("「%s」倒下了，点尸体搜刮（稍后街口刷新）" % e["name"] if e["kind"] != "hero" else "你倒在了夜市街上…")
+	if not attacker.is_empty():
+		auto_engage(e, attacker, "受击")
+
 func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attacker: Dictionary = {}, hit_info: Dictionary = {}) -> void:
 	if e["dead"]:
 		return
@@ -7138,28 +7284,7 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 		if rng.randf() < 0.4:
 			e["bleed"] = true
 	if float(e["hp"]) <= 0.0:
-		e["dead"] = true
-		e["state"] = "dead"
-		e["act"] = {}
-		e["vel"] = Vector3.ZERO
-		e["knock_vel"] = Vector3.ZERO
-		e["respawn_t"] = 5.0 # 测试阶段: 5秒后街口刷新 (尸体上限=敌人数, 复用清理)
-		if e["kind"] == "hero":
-			hero_respawn_t = 0.30 # 倒地动画(.78s)后才开始重生计时+黑闪, 总约1.1s
-			if bandage_ring:
-				bandage_ring.visible = false
-				bandage_lab.visible = false
-		if e["kind"] != "hero" and int(e.get("team", 1)) == 1 \
-				and not attacker.is_empty() and int(attacker.get("team", 0)) == 0:
-			kills_total += 1
-			gain_exp(4)
-			if attacker["kind"] == "hero":
-				gain_weapon_xp(hero_weapon, 2)
-			check_quests()
-		start_death(e, from_pos, hit_info) # 按最后一击方向倒地动画, 不瞬发平躺(Hao)
-		log_msg("「%s」倒下了，点尸体搜刮（稍后街口刷新）" % e["name"] if e["kind"] != "hero" else "你倒在了夜市街上…")
-		if not attacker.is_empty():
-			auto_engage(e, attacker, "受击")
+		kill_entity(e, from_pos, attacker, hit_info)
 	else:
 		var cur: Dictionary = e["act"]
 		if cur.get("type", "") == "attack":
@@ -7534,7 +7659,15 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				respawn_enemy(e)
 		return
 	if e["bleed"]:
-		e["hp"] = maxf(1.0, float(e["hp"]) - delta * (1.2 if e["kind"] == "hero" else 1.4))
+		# P2收尾 出血可致命: 主角1.6/秒, 敌人1.4/秒, 降到0即倒地(包扎/诊所止血可救)
+		e["hp"] = maxf(0.0, float(e["hp"]) - delta * (1.6 if e["kind"] == "hero" else 1.4))
+		if e["kind"] == "hero" and float(e["hp"]) <= 60.0 and int(e.get("bleed_warn", 0)) < 1:
+			e["bleed_warn"] = 1
+			spawn_float(e, "出血危险！", Color(1.0, 0.35, 0.30))
+			log_msg("出血危险：生命低于60，不止血会死")
+		if float(e["hp"]) <= 0.0:
+			kill_entity(e, (e["rig"] as Rig).position + Vector3(0.5, 0, 0.5), {}, {"move": "出血"})
+			return
 	e["cool"] = maxf(0.0, float(e["cool"]) - delta)
 	if e["kind"] == "hero":
 		auto_suppress_t = maxf(0.0, auto_suppress_t - delta)
@@ -7740,7 +7873,7 @@ func update_entity(e: Dictionary, delta: float) -> void:
 						var gain_parts := rng.randi_range(1, 3)
 						add_item("part", gain_parts) # P2-4 搜刮入背包
 						var gain := rng.randi_range(25, 60)
-						money += gain
+						add_money(gain) # 收入一半抵医疗债务
 						play_sfx("gear_leather", -11.0, 1.0, cp + Vector3(0, 0.6, 0))
 						spawn_float(e, "+€%d" % gain, Color(0.98, 0.85, 0.5))
 						log_msg("搜刮：零件+%d，欧元+%d" % [gain_parts, gain])
@@ -7938,16 +8071,25 @@ func update_entity(e: Dictionary, delta: float) -> void:
 		idle["sh_l"] = (idle["sh_l"] as Vector3) + Vector3(0, br2 * 0.007, 0)
 		apply_pose(e, blend_pose(e["pose"], idle, clampf(delta * 6.0, 0, 1)))
 
-## v0.6 玩家死亡立刻重生: 诊所门口安全区, 满血清出血, 保留武器/熟练度/欧元零件
+## P2收尾 战败送夜诊所: 承担医疗费用(基础45+伤势+出血), 钱不足进债务;
+## 恢复50%生命/止血/伤势减半/疲劳-10, 不再免费满血
 func respawn_hero() -> void:
 	var e := hero_e
 	var rig: Rig = e["rig"]
+	var fee := rescue_fee()
+	var money_before := money
+	var debt_added := pay_medical(fee)
+	last_rescue = {"fee": fee, "paid": money_before - money, "debt_added": debt_added}
 	rig.position = Vector3(6.8, 0, -2.6)
 	rig.rotation = Vector3(0, 0.0, 0)
 	e["death"] = {}
-	e["hp"] = e["maxhp"]
+	e["hp"] = float(e["maxhp"]) * 0.5
 	e["dead"] = false
 	e["bleed"] = false
+	e["bleed_warn"] = 0
+	for k in wounds.keys():
+		wounds[k] = float(wounds[k]) * 0.5
+	fatigue = clampf(fatigue - 10.0, 0.0, 100.0)
 	e["state"] = "idle"
 	e["act"] = {}
 	e["target"] = null
@@ -7972,9 +8114,12 @@ func respawn_hero() -> void:
 				foe["state"] = "idle"
 	if respawn_flash:
 		respawn_flash.color.a = 0.0
-	spawn_float(e, "重生", Color(0.65, 1.0, 0.90))
+	spawn_float(e, "医疗费 €%d" % fee, Color(1.0, 0.75, 0.45))
 	play_sfx("draw", -8.0, 0.9, rig.position + Vector3(0, 1.2, 0))
-	log_msg("在诊所门口重生（测试阶段不惩罚）")
+	log_msg("战败送回夜诊所：医疗费 €%d（实付 €%d%s），生命恢复50%%" % [
+		fee, int(last_rescue["paid"]),
+		"，欠费 €%d" % debt_added if debt_added > 0 else ""])
+	save_dirty = true
 	refresh_hud()
 
 func respawn_enemy(e: Dictionary, force_pos := Vector3.INF) -> void:
@@ -8900,6 +9045,9 @@ func classify_log(s: String) -> Array:
 		return ["combat", "", 0.0, 0.0]
 	if "招架" in s or "格挡" in s or "闪身" in s:
 		return [] # 连续攻防微事件不刷栏
+	if s.begins_with("战败") or s.begins_with("医疗") or s.begins_with("诊所") \
+			or s.begins_with("偿还医疗") or s.begins_with("收入抵扣") or s.begins_with("债务"):
+		return ["trade", "", 0.0, 0.0]
 	for pre2 in ["买了", "卖零件", "卖出", "欧元不足", "睡了一晚", "小睡",
 			"一杯下肚", "请全场", "义体修复", "义体校准", "武器外观", "换上",
 			"装备：", "卸下：", "吃了"]:
@@ -9092,7 +9240,19 @@ func seed_hud_demo_events() -> void:
 
 # ---- 存档 v2: 事件/店铺 + 背包/装备/货币/成长/生存 (自动读档) ----
 func save_game() -> void:
-	var data := {"version": 2, "events": events,
+	var hp3: Vector3 = (hero_e["rig"] as Rig).position if not hero_e.is_empty() else Vector3(6.8, 0, -2.6)
+	var foes: Array = []
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and not e.get("parked", false):
+			var ep: Vector3 = (e["rig"] as Rig).position
+			foes.append({"kind": e["kind"], "x": ep.x, "z": ep.z,
+				"hp": float(e["hp"]), "aggro": bool(e["aggro"]),
+				"dead": bool(e["dead"]), "bleed": bool(e["bleed"]),
+				"respawn_t": float(e.get("respawn_t", 5.0))})
+	var data := {"version": 3, "events": events,
+		"pos": [hp3.x, hp3.z], "game_t": game_t, "cyber_heat": cyber_heat,
+		"medical_debt": medical_debt, "stance": stance,
+		"hero_dead": bool(hero_e.get("dead", false)), "enemies": foes,
 		"discovered": discovered_shops.keys(),
 		"money": money, "bag": bag, "equip": equip,
 		"weapon_xp": weapon_xp, "level": hero_level, "exp": hero_exp,
@@ -9158,6 +9318,10 @@ func load_save() -> void:
 	kills_total = int(parsed.get("kills", 0))
 	quests = parsed.get("quests", {"rent": {"state": "active"},
 		"cleaner": {"state": "active"}})
+	game_t = float(parsed.get("game_t", 0.0))
+	cyber_heat = clampf(float(parsed.get("cyber_heat", 0.0)), 0.0, 100.0)
+	medical_debt = clampi(int(parsed.get("medical_debt", 0)), 0, 600)
+	stance = str(parsed.get("stance", stance))
 	clues = parsed.get("clues", clues)
 	weapon_skin = int(parsed.get("weapon_skin", 0))
 	sync_bag_mirrors()
@@ -9166,9 +9330,36 @@ func load_save() -> void:
 		hero_e["hp"] = clampf(float(parsed.get("hp", hero_e["maxhp"])), 1.0,
 			float(hero_e["maxhp"]))
 		hero_e["bleed"] = bool(parsed.get("bleed", false))
+		# P2收尾 恢复实际坐标/敌人仇恨: 重进不免费脱战/不回满
+		var pos_arr: Array = parsed.get("pos", [])
+		if pos_arr.size() == 2:
+			(hero_e["rig"] as Rig).position = Vector3(float(pos_arr[0]), 0, float(pos_arr[1]))
+			cam_target = Vector3(float(pos_arr[0]), 0.6, float(pos_arr[1]))
+		var foe_data: Array = parsed.get("enemies", [])
+		var foe_i := 0
+		for e in entities:
+			if int(e.get("team", 1)) == 1 and not e.get("parked", false) and foe_i < foe_data.size():
+				var fd: Dictionary = foe_data[foe_i]
+				foe_i += 1
+				(e["rig"] as Rig).position = Vector3(float(fd.get("x", 0.0)), 0, float(fd.get("z", 0.0)))
+				e["home"] = (e["rig"] as Rig).position
+				e["hp"] = clampf(float(fd.get("hp", e["maxhp"])), 0.0, float(e["maxhp"]))
+				e["aggro"] = bool(fd.get("aggro", false))
+				e["bleed"] = bool(fd.get("bleed", false))
+				e["dead"] = bool(fd.get("dead", false))
+				e["respawn_t"] = float(fd.get("respawn_t", 5.0))
+				if e["dead"]:
+					e["state"] = "dead"
+					start_death(e, (hero_e["rig"] as Rig).position, {"move": "存档"})
+				elif e["aggro"]:
+					e["target"] = hero_e
+					e["state"] = "combat"
 		hero_e["armor"] = equip_def_total()
 		switch_weapon(equipped_weapon_kind(), true)
 		apply_weapon_skin()
+		if bool(parsed.get("hero_dead", false)):
+			hero_e["dead"] = true # 存档时已战败: 读档直接诊所结算, 不免费逃费
+			respawn_hero()
 	update_hero_prof()
 
 func reset_save() -> void:
@@ -9176,10 +9367,14 @@ func reset_save() -> void:
 	events = []
 	discovered_shops = {"clinic": true}
 	init_new_game()
+	medical_debt = 0
+	game_t = 0.0
+	cyber_heat = 0.0
 	if not hero_e.is_empty():
 		hero_e["maxhp"] = 240.0
 		hero_e["hp"] = 240.0
 		hero_e["bleed"] = false
+		(hero_e["rig"] as Rig).position = Vector3(6.8, 0, -2.6)
 	weapon_skin = 0
 	apply_weapon_skin()
 	refresh_event_bar()
@@ -9439,6 +9634,7 @@ var clues: Array = []
 var bag_test := false
 var menu_test := false
 var font_test := false
+var survival_test := false
 
 func item_def(id: String) -> Dictionary:
 	return ITEM_DEFS.get(id, {})
@@ -9580,6 +9776,7 @@ func init_new_game() -> void:
 	quests = {"rent": {"state": "active"}, "cleaner": {"state": "active"}}
 	clues = ["心脏是租来的，今晚先活下去。"]
 	money = 60
+	medical_debt = 0
 	sync_bag_mirrors()
 	if not hero_e.is_empty():
 		hero_e["armor"] = equip_def_total()
@@ -9660,7 +9857,7 @@ func grant_quest_reward(item_id: String, cash := 0) -> void:
 		else:
 			add_item(item_id, 1, true)
 	if cash > 0:
-		money += cash
+		add_money(cash)
 		log_msg("任务奖励欧元 +%d" % cash)
 	save_dirty = true
 	refresh_hud()
@@ -9720,7 +9917,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3
 
@@ -9980,7 +10177,7 @@ func char_text() -> String:
 
 基础属性（真实生效值）
 战斗熟练度 %s（当前武器命中 %d 次）
-击倒敌对 %d · 欧元 €%d · 零件 %d
+击倒敌对 %d · 欧元 €%d · 零件 %d · 医疗债务 €%d（无息）
 
 义体状态
 %s · 完好度 %d%% · 过热 %d%%（≥80攻击×0.90）
@@ -9997,7 +10194,7 @@ func char_text() -> String:
 		wound_label(float(wounds["arm"])), int(wounds["arm"]),
 		wound_label(float(wounds["leg"])), int(wounds["leg"]),
 		PROF_NAMES[hero_prof], int(weapon_xp.get(hero_weapon, 0)),
-		kills_total, money, parts,
+		kills_total, money, parts, medical_debt,
 		item_def(str(equip.get("cyber", ""))).get("name", "无义体"),
 		int(cyber_integrity), int(cyber_heat),
 		int(hunger), "（<25攻击×0.92）" if hunger < 25.0 else "",
@@ -10275,6 +10472,161 @@ func menu_audit() -> void:
 
 
 # 字体缺字自动化检查: 脚本全部字符 ⊆ font_sc.otf cmap, 新增文案缺字自动报
+## P2收尾验收: 战败/治疗/存档重进三完整流程
+func survival_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	init_new_game()
+	hero_e["maxhp"] = 240.0
+	hero_e["state"] = "idle"
+	hero_e["act"] = {}
+	# A1 出血致命: 3血出血约2秒内倒地
+	hero_e["hp"] = 3.0
+	hero_e["bleed"] = true
+	hero_e["dead"] = false
+	for i in range(80):
+		update_entity(hero_e, 0.05)
+		if hero_e["dead"]:
+			break
+	if not hero_e["dead"]:
+		fails.append("bleed_not_lethal hp=%.1f" % float(hero_e["hp"]))
+	# A2 战败结算(钱够): 费用=45+伤势x0.3+出血10, 恢复50%生命/伤势减半
+	init_new_game()
+	hero_e["maxhp"] = 240.0
+	wounds = {"head": 0.0, "torso": 100.0, "arm": 0.0, "leg": 0.0}
+	hero_e["bleed"] = true
+	money = 500
+	medical_debt = 0
+	var fee_expect := rescue_fee() # 45+30+10=85
+	hero_e["dead"] = true
+	respawn_hero()
+	if fee_expect != 85 or money != 500 - 85 or medical_debt != 0:
+		fails.append("rescue_pay fee=%d money=%d debt=%d" % [fee_expect, money, medical_debt])
+	if absf(float(hero_e["hp"]) - 120.0) > 0.1 or hero_e["bleed"] or absf(float(wounds["torso"]) - 50.0) > 0.1:
+		fails.append("rescue_state hp=%.0f bleed=%s torso=%.0f" % [hero_e["hp"], str(hero_e["bleed"]), wounds["torso"]])
+	if (hero_e["rig"] as Rig).position.distance_to(Vector3(6.8, 0, -2.6)) > 0.1:
+		fails.append("rescue_not_clinic")
+	# A3 战败结算(钱不够): 欠费成债务, 治疗不阻止; 收入一半抵扣
+	money = 10
+	medical_debt = 0
+	wounds = {"head": 0.0, "torso": 0.0, "arm": 0.0, "leg": 0.0}
+	hero_e["bleed"] = false
+	hero_e["dead"] = true
+	respawn_hero() # fee=45, 实付10, 欠35
+	if money != 0 or medical_debt != 35 or float(hero_e["hp"]) != 120.0:
+		fails.append("rescue_debt money=%d debt=%d hp=%.0f" % [money, medical_debt, hero_e["hp"]])
+	add_money(40) # 一半20抵债, 入账20
+	if medical_debt != 15 or money != 20:
+		fails.append("debt_garnish money=%d debt=%d" % [money, medical_debt])
+	# B 诊所治疗: 出血+伤势, 菜单预览费用, 付费止血/回血/修复, 赊账
+	hero_e["hp"] = 86.0
+	hero_e["bleed"] = true
+	wounds = {"head": 20.0, "torso": 55.0, "arm": 40.0, "leg": 30.0}
+	money = 200
+	medical_debt = 0
+	open_shop("clinic")
+	var labels_ok := false
+	for row in shop_rows:
+		if row["item"] == "clinic_full" and "全面治疗 €" in str(row["label"]) and "止血" in str(row["label"]):
+			labels_ok = true
+	if not labels_ok:
+		fails.append("clinic_preview_missing")
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["item"] == "clinic_stop":
+			shop_action(i)
+			break
+	if hero_e["bleed"] or money != 182:
+		fails.append("clinic_stop bleed=%s money=%d" % [str(hero_e["bleed"]), money])
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["item"] == "clinic_heal":
+			shop_action(i)
+			break
+	if absf(float(hero_e["hp"]) - 186.0) > 0.1 or money != 152:
+		fails.append("clinic_heal hp=%.0f money=%d" % [hero_e["hp"], money])
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["item"] == "clinic_wounds":
+			shop_action(i)
+			break
+	var wsum := 0.0
+	for k in wounds.keys(): wsum += float(wounds[k])
+	if absf(wsum - 0.0) > 0.1 or money != 112: # 各部位-60: 20/55/40/30 全清
+		fails.append("clinic_wounds wsum=%.0f money=%d" % [wsum, money])
+	# 赊账全面治疗: 钱不足仍治, 差额进债务
+	hero_e["hp"] = 50.0
+	hero_e["bleed"] = true
+	money = 5
+	medical_debt = 0
+	open_shop("clinic")
+	var full_cost := clinic_full_cost()
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["item"] == "clinic_full":
+			shop_action(i)
+			break
+	if float(hero_e["hp"]) != 240.0 or hero_e["bleed"] or money != 0 or medical_debt != full_cost - 5:
+		fails.append("clinic_credit hp=%.0f money=%d debt=%d cost=%d" % [hero_e["hp"], money, medical_debt, full_cost])
+	close_shop()
+	# 旅馆区别: 休息不止血
+	hero_e["hp"] = 100.0
+	hero_e["bleed"] = true
+	fatigue = 20.0
+	money = 100
+	open_shop("hotel")
+	for i in range(shop_rows.size()):
+		if shop_rows[i]["item"] == "rest":
+			shop_action(i)
+			break
+	if not hero_e["bleed"] or fatigue != 100.0:
+		fails.append("hotel_not_distinct bleed=%s fatigue=%.0f" % [str(hero_e["bleed"]), fatigue])
+	close_shop()
+	# C 存档重进: 战斗中坐标/时间/过热/出血/仇恨恢复, 不回满不脱战
+	init_new_game()
+	hero_e["maxhp"] = 240.0
+	hero_e["hp"] = 97.0
+	hero_e["bleed"] = true
+	hero_e["dead"] = false
+	(hero_e["rig"] as Rig).position = Vector3(-12.0, 0, 8.0)
+	game_t = 754.0
+	cyber_heat = 66.0
+	medical_debt = 44
+	money = 123
+	wounds = {"head": 10.0, "torso": 30.0, "arm": 20.0, "leg": 15.0}
+	var foe: Dictionary = entities[1]
+	foe["dead"] = false
+	foe["parked"] = false
+	foe["hp"] = 111.0
+	foe["aggro"] = true
+	(foe["rig"] as Rig).position = Vector3(-10.5, 0, 8.5)
+	save_game()
+	# 模拟重进: 状态全重置后读档
+	init_new_game()
+	hero_e["hp"] = 240.0
+	hero_e["bleed"] = false
+	(hero_e["rig"] as Rig).position = Vector3(6.8, 0, -2.6)
+	game_t = 0.0
+	cyber_heat = 0.0
+	medical_debt = 0
+	foe["aggro"] = false
+	foe["hp"] = foe["maxhp"]
+	(foe["rig"] as Rig).position = Vector3(16.0, 0, 13.0)
+	var keep := survival_test
+	survival_test = false
+	load_save()
+	survival_test = keep
+	var rp: Vector3 = (hero_e["rig"] as Rig).position
+	if rp.distance_to(Vector3(-12.0, 0, 8.0)) > 0.1 or absf(game_t - 754.0) > 0.1 \
+			or absf(cyber_heat - 66.0) > 0.1 or absf(float(hero_e["hp"]) - 97.0) > 0.1 \
+			or not hero_e["bleed"] or medical_debt != 44 or money != 123:
+		fails.append("load_state pos=%s t=%.0f heat=%.0f hp=%.0f bleed=%s debt=%d money=%d" % [
+			str(rp), game_t, cyber_heat, hero_e["hp"], str(hero_e["bleed"]), medical_debt, money])
+	if not foe["aggro"] or absf(float(foe["hp"]) - 111.0) > 0.1 \
+			or (foe["rig"] as Rig).position.distance_to(Vector3(-10.5, 0, 8.5)) > 0.1:
+		fails.append("load_aggro_lost aggro=%s foe_hp=%.0f foe_pos=%s" % [
+			str(foe["aggro"]), foe["hp"], str((foe["rig"] as Rig).position)])
+	print("SURVIVAL_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" fee=", fee_expect, " debt=", medical_debt, " hp=", int(hero_e["hp"]))
+	get_tree().quit()
+
 func font_audit() -> void:
 	var missing: Array = []
 	var checked := {}
@@ -10917,7 +11269,7 @@ func refresh_hud() -> void:
 	var ss := int(game_t) % 60
 	hud_time.text = "深夜 %02d:%02d" % [mm, ss] # 无昼夜系统: 深夜+已停留时长
 	var abn: Array = []
-	if hero_e["bleed"]: abn.append("出血")
+	if hero_e["bleed"]: abn.append("出血致命")
 	if hunger < 25.0: abn.append("饥饿")
 	if fatigue < 25.0: abn.append("疲劳")
 	if bag_weight() > carry_cap(): abn.append("超重")
@@ -10927,7 +11279,7 @@ func refresh_hud() -> void:
 	else:
 		hud_abnormal.text = "● " + " · ".join(abn)
 		hud_abnormal.add_theme_color_override("font_color", Color(0.95, 0.42, 0.36))
-	hud_money.text = "€%d · 零件 %d" % [money, parts]
+	hud_money.text = "€%d · 零件 %d%s" % [money, parts, " · 欠€%d" % medical_debt if medical_debt > 0 else ""]
 	hud_equip.text = str(item_def(str(equip.get("main", ""))).get("name", WEAPON_STATS[hero_weapon]["name"]))
 	for nm in stance_btns.keys():
 		var b: Button = stance_btns[nm]
@@ -12362,6 +12714,11 @@ func _process(delta: float) -> void:
 	if discover_tick <= 0.0:
 		discover_tick = 0.5
 		check_shop_discovery()
+	if not is_test_run() and shot_mode == "":
+		autosave_tick -= delta
+		if autosave_tick <= 0.0:
+			autosave_tick = 10.0
+			save_dirty = true # 定时自动存档(坐标/时间/仇恨)
 	if save_dirty:
 		save_tick -= delta
 		if save_tick <= 0.0:
