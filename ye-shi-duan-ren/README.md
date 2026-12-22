@@ -352,3 +352,19 @@ PCK 15086484 1a61ed8ad84619c88e12f71de012b7c8c341ab1c0bba5bbfb24f2123ec5744fd �
   过热出血债务敌人仇恨一致。回归 font/bag/menu/hud/event/map/exit/
   retarget/death/v08 全 PASS。截图 screenshots/survival-clinic|rescue|debt.png。
 PCK 16005956 04c141c275cfbe3e52f17d4e364cdae09e62c5c90908617b4404d76bc9099da1 分片文件[5335396x3,5335408] b64切分4对齐 解码逐字节一致 index.html标题P2收尾 本地HTTP200
+
+## P3-1 非线性对话系统基础 (2026-12-22, 未托管待 Hao 验收)
+- 独立 scripts/dialogue_manager.gd: 加载 narrative/chapter_01 原始 JSON
+  (manifest+9 文件, 269 节点全量加载, 文本不重写), 节点/分支/条件
+  (has/lacks/any/money/can)/效果(flag/reward/consume/money/rel/action)/
+  检定(d12+rank, 失败进 fail, 记录防刷)/入口规则(具体优先) 按剧本 README。
+- 只接夜诊所 NPC 入口 (clinic_* 18 节点可达): 走到诊所光圈触发对话,
+  阅读界面姓名/段落/选项/历史回滚滚动/触屏滚动, 未解锁选项隐藏不泄露,
+  子集外目标与未实现动作禁用标注。治疗菜单保留 P2 诊所系统,
+  对话动作 clinic_heal/credit/pay_clinic_debt/show_debt 接真实欧元/债务。
+- 选择/条件/关系/一次性奖励(幂等)/检定记录/已读/历史进存档;
+  尸体 looted 状态进存档防重复搜刮。字体补剧本缺字 16, 子集 4059 字。
+- 验证 --dialoguetest PASS (两种走向/条件隐藏/检定失败防刷/拒绝重谈/
+  一次性奖励与关系幂等/付费治疗€30/读档连续/looted), 回归
+  font/bag/menu/hud/event/survival/map/exit/retarget/death/v08 全 PASS。
+  截图 screenshots/dlg-*.png (文本打码)。

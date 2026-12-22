@@ -1,0 +1,310 @@
+extends RefCounted
+## P3-1 非线性对话系统基础: 独立 DialogueManager。
+## 加载 chapter_01 原始 JSON (manifest + dialogue/*.json, 269 节点全量加载),
+## 本轮只接夜诊所 NPC 入口 (clinic_* 子集可达), 其余节点加载但不接入口。
+## 文本不重写: lines/choices 原样呈现。条件/效果/检定按剧本 README 运行规则。
+## 与 main.gd 接口: host 提供 dlg_money()/dlg_add_money()/dlg_can()/dlg_action()/
+## dlg_bag_has()/dlg_log(); 本类只管节点/分支/状态机/事务幂等。
+
+const BASE := "res://narrative/chapter_01/"
+const FILES := ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
+	"06_factions", "07_exploration", "08_street_events", "09_resolution"]
+# 本轮已接入口可达子集: 夜诊所 NPC 对话节点 (其余节点不接入口, 选项禁用不泄露)
+const CONNECTED_PREFIX := "clinic_"
+# 可重复执行的白名单动作 (交易/治疗类, README: 显式可重做, 不做一次性幂等拦截)
+const REPEATABLE_ACTIONS := ["clinic_heal", "clinic_credit", "pay_clinic_debt",
+	"show_debt"]
+
+var host: Node = null # main.gd
+var nodes := {} # id -> node Dictionary (269)
+var entry_rules: Array = []
+var rng := RandomNumberGenerator.new()
+
+# ---- 对话持久状态 (进存档) ----
+var flags := {} # id -> true
+var quest_items := {} # id -> count (唯一任务物品 <=1)
+var relationships := {} # npc -> int [-10,10]
+var skill_ranks := {"observe": 1, "street": 1, "tech": 1, "empathy": 1}
+var applied_choices := {} # choice.id -> true (一次性事务幂等)
+var checked_choices := {} # choice.id -> {"rank":int,"result":bool} 检定记录防刷
+var read_nodes := {} # node.id -> true
+var history: Array = [] # [{speaker,text}] 已读历史可回滚 (上限200)
+
+# ---- 会话状态 (不存档) ----
+var current_id := ""
+var last_check := {} # 最近一次检定 {skill,roll,rank,dc,success}
+
+func _init(p_host: Node) -> void:
+	host = p_host
+	rng.seed = 20261222
+	load_all()
+
+func load_all() -> void:
+	nodes.clear()
+	for f in FILES:
+		var path: String = BASE + "dialogue/" + f + ".json"
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file == null:
+			push_warning("DialogueManager: missing " + path)
+			continue
+		var parsed: Variant = JSON.parse_string(file.get_as_text())
+		file.close()
+		if parsed is Dictionary:
+			for n in parsed.get("nodes", []):
+				nodes[str(n.get("id", ""))] = n
+	var mf := FileAccess.open(BASE + "manifest.json", FileAccess.READ)
+	if mf:
+		var man: Variant = JSON.parse_string(mf.get_as_text())
+		mf.close()
+		if man is Dictionary:
+			entry_rules = man.get("entry_rules", [])
+			var init: Dictionary = man.get("initial_state", {})
+			for fl in init.get("flags", []):
+				flags[str(fl)] = true
+			var sr: Dictionary = init.get("skill_ranks", {})
+			for k in sr.keys():
+				skill_ranks[str(k)] = int(sr[k])
+
+func node_count() -> int:
+	return nodes.size()
+
+func connected_count() -> int:
+	var n := 0
+	for id in nodes.keys():
+		if str(id).begins_with(CONNECTED_PREFIX):
+			n += 1
+	return n
+
+func node_connected(id: String) -> bool:
+	return id == "END" or id.begins_with(CONNECTED_PREFIX)
+
+# ---- 条件 ----
+func has_id(id: String) -> bool:
+	if flags.has(id):
+		return true
+	if int(quest_items.get(id, 0)) > 0:
+		return true
+	return host != null and host.dlg_bag_has(id)
+
+func eval_condition(cond: String) -> bool:
+	if cond.begins_with("has:"):
+		return has_id(cond.trim_prefix("has:"))
+	if cond.begins_with("lacks:"):
+		return not has_id(cond.trim_prefix("lacks:"))
+	if cond.begins_with("any:"):
+		for part in cond.trim_prefix("any:").split(","):
+			if has_id(part.strip_edges()):
+				return true
+		return false
+	if cond.begins_with("money:"):
+		return host != null and host.dlg_money() >= int(cond.trim_prefix("money:"))
+	if cond.begins_with("can:"):
+		return host != null and host.dlg_can(cond.trim_prefix("can:"))
+	if cond.begins_with("result:"):
+		return false # 战斗结果入口本轮未接, 不伪造
+	return false
+
+func conditions_met(choice: Dictionary) -> bool:
+	for c in choice.get("conditions", []):
+		if not eval_condition(str(c)):
+			return false
+	return true
+
+# 选项可见性: 条件不满足隐藏 (不泄露未解锁文本);
+# 已接子集外目标/未实现动作/检定已失败(同档) 显示禁用+原因 (文本已在已读节点内)
+func choice_state(choice: Dictionary) -> Dictionary:
+	if not conditions_met(choice):
+		return {"visible": false, "enabled": false, "reason": ""}
+	var to := str(choice.get("to", "END"))
+	if not node_connected(to):
+		return {"visible": true, "enabled": false, "reason": "（后续区域，未开放）"}
+	for e in choice.get("effects", []):
+		var es := str(e)
+		if es.begins_with("action:"):
+			var act := es.trim_prefix("action:")
+			if not (act in REPEATABLE_ACTIONS):
+				return {"visible": true, "enabled": false, "reason": "（未开放）"}
+		if es.begins_with("encounter:"):
+			return {"visible": true, "enabled": false, "reason": "（未开放）"}
+	if choice.has("check"):
+		var cid := str(choice.get("id", ""))
+		var rec: Dictionary = checked_choices.get(cid, {})
+		var skill := str(choice["check"].get("skill", ""))
+		if not rec.is_empty() and not bool(rec.get("result", false)) \
+				and int(rec.get("rank", 0)) >= int(skill_ranks.get(skill, 1)):
+			return {"visible": true, "enabled": false,
+				"reason": "（检定已失败，提升能力后可重试）"}
+	return {"visible": true, "enabled": true, "reason": ""}
+
+func visible_choices(node: Dictionary) -> Array:
+	var out: Array = []
+	for c in node.get("choices", []):
+		var st := choice_state(c)
+		if st["visible"]:
+			out.append({"choice": c, "enabled": st["enabled"],
+				"reason": st["reason"]})
+	return out
+
+# ---- 入口: 同 trigger 优先更具体(有条件)/一次性, 再通用 ----
+func entry_node(trigger: String) -> String:
+	var best := ""
+	var best_score := -1
+	for r in entry_rules:
+		if str(r.get("trigger", "")) != trigger:
+			continue
+		var node_id := str(r.get("node", ""))
+		if not node_connected(node_id):
+			continue
+		var ok := true
+		for c in r.get("conditions", []):
+			if not eval_condition(str(c)):
+				ok = false
+				break
+		if not ok:
+			continue
+		if bool(r.get("once", false)) and flags.has(str(r.get("once_flag", ""))):
+			continue
+		var score := (r.get("conditions", []) as Array).size() * 2 \
+			+ (1 if bool(r.get("once", false)) else 0)
+		if score > best_score:
+			best_score = score
+			best = node_id
+	return best
+
+func mark_entry_shown(trigger: String, node_id: String) -> void:
+	for r in entry_rules:
+		if str(r.get("trigger", "")) == trigger \
+				and str(r.get("node", "")) == node_id \
+				and bool(r.get("once", false)):
+			flags[str(r.get("once_flag", ""))] = true
+
+# ---- 会话 ----
+func start(node_id: String) -> Dictionary:
+	current_id = node_id
+	return show_node(node_id)
+
+func show_node(node_id: String) -> Dictionary:
+	current_id = node_id
+	var node: Dictionary = nodes.get(node_id, {})
+	read_nodes[node_id] = true
+	for l in node.get("lines", []):
+		history.append({"speaker": str(l.get("speaker", "")),
+			"text": str(l.get("text", ""))})
+	while history.size() > 200:
+		history.pop_front()
+	return node
+
+func current_node() -> Dictionary:
+	return nodes.get(current_id, {})
+
+# 选择事务: 重新检查条件/费用/目标; 失败不扣费不写状态。
+# 返回 {ok, to, check:{...}|{}, error}
+func choose(choice: Dictionary) -> Dictionary:
+	if not conditions_met(choice):
+		return {"ok": false, "error": "条件已变化"}
+	var st := choice_state(choice)
+	if not st["enabled"]:
+		return {"ok": false, "error": str(st["reason"])}
+	var cid := str(choice.get("id", ""))
+	var to := str(choice.get("to", "END"))
+	# 检定: d12+rank vs dc; 失败仅进 fail, 无成功效果; 记录防刷
+	if choice.has("check"):
+		var chk: Dictionary = choice["check"]
+		var skill := str(chk.get("skill", ""))
+		var rank := int(skill_ranks.get(skill, 1))
+		var roll := rng.randi_range(1, 12)
+		var success := roll + rank >= int(chk.get("dc", 99))
+		last_check = {"skill": skill, "roll": roll, "rank": rank,
+			"dc": int(chk.get("dc", 99)), "success": success}
+		checked_choices[cid] = {"rank": rank, "result": success}
+		if not success:
+			var fail_to := str(chk.get("fail", "END"))
+			if fail_to != "END" and nodes.has(fail_to):
+				show_node(fail_to)
+			else:
+				current_id = ""
+			return {"ok": true, "to": fail_to, "check": last_check}
+	# 效果预检 (事务): consume 足量 / 负金可付 (诊所赊账动作除外, 走 action)
+	var already := applied_choices.has(cid)
+	for e in choice.get("effects", []):
+		var es := str(e)
+		if es.begins_with("consume:"):
+			var item := es.trim_prefix("consume:")
+			if int(quest_items.get(item, 0)) <= 0 \
+					and not (host != null and host.dlg_bag_has(item)):
+				return {"ok": false, "error": "物品不足"}
+		if es.begins_with("money:") and not already:
+			var amt := int(es.trim_prefix("money:"))
+			if amt < 0 and host != null and host.dlg_money() < -amt:
+				return {"ok": false, "error": "欧元不足"}
+	# 提交效果: 一次性 (flag/reward/正金/关系) 幂等; 可重复动作每次执行
+	for e in choice.get("effects", []):
+		var es := str(e)
+		if es.begins_with("action:"):
+			var act := es.trim_prefix("action:")
+			if host == null or not host.dlg_action(act):
+				return {"ok": false, "error": "动作未能执行"}
+			continue
+		if already:
+			continue # 已做过的一次性效果不重复 (可继续对白)
+		if es.begins_with("flag:"):
+			flags[es.trim_prefix("flag:")] = true
+		elif es.begins_with("clear:"):
+			flags.erase(es.trim_prefix("clear:"))
+		elif es.begins_with("reward:"):
+			var item := es.trim_prefix("reward:")
+			quest_items[item] = 1 # 唯一任务物品最多1
+			flags[item] = true
+		elif es.begins_with("consume:"):
+			var item := es.trim_prefix("consume:")
+			if int(quest_items.get(item, 0)) > 0:
+				quest_items.erase(item)
+			elif host != null:
+				host.dlg_bag_consume(item)
+			flags.erase(item)
+		elif es.begins_with("money:"):
+			var amt := int(es.trim_prefix("money:"))
+			if host != null:
+				host.dlg_add_money(amt)
+		elif es.begins_with("rel:"):
+			var parts := es.split(":")
+			if parts.size() == 3:
+				var npc := parts[1]
+				relationships[npc] = clampi(
+					int(relationships.get(npc, 0)) + int(parts[2]), -10, 10)
+	applied_choices[cid] = true
+	if to == "END":
+		current_id = ""
+	else:
+		show_node(to)
+	return {"ok": true, "to": to, "check": {}}
+
+func end_session() -> void:
+	current_id = ""
+
+# ---- 存档 ----
+func save_state() -> Dictionary:
+	return {"flags": flags.keys(), "quest_items": quest_items,
+		"relationships": relationships, "skill_ranks": skill_ranks,
+		"applied": applied_choices.keys(), "checked": checked_choices,
+		"read": read_nodes.keys(), "history": history}
+
+func load_state(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	flags.clear()
+	for f in d.get("flags", []):
+		flags[str(f)] = true
+	quest_items = (d.get("quest_items", {}) as Dictionary).duplicate()
+	relationships = (d.get("relationships", {}) as Dictionary).duplicate()
+	var sr: Dictionary = d.get("skill_ranks", {})
+	for k in sr.keys():
+		skill_ranks[str(k)] = int(sr[k])
+	applied_choices.clear()
+	for c in d.get("applied", []):
+		applied_choices[str(c)] = true
+	checked_choices = (d.get("checked", {}) as Dictionary).duplicate(true)
+	read_nodes.clear()
+	for n in d.get("read", []):
+		read_nodes[str(n)] = true
+	history = (d.get("history", []) as Array).duplicate(true)

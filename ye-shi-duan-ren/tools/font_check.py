@@ -12,8 +12,9 @@ from fontTools.ttLib import TTFont
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 cmap = set(TTFont(ROOT / "assets/font_sc.otf").getBestCmap())
 used = {}
-for fp in list((ROOT / "scripts").glob("*.gd")) + [ROOT / "main.tscn",
-                                                    ROOT / "project.godot"]:
+for fp in (list((ROOT / "scripts").glob("*.gd"))
+           + list((ROOT / "narrative").rglob("*.json"))
+           + [ROOT / "main.tscn", ROOT / "project.godot"]):
     for ch in fp.read_text(errors="ignore"):
         if ord(ch) >= 32:
             used.setdefault(ch, set()).add(str(fp.relative_to(ROOT)))

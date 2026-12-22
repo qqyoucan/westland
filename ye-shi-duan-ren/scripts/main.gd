@@ -28,6 +28,7 @@ var adapt_frames := 0
 var adapt_warmup := 0.0
 var adapt_last_msec := 0
 const QUALITY_NAMES := ["极速", "高"]
+const DialogueManager := preload("res://scripts/dialogue_manager.gd")
 var clinic_close := false
 var obstacles: Array = [] # v0.7 动态碰撞矩形 (扩图建筑/墙体追加, OBSTACLES 为基础)
 var interact_points: Array = [] # {id,name,pos:Vector3,title,desc}
@@ -3861,7 +3862,10 @@ func try_interact_at(at: Vector2) -> bool:
 		if sp.distance_to(at) < 95.0:
 			var hp: Vector3 = (hero_e["rig"] as Rig).position
 			if hp.distance_to(pp) < 3.4:
-				open_shop(ip["id"])
+				if ip["id"] == "clinic":
+					open_clinic_dialogue()
+				else:
+					open_shop(ip["id"])
 			else:
 				pending_interact = ip["id"]
 				cmd_move(pp)
@@ -3979,6 +3983,12 @@ func build_actors() -> void:
 		"armor": Color("#6a6458"), "edge": Color("#7c766a"), "cloth": Color("#38342e"),
 		"dark": Color("#22201c"), "accent": Color("#9ab0a8"), "bulk": 0.9,
 		"skin": Color("#c09070"), "hair": Color("#b8b4ac"), "style": "oldman"}, "oldman")
+	# P3-1 夜诊所 NPC (对话入口人物, 站诊所门前光圈旁, 不改地图)
+	spawn_npc(Vector3(4.4, 0, -3.1), 2.85, {
+		"armor": Color("#8fa8a0"), "edge": Color("#b8d8cc"), "cloth": Color("#3a4a44"),
+		"dark": Color("#22282a"), "accent": Color("#59e6dc"), "bulk": 0.88,
+		"skin": Color("#e8c8a8"), "hair": Color("#1a161e"), "style": "woman", "skirt": true}, "woman")
+	npcs[-1]["dlg_trigger"] = "npc:doctor"
 	spawn_stall_keepers() # v0.12fix4 全摊店员营业+烟汽
 	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
 	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
@@ -4261,7 +4271,8 @@ func _ready() -> void:
 	menu_test = "--menutest" in args
 	font_test = "--fonttest" in args
 	survival_test = "--survivaltest" in args
-	if map_test or event_test or hud_test or bag_test or menu_test or survival_test:
+	dialogue_test = "--dialoguetest" in args
+	if map_test or event_test or hud_test or bag_test or menu_test or survival_test or dialogue_test:
 		save_path = "user://ye_shi_save_test.json" # 测试存档隔离, 不污染正式记录
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
@@ -4338,6 +4349,7 @@ func _ready() -> void:
 	omni(self, Vector3(8.4, 2.2, 0.0), Color(0.40, 0.92, 0.86), 0.85, 6.5)
 	build_actors()
 	init_new_game() # P2-4 开局: 廉价直刀+基础装备+绷带x2, 欧元60
+	dlg = DialogueManager.new(self) # P3-1 加载269节点, 只接诊所NPC入口
 	load_save() # 存档v2: 事件/店铺 + 背包/装备/货币/成长 (测试运行不读RPG进度)
 	if discovered_shops.is_empty():
 		discovered_shops["clinic"] = true # 出生点夜诊所默认已知, 不刷发现事件
@@ -4509,6 +4521,17 @@ func _ready() -> void:
 				spawn_float(hero_e, "格挡", Color(0.45, 0.95, 0.95))
 	if hud_shot != "":
 		match hud_shot:
+			"dlg", "dlg_history", "dlg_clinic":
+				dlg_mask_text = true # 截图打码不泄露剧情
+				(hero_e["rig"] as Rig).position = Vector3(6.4, 0, -3.4)
+				cam_target = Vector3(6.4, 0.6, -3.4)
+				open_clinic_dialogue()
+				if hud_shot == "dlg_history":
+					_dlg_pick("clinic_hub.01")
+					_dlg_pick("clinic_notice.04")
+					_dlg_pick("clinic_hub.02")
+				if hud_shot == "dlg_clinic":
+					close_dialogue()
 			"settings": open_menu("settings")
 			"bag": open_menu("bag")
 			"log": open_menu("log")
@@ -4573,6 +4596,8 @@ func _ready() -> void:
 		font_audit()
 	if survival_test:
 		survival_audit()
+	if dialogue_test:
+		await dialogue_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -8580,7 +8605,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			last_drag_pos = event.position
 
 func handle_click(at: Vector2) -> void:
-	if shop_open_id != "" or menu_open_id != "":
+	if shop_open_id != "" or menu_open_id != "" or dlg_open:
 		return
 	if try_interact_at(at):
 		return
@@ -9248,6 +9273,7 @@ func save_game() -> void:
 			foes.append({"kind": e["kind"], "x": ep.x, "z": ep.z,
 				"hp": float(e["hp"]), "aggro": bool(e["aggro"]),
 				"dead": bool(e["dead"]), "bleed": bool(e["bleed"]),
+				"looted": bool(e.get("looted", false)),
 				"respawn_t": float(e.get("respawn_t", 5.0))})
 	var data := {"version": 3, "events": events,
 		"pos": [hp3.x, hp3.z], "game_t": game_t, "cyber_heat": cyber_heat,
@@ -9261,7 +9287,8 @@ func save_game() -> void:
 		"quests": quests, "clues": clues, "weapon_skin": weapon_skin,
 		"hp": float(hero_e.get("hp", 240.0)),
 		"maxhp": float(hero_e.get("maxhp", 240.0)),
-		"bleed": bool(hero_e.get("bleed", false))}
+		"bleed": bool(hero_e.get("bleed", false)),
+		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(data))
@@ -9284,6 +9311,8 @@ func load_save() -> void:
 	log_history = []
 	for e in events:
 		log_history.append(e.get("text", ""))
+	if dlg != null:
+		dlg.load_state(parsed.get("dialogue", {}))
 	# 测试/截图运行不读 RPG 进度, 保证回归确定性 (bagtest 内手动往返验证)
 	if is_test_run() or int(parsed.get("version", 1)) < 2:
 		return
@@ -9347,6 +9376,7 @@ func load_save() -> void:
 				e["aggro"] = bool(fd.get("aggro", false))
 				e["bleed"] = bool(fd.get("bleed", false))
 				e["dead"] = bool(fd.get("dead", false))
+				e["looted"] = bool(fd.get("looted", false)) # P3-1 尸体已搜刮不重复
 				e["respawn_t"] = float(fd.get("respawn_t", 5.0))
 				if e["dead"]:
 					e["state"] = "dead"
@@ -9364,6 +9394,7 @@ func load_save() -> void:
 
 func reset_save() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	dlg = DialogueManager.new(self)
 	events = []
 	discovered_shops = {"clinic": true}
 	init_new_game()
@@ -9635,6 +9666,7 @@ var bag_test := false
 var menu_test := false
 var font_test := false
 var survival_test := false
+var dialogue_test := false
 
 func item_def(id: String) -> Dictionary:
 	return ITEM_DEFS.get(id, {})
@@ -9917,7 +9949,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3
 
@@ -10630,9 +10662,14 @@ func survival_audit() -> void:
 func font_audit() -> void:
 	var missing: Array = []
 	var checked := {}
-	for path in ["res://scripts/main.gd", "res://scripts/lowpoly_actor.gd",
-			"res://scripts/protagonist_test.gd", "res://main.tscn",
-			"res://project.godot"]:
+	var font_paths := ["res://scripts/main.gd", "res://scripts/lowpoly_actor.gd",
+			"res://scripts/protagonist_test.gd", "res://scripts/dialogue_manager.gd",
+			"res://main.tscn", "res://project.godot",
+			"res://narrative/chapter_01/manifest.json"]
+	for fn in ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
+			"06_factions", "07_exploration", "08_street_events", "09_resolution"]:
+		font_paths.append("res://narrative/chapter_01/dialogue/" + fn + ".json")
+	for path in font_paths:
 		var f := FileAccess.open(path, FileAccess.READ)
 		if f == null:
 			missing.append("unreadable:" + path)
@@ -11249,6 +11286,7 @@ func build_game_hud() -> void:
 	_hud_label(dev_panel, "键盘 1-6 换武器 · 空格暂停（仅开发模式）",
 		Vector2(16, 316), 13, muted)
 	build_shop_menu(root)
+	build_dialogue_ui(root)
 	refresh_map_data(minimap_view) # 首帧即有轮廓, 不等10Hz节流
 	refresh_event_bar()
 	log_msg("点地面移动 · 点敌人自动交战 · 点店铺光圈进店")
@@ -12669,7 +12707,10 @@ func _process(delta: float) -> void:
 			if ip["id"] == pending_interact:
 				var hp2: Vector3 = (hero_e["rig"] as Rig).position
 				if hp2.distance_to(ip["pos"]) < 1.8: # v0.9 真走到店前才开菜单
-					open_shop(ip["id"])
+					if ip["id"] == "clinic":
+						open_clinic_dialogue()
+					else:
+						open_shop(ip["id"])
 				elif hero_e["state"] == "idle":
 					pending_interact = ""
 	# v0.9 出口提示: 走到街口边缘小字提示, 不空气墙封死, 可原路返回
@@ -13341,3 +13382,373 @@ func demo3v3_update(delta: float) -> void:
 			if demo3v3_t > 18.0 or (hp.distance_to(Vector3(-34.0, 0, 21.5)) < 2.0 and hero_e["state"] == "idle"):
 				print("DEMO3V3_DONE hero=", hp, " t=", demo3v3_t)
 				get_tree().quit()
+
+# ---------- P3-1 非线性对话 (DialogueManager + 阅读界面, 只接夜诊所 NPC) ----------
+var dlg: RefCounted = null
+var dlg_open := false
+var dlg_panel: PanelContainer
+var dlg_name: Label
+var dlg_scroll: ScrollContainer
+var dlg_lines_box: VBoxContainer
+var dlg_choices_box: VBoxContainer
+var dlg_mask_text := false # 截图打码: 文本以节点ID/占位显示, 不泄露剧情
+
+func dlg_money() -> int:
+	return money
+
+func dlg_add_money(amount: int) -> void:
+	if amount > 0:
+		add_money(amount) # 收入一半抵医疗债务 (P2 规则)
+	else:
+		money = maxi(0, money + amount)
+	save_dirty = true
+
+func dlg_bag_has(id: String) -> bool:
+	return owns_item(id)
+
+func dlg_bag_consume(id: String) -> void:
+	consume_item(id, 1)
+
+func dlg_can(kind: String) -> bool:
+	match kind:
+		"heal", "injured":
+			if hero_e["bleed"] or float(hero_e["hp"]) < float(hero_e["maxhp"]):
+				return true
+			for k in wounds.keys():
+				if float(wounds[k]) > 0.0:
+					return true
+			return false
+		"debt_pay":
+			return medical_debt > 0 and money > 0
+	return false
+
+func dlg_action(act: String) -> bool:
+	# 白名单动作接 P2 真实系统 (欧元数值冻结): 诊所治疗/赊账/还债/账单
+	match act:
+		"clinic_heal", "clinic_credit":
+			# P2 恢复生命档: €30 回100血并止血; heal 先付现金不足进债务,
+			# credit 明确赊账 (同一 pay_medical 债务系统)
+			pay_medical(30)
+			hero_e["bleed"] = false
+			hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 100.0)
+			log_msg("诊所治疗完成：止血·生命 %d/%d（€30）" % [int(hero_e["hp"]), int(hero_e["maxhp"])])
+			add_event("trade", "诊所治疗", "clinic_heal", 30.0)
+			save_dirty = true
+			refresh_hud()
+			return true
+		"pay_clinic_debt":
+			var pay := mini(money, medical_debt)
+			if pay <= 0:
+				return false
+			money -= pay
+			medical_debt -= pay
+			log_msg("偿还医疗债务 €%d，剩余欠 €%d" % [pay, medical_debt])
+			save_dirty = true
+			refresh_hud()
+			return true
+		"show_debt":
+			log_msg("医疗账单：现欠 €%d（无息，收入自动抵扣一半）" % medical_debt)
+			return true
+	return false
+
+func build_dialogue_ui(root: Control) -> void:
+	dlg_panel = PanelContainer.new()
+	dlg_panel.anchor_left = 0.5; dlg_panel.anchor_right = 0.5
+	dlg_panel.anchor_top = 1.0; dlg_panel.anchor_bottom = 1.0
+	dlg_panel.position = Vector2(-340, -480)
+	dlg_panel.size = Vector2(680, 460)
+	dlg_panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.06, 0.08, 0.94)
+	sb.border_color = Color(0.35, 0.90, 0.86, 0.45)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(18)
+	dlg_panel.add_theme_stylebox_override("panel", sb)
+	root.add_child(dlg_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	dlg_panel.add_child(vb)
+	var head := HBoxContainer.new()
+	vb.add_child(head)
+	dlg_name = Label.new()
+	dlg_name.add_theme_font_override("font", font)
+	dlg_name.add_theme_font_size_override("font_size", 24)
+	dlg_name.add_theme_color_override("font_color", Color(0.55, 0.98, 0.94))
+	dlg_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(dlg_name)
+	var treat_b := Button.new()
+	treat_b.text = "治疗菜单"
+	treat_b.custom_minimum_size = Vector2(110, 40)
+	treat_b.add_theme_font_override("font", font)
+	treat_b.add_theme_font_size_override("font_size", 17)
+	treat_b.focus_mode = Control.FOCUS_NONE
+	treat_b.pressed.connect(func() -> void:
+		close_dialogue()
+		open_shop("clinic"))
+	head.add_child(treat_b)
+	var leave_b := Button.new()
+	leave_b.text = "离开"
+	leave_b.custom_minimum_size = Vector2(84, 40)
+	leave_b.add_theme_font_override("font", font)
+	leave_b.add_theme_font_size_override("font_size", 17)
+	leave_b.focus_mode = Control.FOCUS_NONE
+	leave_b.pressed.connect(func() -> void: close_dialogue())
+	head.add_child(leave_b)
+	dlg_scroll = ScrollContainer.new()
+	dlg_scroll.custom_minimum_size = Vector2(644, 150)
+	dlg_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dlg_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(dlg_scroll)
+	dlg_lines_box = VBoxContainer.new()
+	dlg_lines_box.add_theme_constant_override("separation", 6)
+	dlg_lines_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dlg_scroll.add_child(dlg_lines_box)
+	var choice_scroll := ScrollContainer.new()
+	choice_scroll.custom_minimum_size = Vector2(644, 196)
+	choice_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(choice_scroll)
+	dlg_choices_box = VBoxContainer.new()
+	dlg_choices_box.add_theme_constant_override("separation", 6)
+	dlg_choices_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choice_scroll.add_child(dlg_choices_box)
+
+func open_clinic_dialogue() -> void:
+	if dlg == null:
+		return
+	var node_id: String = dlg.entry_node("npc:doctor")
+	if node_id == "":
+		open_shop("clinic")
+		return
+	pending_interact = ""
+	mark_shop_discovered("clinic", false)
+	dlg.mark_entry_shown("npc:doctor", node_id)
+	dlg.start(node_id)
+	dlg_open = true
+	dlg_panel.visible = true
+	unlock_audio()
+	play_sfx("ui", -9.0, 1.0)
+	refresh_dialogue()
+
+func close_dialogue() -> void:
+	dlg_open = false
+	if dlg_panel:
+		dlg_panel.visible = false
+	if dlg != null:
+		dlg.end_session()
+	save_dirty = true
+	play_sfx("ui", -12.0, 0.9)
+
+func refresh_dialogue() -> void:
+	if dlg == null:
+		return
+	var node: Dictionary = dlg.current_node()
+	dlg_name.text = "夜诊所 NPC" if dlg_mask_text else str(node.get("character", "夜诊所"))
+	for ch in dlg_lines_box.get_children():
+		ch.queue_free()
+	# 历史可回滚: 已读段落全部在滚动区 (触屏拖动滚动), 当前节点段落高亮
+	var hist: Array = dlg.history
+	var cur_lines: int = (node.get("lines", []) as Array).size()
+	for i in range(hist.size()):
+		var h: Dictionary = hist[i]
+		var lab := Label.new()
+		var is_cur := i >= hist.size() - cur_lines
+		if dlg_mask_text:
+			lab.text = "［人物］：%s" % ("［对话文本］" if is_cur else "［已读］")
+		else:
+			lab.text = "%s：%s" % [h["speaker"], h["text"]]
+		lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lab.custom_minimum_size = Vector2(620, 0)
+		lab.add_theme_font_override("font", font)
+		lab.add_theme_font_size_override("font_size", 19 if is_cur else 16)
+		lab.add_theme_color_override("font_color",
+			Color(0.95, 0.96, 0.97) if is_cur else Color(0.55, 0.60, 0.64))
+		dlg_lines_box.add_child(lab)
+	for ch in dlg_choices_box.get_children():
+		ch.queue_free()
+	var vis: Array = dlg.visible_choices(node)
+	if vis.is_empty():
+		vis = [{"choice": {"id": "_leave", "text": "离开", "to": "END"},
+			"enabled": true, "reason": ""}]
+	for row in vis:
+		var c: Dictionary = row["choice"]
+		var b := Button.new()
+		b.text = ("［选项］" if dlg_mask_text else str(c.get("text", ""))) \
+			+ str(row["reason"])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(644, 44)
+		b.add_theme_font_override("font", font)
+		b.add_theme_font_size_override("font_size", 18)
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = not bool(row["enabled"])
+		var bs := StyleBoxFlat.new()
+		bs.bg_color = Color(0.08, 0.13, 0.15, 0.95)
+		bs.border_color = Color(0.35, 0.85, 0.85, 0.35)
+		bs.set_border_width_all(1)
+		bs.set_corner_radius_all(8)
+		b.add_theme_stylebox_override("normal", bs)
+		b.add_theme_stylebox_override("hover", bs)
+		b.add_theme_stylebox_override("pressed", bs)
+		b.add_theme_stylebox_override("disabled", bs)
+		b.add_theme_color_override("font_color", Color(0.97, 0.94, 0.88))
+		b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.54))
+		var choice := c
+		b.pressed.connect(func() -> void: dialogue_choose(choice))
+		dlg_choices_box.add_child(b)
+	# 滚动到底部看最新段落, 上拖回滚历史
+	await get_tree().process_frame
+	if dlg_scroll:
+		dlg_scroll.scroll_vertical = int(dlg_scroll.get_v_scroll_bar().max_value)
+
+func dialogue_choose(choice: Dictionary) -> void:
+	if str(choice.get("id", "")) == "_leave":
+		close_dialogue()
+		return
+	var res: Dictionary = dlg.choose(choice)
+	if not bool(res.get("ok", false)):
+		log_msg("对话：%s" % str(res.get("error", "无法选择")))
+		return
+	var chk: Dictionary = res.get("check", {})
+	if not chk.is_empty():
+		log_msg("检定 %s：d12=%d+%d vs %d，%s" % [chk["skill"], chk["roll"],
+			chk["rank"], chk["dc"], "成功" if chk["success"] else "失败"])
+		add_event("npc", "检定%s" % ("成功" if chk["success"] else "失败"),
+			"check", 1.0)
+	save_dirty = true
+	if str(res.get("to", "")) == "END" or dlg.current_id == "":
+		close_dialogue()
+	else:
+		refresh_dialogue()
+	refresh_hud()
+
+## P3-1 验收: 两种走向/条件失败/检定失败/拒绝重谈/付费治疗/读档连续/尸体looted
+func dialogue_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	if dlg.node_count() != 269: fails.append("nodes=%d" % dlg.node_count())
+	if dlg.connected_count() < 18: fails.append("connected=%d" % dlg.connected_count())
+	# 真实路径: 走到诊所光圈附近触发 (与玩家点击同一入口函数)
+	(hero_e["rig"] as Rig).position = Vector3(6.4, 0, -3.4)
+	open_clinic_dialogue()
+	if not dlg_open or dlg.current_id != "clinic_hub":
+		fails.append("entry=" + dlg.current_id)
+	# 条件失败: 未解锁选项隐藏不泄露 (clinic_hub.06 需 aliases)
+	var ids: Array = []
+	for row in dlg.visible_choices(dlg.current_node()):
+		ids.append(str(row["choice"]["id"]))
+	if "clinic_hub.06" in ids: fails.append("locked_choice_leaked")
+	if "clinic_hub.09" in ids: fails.append("debt_choice_leaked")
+	# 走向一: hub->notice->refuse->hub (拒绝后回 hub, 不锁死)
+	_dlg_pick("clinic_hub.01")
+	if dlg.current_id != "clinic_notice": fails.append("path1a=" + dlg.current_id)
+	_dlg_pick("clinic_notice.03")
+	if dlg.current_id != "clinic_refuse": fails.append("path1b=" + dlg.current_id)
+	_dlg_pick("clinic_refuse.02")
+	if dlg.current_id != "clinic_hub": fails.append("path1c=" + dlg.current_id)
+	# 拒绝离开后重谈: 关对话再走近触发, 仍进 hub
+	close_dialogue()
+	open_clinic_dialogue()
+	if dlg.current_id != "clinic_hub": fails.append("retalk=" + dlg.current_id)
+	# 走向二 + 检定失败: notice->signature, observe dc11 rank1 强制低骰失败进 fail 节点
+	_dlg_pick("clinic_hub.01")
+	_dlg_pick("clinic_notice.01")
+	if dlg.current_id != "clinic_signature": fails.append("path2=" + dlg.current_id)
+	dlg.rng.seed = 7 # 固定骰序, 下一骰必失败 (d12+1<11)
+	var guard := 0
+	while dlg.rng.randi_range(1, 12) + 1 >= 11 and guard < 50:
+		guard += 1
+	dlg.rng.seed = 7
+	guard = 0
+	var probe := RandomNumberGenerator.new()
+	probe.seed = 7
+	while probe.randi_range(1, 12) + 1 >= 11 and guard < 50:
+		guard += 1
+	# 用同一探针序列对齐: 重置后跳过 guard 骰
+	dlg.rng.seed = 7
+	for i in range(guard):
+		dlg.rng.randi_range(1, 12)
+	_dlg_pick("clinic_signature.01")
+	if dlg.current_id != "clinic_d37_fail":
+		fails.append("check_fail=" + dlg.current_id)
+	if dlg.flags.has("d37_hint"): fails.append("fail_granted_flag")
+	# 检定已失败同档不可刷: 回 signature 后该选项禁用
+	_dlg_pick("clinic_d37_fail.02")
+	_dlg_pick("clinic_hub.01")
+	_dlg_pick("clinic_notice.01")
+	for row in dlg.visible_choices(dlg.current_node()):
+		if str(row["choice"]["id"]) == "clinic_signature.01" and row["enabled"]:
+			fails.append("check_refarmable")
+	_dlg_pick("clinic_signature.04")
+	# 一次性奖励: errand 领 medicine_parcel, 重复选择不重复 (唯一物品)
+	_dlg_pick("clinic_hub.02")
+	_dlg_pick("clinic_price.03")
+	_dlg_pick("clinic_errand.01")
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("reward_missing")
+	if dlg_open: fails.append("errand_not_end")
+	open_clinic_dialogue()
+	_dlg_pick("clinic_hub.02")
+	_dlg_pick("clinic_price.03")
+	# lacks:medicine_job 条件不满足, 领取选项隐藏
+	ids.clear()
+	for row in dlg.visible_choices(dlg.current_node()):
+		ids.append(str(row["choice"]["id"]))
+	if "clinic_errand.01" in ids: fails.append("reward_repeatable")
+	_dlg_pick("clinic_errand.02")
+	# 关系一次性: past 选项 rel+1 只生效一次
+	_dlg_pick("clinic_hub.03")
+	_dlg_pick("clinic_past.03")
+	var rel1 := int(dlg.relationships.get("doctor", 0))
+	_dlg_pick("clinic_hub.03")
+	_dlg_pick("clinic_past.03")
+	if int(dlg.relationships.get("doctor", 0)) != rel1:
+		fails.append("rel_not_idempotent")
+	# 付费治疗: 受伤出血 -> treatment 选项 action clinic_heal 扣€30回100止血
+	hero_e["hp"] = 80.0
+	hero_e["bleed"] = true
+	money = 100
+	medical_debt = 0
+	_dlg_pick("clinic_hub.05")
+	if dlg.current_id != "clinic_treatment": fails.append("treat_node=" + dlg.current_id)
+	_dlg_pick("clinic_treatment.01")
+	if money != 70 or hero_e["bleed"] or float(hero_e["hp"]) != 180.0:
+		fails.append("treat money=%d hp=%s bleed=%s" % [money, hero_e["hp"], hero_e["bleed"]])
+	# 尸体 looted + 对话进度存档往返
+	var corpse: Dictionary = {}
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and not e.get("parked", false):
+			corpse = e
+			break
+	corpse["dead"] = true
+	corpse["looted"] = true
+	save_game()
+	var keep_rel := int(dlg.relationships.get("doctor", 0))
+	# 模拟重进: 清状态后读档 (测试运行 load_save 不读RPG, 手动走同一解析路径)
+	corpse["looted"] = false
+	corpse["dead"] = false
+	dlg = DialogueManager.new(self)
+	var keep: bool = dialogue_test
+	dialogue_test = false
+	load_save()
+	dialogue_test = keep
+	if not corpse["looted"]: fails.append("looted_not_saved")
+	if int(dlg.quest_items.get("medicine_parcel", 0)) != 1:
+		fails.append("quest_item_not_saved")
+	if int(dlg.relationships.get("doctor", 0)) != keep_rel:
+		fails.append("rel_not_saved")
+	if not dlg.applied_choices.has("clinic_errand.01"):
+		fails.append("applied_not_saved")
+	if dlg.history.is_empty(): fails.append("history_not_saved")
+	print("DIALOGUE_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" nodes=", dlg.node_count(), " connected=", dlg.connected_count(),
+		" read=", dlg.read_nodes.size(), " rel=", keep_rel)
+	get_tree().quit()
+
+func _dlg_pick(choice_id: String) -> void:
+	for row in dlg.visible_choices(dlg.current_node()):
+		if str(row["choice"]["id"]) == choice_id:
+			dialogue_choose(row["choice"])
+			return
+	push_warning("dialogue_audit: choice not visible " + choice_id
+		+ " at " + dlg.current_id)
