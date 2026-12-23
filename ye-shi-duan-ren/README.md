@@ -567,3 +567,39 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   assets/audio/music/ 的 .import/music_manifest.json/
   LICENSE_SOURCES.md。音频不传: 环境音9 OGG+音乐3 OGG 未上传,
   clone 缺环境音与音乐音频需另行同步; P3-4B未开始。
+
+## P3-4B 仓库/守卫剧情链+S2音乐修复 (2026-12-23, 本地完成未托管)
+- 在172节点上再接32新节点=204/269: warehouse_ 21 + guard_ 11,
+  原文不重写; guard_ledger/guard_witness 属结算前置不接,
+  不重写结局。未接: 结算/护送/招募/其余街头事件。
+- 真实场所/NPC: 东北仓库红卷帘门前值守人 (交谈入口, 战斗时退避
+  战后回岗) + 东街口守卫队长; 点人物走近交谈, 跨地点日志目标
+  自己走过去, 不传送不远程对话。日志只显示已知信息
+  (接差事/拿到物品后才出现目标)。
+- warehouse_guards 战斗模板接入: 两名守卫唯一ID
+  warehouse_guards:a/b 剧情持久, spawn_home 原位重试不聚集,
+  已死亡/清理不复活; 胜/撤/败由实战结果自动触发原文分支,
+  允许交涉/绕路检定/拒绝/贿赂/战败诊所后继续, 选择真实影响
+  金钱/关系/任务物品/后续入口, 一次性奖励幂等存档不重复刷。
+- S2音乐修复: 探索曲完整播完标记 music_explore_finished,
+  _music_switch 保存位置不再覆盖归零, 静默30-75s后从0秒重播;
+  被战斗打断仍保存位置续播。--mustest 新增完整播完->静默->
+  重播从0 + 战斗打断续播断言 PASS。
+- 验收 --p34btest PASS: 路线1守卫接差事->仓库交涉核查->证件
+  交回->回报+45关系+2不重复; 路线2绕路检定失败->拒绝->贿赂
+  -20->冲突撤退->原位重试真实打赢->读档不复活金钱不变;
+  路线3战败诊所债务->回仓库继续不卡死。全套回归 PASS
+  (font/bag/menu/hud/event/survival/dialogue/quest/trade/growth/
+  loot/battle/amb/p34a/retry/npc/death/retarget/exit/map/v08/
+  switch/weapon/mus; battle 首轮并行负载下 reload_revived 一次,
+  单独复跑 PASS)。字体 font_check PASS missing=0。
+- 包 export/hosting-p3-4b/ (41MB) PCK 22247564 字节 SHA256
+  f316dc4dc6aaf2bfb616126e9ad3465b14263979ba1b3810a689dd1ad6c3fd7c;
+  分片 (window.__PCK_B64_PARTS=window.__PCK_B64_PARTS||[])[N]="…"
+  带数组初始化包装 [7415910,7415910,7415910,7415922],
+  node模拟加载器执行分片 parts完整解码逐字节一致, 本地HTTP200。
+  未托管未推仓库, 等 Hao 验收并选仓库传不传图片/音频。
+  真机帧率/触屏/听感未测, 仍26招子集非48全量。
+- 仓库同步 (Hao 验收通过 P3-4B, 托管, 只传文本): main.gd/
+  dialogue_manager.gd/README。音频不传: 环境音9 OGG+音乐3 OGG
+  仍未上传, clone 缺音频需另行同步; narrative 不重复传。

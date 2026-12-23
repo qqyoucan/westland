@@ -14,16 +14,20 @@ const FILES := ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
 # P3-3 追加: alley_ 武器店前广场争端战斗任务 + defeat_ 战败诊所续接。
 # P3-4A 追加跨地点链: cart_/qin_ (西支路) + gang_ (西街) +
 # ruin_/wansheng_ (西南废楼探索), 共47新节点 (125->172)。
-# 未接: 结算/护送/招募/仓库/守卫/其余街头事件 (选项禁用不泄露);
-# gang_ledger/gang_witness 属结算前置, 本轮不接不重写结局。
+# P3-4B 追加仓库/守卫链: warehouse_ (21) + guard_ (11) = 32新节点
+# (172->204)。未接: 结算/护送/招募/其余街头事件 (选项禁用不泄露);
+# gang_ledger/gang_witness/guard_ledger/guard_witness 属结算前置,
+# 本轮不接不重写结局。
 const CONNECTED_PREFIXES := ["clinic_", "market_", "stall_", "pawn_", "repair_",
 	"weapon_", "hotel_", "bar_", "ling_", "musician_", "alley_", "defeat_",
-	"cart_", "qin_", "gang_", "ruin_", "wansheng_"]
+	"cart_", "qin_", "gang_", "ruin_", "wansheng_",
+	"warehouse_", "guard_"]
 # 已接入的战斗模板 (其余 encounter 选项仍禁用未开放, 不伪造结果)
 const CONNECTED_ENCOUNTERS := ["alley_brawl", "cart_thugs",
-	"ruin_scavengers", "ruin_cleanup"]
+	"ruin_scavengers", "ruin_cleanup", "warehouse_guards"]
 const CONNECTED_EXCLUDE := ["bar_recruit", "musician_recruit", "musician_join",
-	"escort_brief", "salvage_brief", "gang_ledger", "gang_witness"]
+	"escort_brief", "salvage_brief", "gang_ledger", "gang_witness",
+	"guard_ledger", "guard_witness"]
 # 节点归属 NPC trigger (跨地点判定: 目标归属 != 当前会话 NPC 即跨地点)
 const OWNER_RULES := [
 	["clinic_", "npc:doctor"], ["market_", "npc:hong"],
@@ -38,6 +42,7 @@ const OWNER_RULES := [
 	["ruin_scavs", "npc:liao"], ["ruin_liao", "npc:liao"],
 	["ruin_missing", "npc:liao"], ["ruin_deal", "npc:liao"],
 	["wansheng_", "npc:wansheng"], ["ruin_", "region:ruin"],
+	["warehouse_", "npc:warehouse_guard"], ["guard_", "npc:guard"],
 	["bar_", "npc:bar"]]
 # 可重复执行的白名单动作 (交易/治疗/饮食类, README: 显式可重做)
 const REPEATABLE_ACTIONS := ["clinic_heal", "clinic_credit", "pay_clinic_debt",

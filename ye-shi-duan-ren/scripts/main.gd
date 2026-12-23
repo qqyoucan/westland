@@ -4334,6 +4334,22 @@ func build_actors() -> void:
 		"skin": Color("#e0b090"), "hair": Color("#1a161e"), "style": "woman",
 		"skirt": true}, "woman")
 	npcs[-1]["dlg_trigger"] = "npc:wansheng"
+	# P3-4B 仓库/守卫链 NPC 实体 (真实场所, 不改地图美术):
+	# 仓库红卷帘门前值守人 (交谈入口) + 东街口守卫队长
+	spawn_npc(Vector3(27.5, 0, -21.6), 3.14, {
+		"armor": Color("#4c5866"), "edge": Color("#9ab4c4"), "cloth": Color("#333e48"),
+		"dark": Color("#20262c"), "accent": Color("#e05a4a"), "bulk": 1.08,
+		"skin": Color("#c89878"), "hair": Color("#181a1e"), "style": "security",
+		"pauldron": 0.15, "pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:warehouse_guard"
+	npcs[-1]["warehouse_guard"] = true
+	npcs[-1]["click_r"] = 70.0
+	spawn_npc(Vector3(15.5, 0, 19.5), -2.2, {
+		"armor": Color("#44526a"), "edge": Color("#a8bcd4"), "cloth": Color("#2e3848"),
+		"dark": Color("#1e242e"), "accent": Color("#59c8e6"), "bulk": 1.02,
+		"skin": Color("#d8b090"), "hair": Color("#241c16"), "style": "civilian_m2",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:guard"
 	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
 	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
 		"armor": Color("#3e5a52"), "edge": Color("#59e6dc"), "cloth": Color("#2c3a36"),
@@ -4663,6 +4679,7 @@ func _ready() -> void:
 	amb_test = "--ambtest" in args
 	amb_demo = "--ambdemo" in args
 	p34_test = "--p34atest" in args
+	p34b_test = "--p34btest" in args
 	retry_test = "--retrytest" in args
 	npc_test = "--npctest" in args
 	mus_test = "--mustest" in args
@@ -4933,11 +4950,13 @@ func _ready() -> void:
 					_dlg_pick("clinic_hub.02")
 				if hud_shot == "dlg_clinic":
 					close_dialogue()
-			"chain_gang", "chain_cart", "chain_ruin":
+			"chain_gang", "chain_cart", "chain_ruin", "chain_warehouse", "chain_guard":
 				dlg_mask_text = true # 截图打码不泄露剧情
 				var cspec: Array = {"chain_gang": [Vector3(-15.5, 0, 20.5), "npc:gang"],
 					"chain_cart": [Vector3(-18.0, 0, 0.5), "region:cart"],
-					"chain_ruin": [Vector3(-28.5, 0, 20.0), "region:ruin"]}[hud_shot]
+					"chain_ruin": [Vector3(-28.5, 0, 20.0), "region:ruin"],
+					"chain_warehouse": [Vector3(27.5, 0, -19.2), "npc:warehouse_guard"],
+					"chain_guard": [Vector3(17.0, 0, 18.0), "npc:guard"]}[hud_shot]
 				(hero_e["rig"] as Rig).position = cspec[0]
 				cam_target = Vector3(cspec[0].x, 0.6, cspec[0].z)
 				if hud_shot == "chain_cart":
@@ -5135,6 +5154,8 @@ func _ready() -> void:
 		await battle_audit()
 	if p34_test:
 		await p34_audit()
+	if p34b_test:
+		await p34b_audit()
 	if retry_test:
 		await retry_audit()
 	if npc_test:
@@ -5251,6 +5272,7 @@ var music_levels := [0.0, 0.0] # 两播放器线性电平
 var music_pos := {"explore": 0.0, "tension": 0.0, "combat": 0.0}
 var music_explore_wait := 4.5 # 新进游戏等3-6秒渐入
 var music_explore_t := 0.0
+var music_explore_finished := false # 完整播完标记: 下次从0秒, 不被_switch保存位置覆盖
 var music_combat_hold := 0.0
 var music_switch_cd := 0.0
 var music_duck_db := 0.0
@@ -5260,6 +5282,7 @@ var mus_demo := false
 var mus_demo_step := 0
 var mus_demo_t := 0.0
 var p34_test := false
+var p34b_test := false
 var retry_test := false
 var npc_test := false
 var npc_sim_fast := false # npctest加速模拟跳过姿势求解(只验移动/卡位)
@@ -6583,9 +6606,13 @@ func _music_in_danger(hp: Vector3) -> bool:
 func _music_switch(track: String) -> void:
 	if track == music_track:
 		return
-	# 保存当前曲位置 (tension/explore 跨边界续播不从头)
+	# 保存当前曲位置 (tension/explore 跨边界/被战斗打断续播不从头);
+	# 但探索曲完整播完时位置必须归零, 不能被此处覆盖回曲末
 	if music_track != "" and (music_players[music_cur_idx] as AudioStreamPlayer).playing:
-		music_pos[music_track] = (music_players[music_cur_idx] as AudioStreamPlayer).get_playback_position()
+		if music_track == "explore" and music_explore_finished:
+			music_pos["explore"] = 0.0
+		else:
+			music_pos[music_track] = (music_players[music_cur_idx] as AudioStreamPlayer).get_playback_position()
 	music_track = track
 	music_switch_cd = 2.0
 	if track == "":
@@ -6600,6 +6627,10 @@ func _music_switch(track: String) -> void:
 	music_cur_idx = other
 	if track == "explore":
 		music_explore_t = float(music_pos.get("explore", 0.0))
+		if music_explore_finished:
+			music_explore_t = 0.0
+			music_pos["explore"] = 0.0
+			music_explore_finished = false
 
 func update_music(delta: float) -> void:
 	if music_players.is_empty() or hero_e.is_empty():
@@ -6635,6 +6666,7 @@ func update_music(delta: float) -> void:
 			want = "quiet"
 			music_explore_wait = rng.randf_range(30.0, 75.0)
 			music_pos["explore"] = 0.0
+			music_explore_finished = true # 完整播完: 静默后从0秒重播
 		else:
 			want = "explore"
 	else:
@@ -9590,6 +9622,10 @@ const QUEST_BATTLES := {
 			["a", "spear", "长矛拾荒者", Vector3(-36.0, 0, 19.8), 1.2, 150.0, 0.03],
 			["b", "claw", "双匕拾荒者", Vector3(-33.0, 0, 20.0), -1.0, 130.0, 0.03],
 			["c", "claw", "直刀拾荒者", Vector3(-35.5, 0, 23.0), 0.4, 130.0, 0.03]]},
+	"warehouse_guards": {"arena": Vector3(27.5, 0, -19.0), "retreat_r": 18.0,
+		"label": "仓库冲突", "foes": [
+			["a", "spear", "仓库守卫甲", Vector3(24.5, 0, -19.5), 2.6, 170.0, 0.10],
+			["b", "claw", "仓库守卫乙", Vector3(30.5, 0, -19.5), -2.6, 150.0, 0.06]]},
 	"ruin_cleanup": {"arena": Vector3(-31.0, 0, 21.5), "retreat_r": 18.0,
 		"label": "废楼清障冲突", "foes": [
 			["a", "spear", "清障队安保", Vector3(-32.5, 0, 19.5), 1.4, 190.0, 0.08],
@@ -9627,6 +9663,15 @@ func sync_chain_npcs() -> void:
 	for n in npcs:
 		if bool(n.get("cart", false)):
 			(n["rig"] as Rig).visible = show_cart
+	# P3-4B 仓库值守人: 仓库战斗进行中退到一旁(隐藏), 战后回岗可再谈
+	var show_wh := true
+	if not quest_battle.is_empty() \
+			and str(quest_battle.get("encounter", "")) == "warehouse_guards" \
+			and str(quest_battle.get("pending_result", "")) == "":
+		show_wh = false
+	for n in npcs:
+		if bool(n.get("warehouse_guard", false)):
+			(n["rig"] as Rig).visible = show_wh
 
 func sync_alley_npcs() -> void:
 	# 争端 NPC 显隐: 未解决且未开战时在场; 解决/绕行/开战后离场;
@@ -11939,7 +11984,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or retry_test or npc_test or mus_test or mus_demo \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or retry_test or npc_test or mus_test or mus_demo \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
@@ -16291,7 +16336,8 @@ const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
 	"npc:musician": "酒吧电子琴", "region:alley_brawl": "武器店前广场",
 	"npc:gang": "西街口", "region:cart": "西支路", "npc:qin": "西支路",
 	"region:ruin": "西南废楼", "npc:liao": "西南废楼",
-	"npc:wansheng": "西南废楼"}
+	"npc:wansheng": "西南废楼", "npc:warehouse_guard": "东北仓库",
+	"npc:guard": "东街口"}
 const TRIGGER_SHOP := {"npc:doctor": "clinic", "npc:pawn": "pawn",
 	"npc:weapon": "weapon", "npc:hotel": "hotel", "npc:bar": "bar",
 	"npc:repair": "cyber", "npc:grocery": "grocery"}
@@ -16366,6 +16412,17 @@ func sync_chain_objectives() -> void:
 		add_objective("chain_gang_report", "回西街口回报调查结果", "npc:gang")
 	if f.has("ruin_hint") and not f.has("gang_job") and not f.has("ledger_copy"):
 		add_objective("chain_ruin_hint", "西南废楼也许值得一探", "region:ruin")
+	# P3-4B 仓库/守卫: 只显示已知信息 (接了差事/拿到物品才出现)
+	if f.has("guard_job") and not f.has("guard_paid") \
+			and not f.has("warehouse_list"):
+		add_objective("chain_warehouse", "前往东北仓库核查", "npc:warehouse_guard")
+	if f.has("guard_job") and f.has("warehouse_list") and not f.has("guard_paid"):
+		add_objective("chain_guard_report", "回东街口回报核查结果", "npc:guard")
+	if f.has("lihui_badge") and not f.has("badge_returned"):
+		add_objective("chain_badge", "把找到的证件交回仓库值守人", "npc:warehouse_guard")
+	if f.has("warehouse_hint") and not f.has("guard_job") \
+			and not f.has("warehouse_list"):
+		add_objective("chain_warehouse_hint", "东北仓库也许值得一探", "npc:warehouse_guard")
 
 func dlg_result(encounter: String, outcome: String) -> bool:
 	# P3-3: 只认实际战斗记录的结果, 无记录/不匹配一律 false
@@ -16552,6 +16609,8 @@ func open_dialogue(trigger: String) -> void:
 	if dlg == null:
 		return
 	var node_id: String = dlg.entry_node(trigger)
+	if node_id == "" and trigger == "npc:warehouse_guard":
+		node_id = "warehouse_entry" # manifest region:warehouse 入口, 值守人实体触发
 	if node_id == "":
 		var fallback := str(TRIGGER_SHOP.get(trigger, ""))
 		if fallback != "":
@@ -17346,7 +17405,7 @@ func p34_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fails: Array = []
-	if dlg.connected_count() != 172:
+	if dlg.connected_count() != 204:
 		fails.append("connected=%d" % dlg.connected_count())
 	# ---- 路线1: 拒绝/检定失败后继续 + 非战斗全链 ----
 	_quest_reset()
@@ -17589,6 +17648,214 @@ func p34_audit() -> void:
 		" debt=", medical_debt)
 	get_tree().quit()
 
+## P3-4B 验收: 仓库/守卫链交涉/绕路失败/拒绝/贿赂/撤退重试胜/战败继续,
+## 选择影响金钱关系物品, 日志不提前暴露, 存档不重复不复活
+func p34b_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	if dlg.connected_count() != 204:
+		fails.append("connected=%d" % dlg.connected_count())
+	# ---- 路线1: 守卫接差事 -> 仓库交涉核查 -> 证件交回 -> 回报 ----
+	_quest_reset()
+	hero_e["hp"] = 240.0
+	hero_e["maxhp"] = 240.0
+	if objectives.any(func(ob: Dictionary) -> bool:
+			return str(ob.get("id", "")).begins_with("chain_warehouse")):
+		fails.append("objective_before_known")
+	if not await _quest_walk_talk(Vector3(15.5, 0, 19.5)):
+		fails.append("r1_guard_no_open")
+	if dlg.current_id != "guard_hub":
+		fails.append("r1_guard_entry=" + dlg.current_id)
+	_dlg_pick("guard_hub.01")
+	_dlg_pick("guard_job.01") # 接差事
+	if not dlg.flags.has("guard_job"):
+		fails.append("r1_guard_job")
+	if not objectives.any(func(ob: Dictionary) -> bool:
+			return str(ob.get("id", "")) == "chain_warehouse"):
+		fails.append("r1_objective_missing")
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r1_warehouse_no_open")
+	if dlg.current_id != "warehouse_entry":
+		fails.append("r1_warehouse_entry=" + dlg.current_id)
+	_dlg_pick("warehouse_entry.01") # 出示差事交涉进入
+	_dlg_pick("warehouse_check.01")
+	if dlg.current_id != "warehouse_records":
+		fails.append("r1_records=" + dlg.current_id)
+	_dlg_pick("warehouse_records.01")
+	_dlg_pick("warehouse_list_copy.01") # 取得核查物品
+	if int(dlg.quest_items.get("warehouse_list", 0)) != 1:
+		fails.append("r1_list_item")
+	_dlg_pick("warehouse_records.04")
+	_dlg_pick("warehouse_badge.01") # 取得证件
+	if int(dlg.quest_items.get("lihui_badge", 0)) != 1:
+		fails.append("r1_badge_item")
+	_dlg_pick("warehouse_records.05")
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r1_warehouse_retalk")
+	_dlg_pick("warehouse_entry.04")
+	_dlg_pick("warehouse_talk.05") # 交回证件 关系+1
+	_dlg_pick("warehouse_report.01")
+	if dlg.quest_items.has("lihui_badge") or not dlg.flags.has("badge_returned"):
+		fails.append("r1_badge_return")
+	if not await _quest_walk_talk(Vector3(15.5, 0, 19.5)):
+		fails.append("r1_guard_report_no_open")
+	if dlg.current_id != "guard_report":
+		fails.append("r1_report_entry=" + dlg.current_id)
+	_dlg_pick("guard_report.01") # 回报 +45 关系再+1
+	if money != 105 or int(dlg.relationships.get("guard", 0)) != 2:
+		fails.append("r1_paid money=%d rel=%d" % [money,
+			int(dlg.relationships.get("guard", 0))])
+	if not await _quest_walk_talk(Vector3(15.5, 0, 19.5)):
+		fails.append("r1_guard_again")
+	if "guard_hub.07" in _quest_ids():
+		fails.append("r1_report_repeatable")
+	close_dialogue()
+	save_game()
+	dlg = DialogueManager.new(self)
+	objectives = []
+	var keepb: bool = p34b_test
+	p34b_test = false
+	load_save()
+	p34b_test = keepb
+	if money != 105 or not dlg.flags.has("guard_paid") \
+			or int(dlg.quest_items.get("warehouse_list", 0)) != 1:
+		fails.append("r1_save_roundtrip money=%d" % money)
+	# ---- 路线2: 绕路检定失败 -> 拒绝 -> 贿赂 -> 冲突撤退 -> 原位重试胜 ----
+	_battle_reset()
+	bag["w_katana"] = 1
+	equip["main"] = "w_katana"
+	switch_weapon("katana", true)
+	weapon_skill["katana"] = 60.0
+	update_hero_prof()
+	hero_e["maxhp"] = 400.0
+	hero_e["hp"] = 400.0
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r2_warehouse_no_open")
+	_dlg_pick("warehouse_entry.03") # 绕路
+	_p34_force_check(false, 11)
+	_dlg_pick("warehouse_side.01") # 绕路检定失败被发现
+	if dlg.current_id != "warehouse_caught":
+		fails.append("r2_caught=" + dlg.current_id)
+	_dlg_pick("warehouse_caught.02") # 离开, 不卡死
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r2_retalk")
+	_dlg_pick("warehouse_entry.04")
+	_dlg_pick("warehouse_talk.04") # 拒绝离开
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r2_retalk2")
+	_dlg_pick("warehouse_entry.04")
+	_dlg_pick("warehouse_talk.02")
+	_dlg_pick("warehouse_bribe.01") # 贿赂 -20 进入
+	if money != 40 or not dlg.flags.has("warehouse_bribed"):
+		fails.append("r2_bribe money=%d" % money)
+	_dlg_pick("warehouse_records.03")
+	_p34_force_check(false, 12)
+	_dlg_pick("warehouse_deep.02") # 交涉检定失败
+	if dlg.current_id != "warehouse_argument_fail":
+		fails.append("r2_argument_fail=" + dlg.current_id)
+	_dlg_pick("warehouse_argument_fail.02") # 开战
+	if dlg_open or quest_enemies("warehouse_guards").size() != 2:
+		fails.append("r2_foes=%d" % quest_enemies("warehouse_guards").size())
+	_v09_click_world(Vector3(0.0, 0, 0.0)) # 真实撤退回夜市
+	var retreated: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("warehouse_guards", "")) == "retreat", 12000)
+	if not retreated:
+		fails.append("r2_retreat_not_triggered")
+	var rbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "warehouse_fight", 900)
+	if not rbranch or _quest_ids() != ["warehouse_fight.02"]:
+		fails.append("r2_retreat_branch " + ",".join(_quest_ids()))
+	_dlg_pick("warehouse_fight.02")
+	# 撤退后回来重试: 存活者各自原位不聚集, 真实打赢
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r2_retry_no_open")
+	_dlg_pick("warehouse_entry.03")
+	_dlg_pick("warehouse_side.02")
+	var foes2 := quest_enemies("warehouse_guards")
+	if foes2.size() != 2:
+		fails.append("r2_foes_duplicated=%d" % foes2.size())
+	elif (foes2[0]["rig"] as Rig).position.distance_to(
+			(foes2[1]["rig"] as Rig).position) < 3.0:
+		fails.append("r2_retry_clustered")
+	var won: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("warehouse_guards", "")) == "win", 16000)
+	if not won:
+		fails.append("r2_win_not_triggered")
+	var wbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "warehouse_fight", 900)
+	if not wbranch or _quest_ids() != ["warehouse_fight.01"]:
+		fails.append("r2_win_branch " + ",".join(_quest_ids()))
+	_dlg_pick("warehouse_fight.01")
+	if dlg.current_id != "warehouse_records" \
+			or int(dlg.relationships.get("guard", 0)) != -2:
+		fails.append("r2_win_state rel=%d" % int(dlg.relationships.get("guard", 0)))
+	_dlg_pick("warehouse_records.05")
+	save_game()
+	var foe_n := quest_enemies("warehouse_guards").size()
+	var down_n := quest_enemies("warehouse_guards").filter(
+		func(e: Dictionary) -> bool:
+			return e["dead"] or str(e.get("down_state", "")) != "").size()
+	dlg = DialogueManager.new(self)
+	var keepb2: bool = p34b_test
+	p34b_test = false
+	load_save()
+	p34b_test = keepb2
+	if quest_enemies("warehouse_guards").size() != foe_n \
+			or str(encounter_results.get("warehouse_guards", "")) != "win" \
+			or money != 40:
+		fails.append("r2_load_changed foes=%d money=%d" % [
+			quest_enemies("warehouse_guards").size(), money])
+	if quest_enemies("warehouse_guards").filter(
+			func(e: Dictionary) -> bool:
+				return e["dead"] or str(e.get("down_state", "")) != "").size() < down_n:
+		fails.append("r2_load_revived")
+	# ---- 路线3: 战败 -> 诊所债务 -> 回仓库继续不卡死 ----
+	_battle_reset()
+	hero_e["maxhp"] = 240.0
+	hero_e["hp"] = 240.0
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r3_warehouse_no_open")
+	_dlg_pick("warehouse_entry.04")
+	_dlg_pick("warehouse_talk.03")
+	_dlg_pick("warehouse_threat.01") # 开战
+	if quest_enemies("warehouse_guards").size() != 2:
+		fails.append("r3_foes=%d" % quest_enemies("warehouse_guards").size())
+	money = 10
+	hero_e["hp"] = 26.0
+	hero_e["target"] = null
+	hero_e["manual_target"] = null
+	hero_e["state"] = "idle"
+	auto_suppress_t = 999.0
+	var lost: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("warehouse_guards", "")) == "loss", 16000)
+	if not lost:
+		fails.append("r3_loss_not_triggered hp=%s" % str(hero_e["hp"]))
+	if medical_debt <= 0:
+		fails.append("r3_loss_no_debt")
+	auto_suppress_t = 0.0
+	var lbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "warehouse_fight", 900)
+	if not lbranch or _quest_ids() != ["warehouse_fight.03"]:
+		fails.append("r3_loss_branch " + ",".join(_quest_ids()))
+	_dlg_pick("warehouse_fight.03")
+	if dlg.pending_node != "defeat_clinic":
+		fails.append("r3_loss_pending=" + dlg.pending_node)
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("r3_clinic_no_open")
+	_dlg_pick("defeat_clinic.01")
+	_dlg_pick("defeat_cost.01")
+	hero_e["hp"] = 240.0
+	if not await _quest_walk_talk(Vector3(27.5, 0, -21.6)):
+		fails.append("r3_continue_no_open")
+	if dlg.current_id != "warehouse_entry":
+		fails.append("r3_continue_node=" + dlg.current_id)
+	_dlg_pick("warehouse_entry.05") # 战败后仍可交涉/离开, 不卡死
+	print("P34B_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" connected=", dlg.connected_count(), " money=", money,
+		" debt=", medical_debt)
+	get_tree().quit()
+
 ## S2验收: 探索间歇/危险/真实交战/对话duck/结束回环境/音量保存
 func mus_audit() -> void:
 	await get_tree().process_frame
@@ -17670,11 +17937,14 @@ func mus_audit() -> void:
 		update_music(0.1)
 	if music_state != "tension":
 		fails.append("after_combat_state=" + music_state)
-	# 探索完整播放后安静30-75s
+	# 探索完整播完 -> 静默30-75s -> 重新播放必须从0秒
+	# (回归: _music_switch 保存位置曾覆盖归零, 下次从曲末续播)
 	(hero_e["rig"] as Rig).position = Vector3(0, 0, 0)
 	music_switch_cd = 0.0
 	music_state = "explore"
-	music_explore_t = 76.7
+	music_track = ""
+	music_pos["explore"] = 70.0 # 模拟已播到曲末附近
+	music_explore_finished = false
 	_music_switch("explore")
 	music_switch_cd = 0.0
 	music_explore_t = 76.7
@@ -17682,6 +17952,30 @@ func mus_audit() -> void:
 		update_music(0.1)
 	if music_state != "quiet" or music_explore_wait < 25.0:
 		fails.append("explore_not_intermittent wait=%.0f" % music_explore_wait)
+	if float(music_pos.get("explore", -1.0)) != 0.0:
+		fails.append("explore_pos_not_reset=%.1f" % float(music_pos.get("explore", -1.0)))
+	music_explore_wait = 0.0
+	music_switch_cd = 0.0
+	for i in range(10):
+		update_music(0.1)
+	if music_state != "explore" or music_explore_t > 2.0:
+		fails.append("explore_restart_not_zero state=%s t=%.1f" % [music_state, music_explore_t])
+	var restart_pos := (music_players[music_cur_idx] as AudioStreamPlayer).get_playback_position()
+	if restart_pos > 3.0:
+		fails.append("explore_restart_pos=%.1f" % restart_pos)
+	# 被战斗打断则续播: 播到中段切 combat, 回 explore 位置保留
+	music_pos["explore"] = 40.0
+	music_explore_t = 40.0
+	(music_players[music_cur_idx] as AudioStreamPlayer).seek(40.0)
+	music_explore_finished = false
+	music_switch_cd = 0.0
+	_music_switch("combat")
+	if float(music_pos.get("explore", 0.0)) < 35.0:
+		fails.append("combat_interrupt_pos_lost=%.1f" % float(music_pos.get("explore", 0.0)))
+	music_switch_cd = 0.0
+	_music_switch("explore")
+	if music_explore_t < 35.0:
+		fails.append("combat_interrupt_not_resumed t=%.1f" % music_explore_t)
 	# 音量保存往返 + 设0静音不影响 amb/sfx
 	music_volume = 0.30
 	apply_music_bus()
