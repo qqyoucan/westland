@@ -4091,7 +4091,9 @@ func npc_display_name(n: Dictionary) -> String:
 		"npc:repair": "修理摊主", "npc:hong": "面馆老板",
 		"npc:supply": "补给摊主", "npc:liquor": "酒水摊主",
 		"npc:qin": "老秦", "npc:liao": "拾荒者", "npc:wansheng": "失踪者",
-		"npc:gang": "西街口地头蛇"}
+		"npc:gang": "西街口地头蛇", "npc:weapon": "武器店老板",
+		"npc:pawn": "当铺老板", "npc:hotel": "旅馆老板",
+		"npc:bar": "酒吧老板"}
 	if by_trig.has(trig):
 		return str(by_trig[trig])
 	if n.has("keeper_id"):
@@ -5084,6 +5086,7 @@ var conflict_civ_resume_t := 0.0
 var conflict_replace_at := {} # slot -> 绝对游戏分钟
 var conflict_generation := {} # slot -> 代次
 var conflict_units: Array = [] # 4 个槽位实体 patrol0/patrol1/gang0/gang1
+var conflict_witness_keys := {} # 本场冲突交战期间实际目击者 npc_key 集合
 const CONFLICT_RELOAD_MARKER := "user://ye_shi_conflict_reload.json"
 
 func conflict_abs_min() -> float:
@@ -5355,6 +5358,7 @@ func conflict_start() -> void:
 	conflict_phase = "standoff"
 	conflict_t = 3.0
 	conflict_events += 1
+	conflict_witness_keys = {} # 新一场冲突重新记录实际目击者
 	if not conflict_units.any(
 			func(u): return bool(u.get("hero_hostile", false))):
 		conflict_hero_side = ""
@@ -5366,6 +5370,7 @@ func conflict_start() -> void:
 			e["routine_wait"] = 0.0
 			spawn_float(e, "站住！" if str(e.get("faction", "")) == "guard" \
 				else "找死？", Color(1.0, 0.72, 0.45))
+	conflict_record_witnesses()
 	conflict_assign_civilians()
 	if conflict_hero_near():
 		add_event("npc", "南街西段巡查守卫与帮派成员对峙（可围观、介入或离开）")
@@ -5374,6 +5379,7 @@ func conflict_start() -> void:
 func conflict_begin_fight() -> void:
 	conflict_phase = "fight"
 	conflict_t = 0.0
+	conflict_record_witnesses()
 	for e in conflict_units:
 		if conflict_unit_active(e):
 			var foe := conflict_nearest_opponent(e)
@@ -5410,11 +5416,24 @@ func conflict_end(outcome: String) -> void:
 			msg = "街区冲突结束：帮派占上风，南街暂时更危险（帮派活动逼近中央）"
 		_:
 			msg = "街区冲突结束：双方停手散开，南街暂时平静"
-	rumor_on_conflict_end(outcome) # P4-C2 胜负伤亡成传闻
+	# P4-C2-FIX 只记交战期间实际目击者, 事后路过者不凭空成为目击者
+	rumor_on_conflict_end(outcome, conflict_witness_keys.keys())
+	conflict_witness_keys = {}
 	if conflict_hero_near(36.0):
 		add_event("npc", msg + "（安全程度 %d）" % conflict_safety)
 	save_dirty = true
 	refresh_hud()
+
+# 交战期间实际目击记录: 以各活动冲突单位的真实位置扫描 (18m+视线),
+# 在对峙/开打/交战决策 tick 调用; 冲突结束后才到场的人不在集合内。
+func conflict_record_witnesses() -> void:
+	if conflict_phase == "idle":
+		return
+	for e in conflict_units:
+		if not conflict_unit_active(e):
+			continue
+		for n in rumor_witness_scan((e["rig"] as Rig).position, 18.0):
+			conflict_witness_keys[npc_key(n)] = true
 
 # 平民避让: 无剧情路人看见冲突 (距离+视线) 停作息远离, 结束后恢复;
 # 剧情 NPC/店员豁免 (防任务卡死/店铺无人), 不会被误伤 (无血量系统)
@@ -5512,7 +5531,8 @@ func conflict_on_hero_hit(victim: Dictionary) -> void:
 	if bool(victim.get("hero_hit_marked", false)):
 		return
 	victim["hero_hit_marked"] = true
-	rumor_on_hero_hit(faction) # P4-C2 介入成传闻 (每人只记一次)
+	# P4-C2-FIX 目击扫描用被击中实体的真实位置, 不是固定冲突点
+	rumor_on_hero_hit(faction, (victim["rig"] as Rig).position)
 	if conflict_hero_side == faction or conflict_hero_side == "both":
 		conflict_hero_side = "both" # 两边都打, 两边都敌视
 	else:
@@ -5544,6 +5564,8 @@ func update_conflict(delta: float) -> void:
 	if conflict_tick > 0.0:
 		return
 	conflict_tick = 0.5 # 决策 2Hz 低频, 战斗本身逐帧真实推进
+	if conflict_phase != "idle":
+		conflict_record_witnesses() # 交战期间实际目击者持续记录
 	var abs_min := conflict_abs_min()
 	# 安全程度 12 游戏小时后向 0 回归
 	if conflict_safety != 0 and conflict_safety_decay_at > 0.0 \
@@ -5689,6 +5711,7 @@ func conflict_save() -> Dictionary:
 		"guard_rel": conflict_guard_rel, "gang_rel": conflict_gang_rel,
 		"hero_side": conflict_hero_side, "events": conflict_events,
 		"last_outcome": conflict_last_outcome,
+		"witness_keys": conflict_witness_keys.keys(),
 		"replace_at": conflict_replace_at.duplicate(true),
 		"generation": conflict_generation.duplicate(true), "units": units}
 
@@ -5707,6 +5730,9 @@ func conflict_load(data: Variant) -> void:
 	conflict_hero_side = str(data.get("hero_side", ""))
 	conflict_events = maxi(0, int(data.get("events", 0)))
 	conflict_last_outcome = str(data.get("last_outcome", ""))
+	conflict_witness_keys = {}
+	for wk in data.get("witness_keys", []):
+		conflict_witness_keys[str(wk)] = true
 	conflict_replace_at = (data.get("replace_at", {}) as Dictionary).duplicate(true)
 	conflict_generation = (data.get("generation", {}) as Dictionary).duplicate(true)
 	for ud_v in data.get("units", []):
@@ -5792,6 +5818,7 @@ func reset_conflict() -> void:
 	conflict_hero_side = ""
 	conflict_events = 0
 	conflict_last_outcome = ""
+	conflict_witness_keys = {}
 	conflict_civ_resume_t = 0.0
 	conflict_replace_at = {}
 	for n in npcs:
@@ -6277,12 +6304,21 @@ const RUMOR_SPREADERS := ["npc:doctor", "npc:bbq", "npc:hong",
 	"npc:supply", "npc:liquor", "npc:drinks", "npc:grocery", "npc:ling",
 	"npc:guard", "npc:warehouse_guard", "npc:gang",
 	"sched:wander0", "sched:wander2", "sched:wander4"]
+# P4-C2-FIX 店铺 -> 店主 npc_key: 传闻额外涨价只按该店主本人记忆结算
+const RUMOR_SHOP_OWNERS := {"weapon": "npc:weapon", "pawn": "npc:pawn",
+	"hotel": "npc:hotel", "bar": "npc:bar", "cyber": "npc:repair",
+	"clinic": "npc:doctor", "grocery": "npc:grocery",
+	"drinks": "npc:drinks", "bbq": "npc:bbq", "repair": "npc:repair",
+	"noodle": "npc:hong", "supply": "npc:supply",
+	"liquor": "npc:liquor", "egg": "keeper:egg"}
 const RUMOR_MERCHANTS := ["npc:bbq", "npc:hong", "npc:supply",
-	"npc:liquor", "npc:drinks", "npc:grocery"]
+	"npc:liquor", "npc:drinks", "npc:grocery", "npc:doctor",
+	"npc:repair", "npc:weapon", "npc:pawn", "npc:hotel", "npc:bar",
+	"keeper:egg"]
 var rumor_test := false
 var rumor_events := {} # eid -> {kind,at_min,witness_text,heard_text,...}
 var rumor_mem := {} # npc_key -> {eid -> {source,from,learn_min,hops}}
-var rumor_settled := {} # eid -> true 商户听闻偷窃买价已结算(只一次)
+var rumor_settled := {} # "eid|店主key" -> true 该店主传闻涨价已结算(只一次)
 var rumor_player_known := {} # eid -> true 玩家已打听获知(事件栏只记一次)
 var rumor_pending := [] # {eid,to,at} 阵营回报延迟送达 (守卫/帮派手下回报)
 var rumor_pair_cd := {} # "keyA|keyB" -> 下次可交换的绝对游戏分钟
@@ -6324,13 +6360,19 @@ func rumor_learn(key: String, eid: String, source: String,
 		rumor_mem[key] = {}
 	rumor_mem[key][eid] = {"source": source, "from": from_name,
 		"learn_min": rumor_abs_min(), "hops": hops}
-	# 商户首次听闻/目击偷窃: 买价+5%只结算一次 (事件ID账本防刷)
+	# P4-C2-FIX 店主首次听闻/目击偷窃: 只该店涨价+5%, 按店主独立
+	# 结算一次 (事件ID+店主账本防刷; 旧档 eid 账本保留兼容)
 	var ev: Dictionary = rumor_events[eid]
+	var settle_key := eid + "|" + key
 	if str(ev.get("kind", "")) == "theft" and key in RUMOR_MERCHANTS \
-			and not rumor_settled.has(eid):
+			and not rumor_settled.has(settle_key):
+		rumor_settled[settle_key] = true
 		rumor_settled[eid] = true
-		add_event("npc", "商户听闻偷窃传闻，对你防备起来（买价+5%）",
-			"rumor_settle:" + eid)
+		var owner_n := npc_by_key(key)
+		var owner_name := npc_display_name(owner_n) \
+			if not owner_n.is_empty() else key
+		add_event("npc", "%s听闻偷窃传闻，对你防备起来（本店买价+5%%）"
+			% owner_name, "rumor_settle:" + settle_key)
 	save_dirty = true
 	return true
 
@@ -6366,21 +6408,21 @@ func rumor_on_guard_report(guard: Dictionary) -> void:
 		rumor_learn(npc_key(guard), eid, "report",
 			str(crime_incident.get("witness", "")))
 
-# 玩家介入冲突: 近处目击者记住, 受助阵营头目延迟收到手下回报
-func rumor_on_hero_hit(faction: String) -> void:
+# 玩家介入冲突: 被击实体真实位置近处目击者记住, 受助方头目延迟回报
+func rumor_on_hero_hit(faction: String, victim_pos: Vector3) -> void:
 	var victim_name := "巡查守卫" if faction == "guard" else "帮派成员"
 	var eid := rumor_new_event("hero_hit",
 		"南街冲突里，那个带刀的外来者出手打了%s" % victim_name,
 		"听说南街打架时有人插手，帮的哪边说法不一",
 		{"faction": faction})
-	for n in rumor_witness_scan(CONFLICT_ARENA, 18.0):
+	for n in rumor_witness_scan(victim_pos, 18.0):
 		rumor_learn(npc_key(n), eid, "witnessed")
 	var leader := "npc:gang" if faction == "guard" else "npc:guard"
 	rumor_pending.append({"eid": eid, "to": leader,
 		"at": rumor_abs_min() + 90.0})
 
-# 冲突结束: 胜负+伤亡成传闻, 目击者当场记, 两边头目延迟回报
-func rumor_on_conflict_end(outcome: String) -> void:
+# 冲突结束: 胜负+伤亡成传闻, 只记交战期间实际目击者, 头目延迟回报
+func rumor_on_conflict_end(outcome: String, witness_keys: Array = []) -> void:
 	var down_n := 0
 	var dead_n := 0
 	for e in conflict_units:
@@ -6405,41 +6447,49 @@ func rumor_on_conflict_end(outcome: String) -> void:
 		"南街西段巡查守卫和帮派打了一场，%s%s%s" % [outcome_text, casualty, side_text],
 		"听说南街又打起来了，谁赢谁输、伤了几个说法不一",
 		{"outcome": outcome, "hero_side": conflict_hero_side})
-	for n in rumor_witness_scan(CONFLICT_ARENA, 18.0):
-		rumor_learn(npc_key(n), eid, "witnessed")
+	for wk in witness_keys:
+		if npc_by_key(str(wk)).is_empty():
+			continue
+		rumor_learn(str(wk), eid, "witnessed")
 	rumor_pending.append({"eid": eid, "to": "npc:guard",
 		"at": rumor_abs_min() + 120.0})
 	rumor_pending.append({"eid": eid, "to": "npc:gang",
 		"at": rumor_abs_min() + 180.0})
 
-func rumor_merchant_knows_theft() -> bool:
-	for key in RUMOR_MERCHANTS:
-		for eid in rumor_mem_of(key).keys():
-			if str((rumor_events.get(eid, {}) as Dictionary)
-					.get("kind", "")) == "theft":
-				return true
+func rumor_owner_knows_theft(owner_key: String) -> bool:
+	if owner_key == "":
+		return false
+	for eid in rumor_mem_of(owner_key).keys():
+		if str((rumor_events.get(eid, {}) as Dictionary)
+				.get("kind", "")) == "theft":
+			return true
 	return false
 
-# 商铺买价倍率: 复用声望/通缉, 商户听闻偷窃+5%(不叠加, 上限+10%),
-# 声望好熟客-5%; 无目击犯罪不产生传闻也就不会涨价
-func rumor_price_mult() -> float:
+func rumor_shop_owner_key(shop_id: String) -> String:
+	return str(RUMOR_SHOP_OWNERS.get(shop_id, ""))
+
+# 商铺买价倍率: 公开声望/通缉照旧全街区; 传闻额外+5%只按本店
+# 店主本人记忆 (不知情店铺原价, 店主淡忘后自动取消, 上限+10%)
+func rumor_price_mult(shop_id := "") -> float:
 	var mult := 1.0
 	if crime_shop_surcharge():
 		mult = 1.10
 	elif crime_rep >= 3:
 		mult = 0.95
-	if rumor_merchant_knows_theft():
+	if shop_id != "" and rumor_owner_knows_theft(
+			rumor_shop_owner_key(shop_id)):
 		mult = minf(1.10, mult * 1.05)
 	return mult
 
-func rumor_price_note() -> String:
+func rumor_price_note(shop_id := "") -> String:
 	var notes: Array = []
 	if crime_shop_surcharge():
 		notes.append("声望差/通缉，买价+10%")
 	elif crime_rep >= 3:
 		notes.append("声望好，熟客买价-5%")
-	if rumor_merchant_knows_theft():
-		notes.append("商户听闻偷窃传闻，买价+5%")
+	if shop_id != "" and rumor_owner_knows_theft(
+			rumor_shop_owner_key(shop_id)):
+		notes.append("店主听闻偷窃传闻，本店买价+5%")
 	return " · " + " · ".join(notes) if not notes.is_empty() else ""
 
 # 对话称呼态度: 复用阵营关系/声望 + 本人是否听闻偷窃
@@ -6684,12 +6734,22 @@ func rumor_audit() -> void:
 		if str((rumor_mem_of("npc:hong").get(eid, {}) as Dictionary)
 				.get("source", "")) != "heard":
 			fails.append("reload_hong_source")
-		if not rumor_settled.has(eid) or not rumor_player_known.has(eid):
+		if not rumor_settled.has(eid + "|npc:hong") \
+				or not rumor_settled.has(eid + "|npc:doctor") \
+				or not rumor_player_known.has(eid):
 			fails.append("reload_ledger_lost settled=%s known=%s" % [
-				str(rumor_settled.has(eid)),
+				str(rumor_settled.has(eid + "|npc:hong")),
 				str(rumor_player_known.has(eid))])
+		# P4-C2-FIX 存档后独立商户价保留: 面馆/诊所+5%, 武器店原价
+		if absf(rumor_price_mult("noodle") - 1.05) > 0.001 \
+				or absf(rumor_price_mult("clinic") - 1.05) > 0.001 \
+				or rumor_price_mult("weapon") != 1.0 \
+				or rumor_price_mult("grocery") != 1.0:
+			fails.append("reload_shop_price noodle=%.3f clinic=%.3f weapon=%.3f grocery=%.3f" % [
+				rumor_price_mult("noodle"), rumor_price_mult("clinic"),
+				rumor_price_mult("weapon"), rumor_price_mult("grocery")])
 		# 读档后重复学习/重复打听不重复结算不重复记事件栏
-		var mult0 := rumor_price_mult()
+		var mult0 := rumor_price_mult("noodle")
 		if rumor_learn("npc:hong", eid, "heard", "诊所医生", 1):
 			fails.append("reload_relearn_not_deduped")
 		var known_events := 0
@@ -6705,10 +6765,13 @@ func rumor_audit() -> void:
 		for e in events:
 			if str(e.get("key", "")) == "rumor_known:" + eid:
 				known_events2 += 1
-		if known_events2 != known_events or rumor_price_mult() != mult0:
-			fails.append("reload_retalk_farmed events %d->%d mult %.3f->%.3f"
-				% [known_events, known_events2, mult0, rumor_price_mult()])
-		log.append("reload_ok mult=%.2f known_events=%d" % [mult0,
+		if known_events2 != known_events \
+				or rumor_price_mult("noodle") != mult0 \
+				or rumor_price_mult("weapon") != 1.0:
+			fails.append("reload_retalk_farmed events %d->%d mult %.3f->%.3f weapon=%.3f"
+				% [known_events, known_events2, mult0,
+				rumor_price_mult("noodle"), rumor_price_mult("weapon")])
+		log.append("reload_ok noodle_mult=%.2f weapon_mult=1.00 known_events=%d" % [mult0,
 			known_events])
 		# 过期: 听闻2游戏日先淡忘, 目击5游戏日后淡忘
 		var at_min := float((rumor_events.get(eid, {}) as Dictionary)
@@ -6720,6 +6783,11 @@ func rumor_audit() -> void:
 		_rumor_tick()
 		if rumor_knows("npc:hong", eid):
 			fails.append("heard_not_expired")
+		# 淡忘后该店传闻加价取消; 医生目击未过期诊所仍+5%
+		if rumor_price_mult("noodle") != 1.0 \
+				or absf(rumor_price_mult("clinic") - 1.05) > 0.001:
+			fails.append("expire_price_not_cancelled noodle=%.3f clinic=%.3f" % [
+				rumor_price_mult("noodle"), rumor_price_mult("clinic")])
 		if not rumor_knows("npc:doctor", eid):
 			fails.append("witnessed_expired_too_early")
 		advance_world_minutes(maxf(0.0,
@@ -6727,7 +6795,10 @@ func rumor_audit() -> void:
 		_rumor_tick()
 		if rumor_knows("npc:doctor", eid):
 			fails.append("witnessed_not_expired")
-		log.append("expire_ok heard2d witnessed5d")
+		if rumor_price_mult("clinic") != 1.0:
+			fails.append("witnessed_expire_price clinic=%.3f"
+				% rumor_price_mult("clinic"))
+		log.append("expire_ok heard2d_noodle_price_cancelled witnessed5d_clinic_cancelled")
 		print("RUMOR_TEST ", "PASS" if fails.is_empty() \
 			else "FAIL " + ",".join(fails), " | ", " | ".join(log))
 		get_tree().quit()
@@ -6748,9 +6819,11 @@ func rumor_audit() -> void:
 	close_crime_panel()
 	if not rumor_events.is_empty() or not rumor_mem.is_empty():
 		fails.append("unwitnessed_rumor_created events=%s" % str(rumor_events))
-	if crime_rep != 0 or rumor_price_mult() != 1.0:
-		fails.append("unwitnessed_settled rep=%d mult=%.2f" % [crime_rep,
-			rumor_price_mult()])
+	if crime_rep != 0 or rumor_price_mult("noodle") != 1.0 \
+			or rumor_price_mult("weapon") != 1.0:
+		fails.append("unwitnessed_settled rep=%d noodle=%.2f weapon=%.2f" % [
+			crime_rep, rumor_price_mult("noodle"),
+			rumor_price_mult("weapon")])
 	log.append("unwitnessed_no_rumor_ok")
 	# 2) 亲眼目击: 医生目击记传闻, 远处商户/守卫尚不知情
 	_crime_reset_scene()
@@ -6778,9 +6851,28 @@ func rumor_audit() -> void:
 	if rumor_knows("npc:hong", eid_theft) \
 			or rumor_knows("npc:guard", eid_theft):
 		fails.append("witness_leaked_to_far_npc")
-	if rumor_price_mult() != 1.0:
-		fails.append("witness_doctor_not_merchant_mult=%.2f"
-			% rumor_price_mult())
+	# P4-C2-FIX 医生目击只涨诊所本店; 面馆/武器店不知情保持原价
+	if absf(rumor_price_mult("clinic") - 1.05) > 0.001 \
+			or rumor_price_mult("noodle") != 1.0 \
+			or rumor_price_mult("weapon") != 1.0:
+		fails.append("witness_shop_price clinic=%.3f noodle=%.3f weapon=%.3f" % [
+			rumor_price_mult("clinic"), rumor_price_mult("noodle"),
+			rumor_price_mult("weapon")])
+	# 界面报价与实际扣款一致: 诊所绷带€20->€21, 武器店直刃仍€120
+	money = 100
+	var bandage_n0 := item_count("bandage")
+	open_shop("clinic")
+	var clinic_quote := int(shop_rows[0]["cost"]) if not shop_rows.is_empty() else -1
+	if clinic_quote != 21 or not shop_body.text.contains("本店买价+5%"):
+		fails.append("clinic_quote=%d body=%s" % [clinic_quote, shop_body.text])
+	shop_action(0)
+	if money != 100 - clinic_quote or item_count("bandage") != bandage_n0 + 1:
+		fails.append("clinic_deduction money=%d quote=%d bandage %d->%d" % [
+			money, clinic_quote, bandage_n0, item_count("bandage")])
+	close_shop()
+	var weapon_rows := build_shop_rows("weapon")
+	if weapon_rows.is_empty() or int(weapon_rows[0]["cost"]) != 120:
+		fails.append("weapon_quote_not_original=%s" % str(weapon_rows))
 	# 玩家交谈获知: 现有对话界面打听消息, 目击版本带确切归属
 	(hero_e["rig"] as Rig).position = Vector3(4.4, 0, -1.6)
 	open_dialogue("npc:doctor")
@@ -6816,10 +6908,15 @@ func rumor_audit() -> void:
 	if not heard_lines.contains("听诊所医生说的") \
 			or not heard_lines.contains("说法不一"):
 		fails.append("heard_text_not_vague=" + heard_lines)
-	if not rumor_settled.has(eid_theft) \
-			or absf(rumor_price_mult() - 1.05) > 0.001:
-		fails.append("merchant_settle mult=%.3f settled=%s" % [
-			rumor_price_mult(), str(rumor_settled.has(eid_theft))])
+	# 面馆老板听闻只涨面馆; 不知情武器店/杂货摊保持原价
+	if not rumor_settled.has(eid_theft + "|npc:hong") \
+			or absf(rumor_price_mult("noodle") - 1.05) > 0.001 \
+			or rumor_price_mult("weapon") != 1.0 \
+			or rumor_price_mult("grocery") != 1.0:
+		fails.append("merchant_settle noodle=%.3f weapon=%.3f grocery=%.3f settled=%s" % [
+			rumor_price_mult("noodle"), rumor_price_mult("weapon"),
+			rumor_price_mult("grocery"),
+			str(rumor_settled.has(eid_theft + "|npc:hong"))])
 	if rumor_knows("npc:guard", eid_theft):
 		fails.append("guard_knew_without_report")
 	# 同对冷却内再碰面不重复传不重复结算
@@ -6827,9 +6924,11 @@ func rumor_audit() -> void:
 	(hong["rig"] as Rig).position = (doctor["rig"] as Rig).position \
 		+ Vector3(1.5, 0, 0.5)
 	_rumor_tick()
-	if absf(rumor_price_mult() - 1.05) > 0.001:
-		fails.append("spread_farmed_mult=%.3f" % rumor_price_mult())
-	log.append("heard_spread_ok mult=1.05 hops=1")
+	if absf(rumor_price_mult("noodle") - 1.05) > 0.001 \
+			or rumor_price_mult("weapon") != 1.0:
+		fails.append("spread_farmed noodle=%.3f weapon=%.3f" % [
+			rumor_price_mult("noodle"), rumor_price_mult("weapon")])
+	log.append("heard_spread_ok noodle_mult=1.05 weapon_mult=1.00 hops=1")
 	# 4) 冲突+介入传闻: 目击者记, 头目延迟回报才知情
 	# 守卫/地头蛇回各自岗位, 避免与远处NPC堆叠碰面提前传开
 	(npc_by_key("npc:guard")["rig"] as Rig).position = Vector3(15.5, 0, 19.5)
@@ -6837,9 +6936,14 @@ func rumor_audit() -> void:
 	var wander0 := npc_by_key("sched:wander0")
 	(wander0["rig"] as Rig).position = CONFLICT_ARENA + Vector3(6.0, 0, 4.0)
 	(wander0["rig"] as Rig).visible = true
+	var wander2 := npc_by_key("sched:wander2")
+	(wander2["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	(wander2["rig"] as Rig).visible = true
 	conflict_phase = "fight"
 	conflict_events = 1
+	conflict_witness_keys = {}
 	var gang1 := conflict_unit_by_slot("gang1")
+	(gang1["rig"] as Rig).position = CONFLICT_ARENA + Vector3(2.0, 0, 0.0)
 	conflict_on_hero_hit(gang1) # 真实介入结算: 帮派-2 守卫+1
 	var eid_hit := ""
 	for eid2 in rumor_events.keys():
@@ -6850,10 +6954,17 @@ func rumor_audit() -> void:
 		fails.append("hero_hit_no_witness_memory eid=%s" % eid_hit)
 	if rumor_knows("npc:guard", eid_hit):
 		fails.append("hero_hit_guard_knew_instantly")
+	# 交战期间决策 tick 记录实际目击者; 结束后才路过的 wander2 不记
+	conflict_tick = 0.0
+	update_conflict(0.1)
+	if not conflict_witness_keys.has("sched:wander0"):
+		fails.append("conflict_witness_not_recorded_during_fight keys=%s"
+			% str(conflict_witness_keys.keys()))
 	var gang0 := conflict_unit_by_slot("gang0")
 	gang0["bleed"] = false
 	kill_entity(gang0, (gang0["rig"] as Rig).position
 		+ Vector3(0.5, 0, 0.5), hero_e, {"overkill": 999.0})
+	(wander2["rig"] as Rig).position = CONFLICT_ARENA + Vector3(3.0, 0, 3.0)
 	conflict_end("guard_win")
 	var eid_conflict := ""
 	for eid3 in rumor_events.keys():
@@ -6863,6 +6974,8 @@ func rumor_audit() -> void:
 	if eid_conflict == "" \
 			or not rumor_knows("sched:wander0", eid_conflict):
 		fails.append("conflict_no_witness_memory eid=%s" % eid_conflict)
+	if rumor_knows("sched:wander2", eid_conflict):
+		fails.append("conflict_late_passerby_became_witness")
 	var conflict_text := str((rumor_events.get(eid_conflict, {})
 		as Dictionary).get("witness_text", ""))
 	if not conflict_text.contains("死亡1") \
@@ -6883,7 +6996,7 @@ func rumor_audit() -> void:
 	_rumor_tick()
 	if not rumor_knows("npc:gang", eid_conflict):
 		fails.append("gang_report_not_delivered")
-	log.append("conflict_rumor_ok guard_report120 gang_report180")
+	log.append("conflict_rumor_ok near_witness_recorded late_passerby_not_witness guard_report120 gang_report180")
 	# 5) 不同阵营态度: 称呼/警告/交易优惠加价复用现有关系声望
 	conflict_guard_rel = 3
 	conflict_gang_rel = -3
@@ -6895,12 +7008,16 @@ func rumor_audit() -> void:
 			rumor_attitude_tag("npc:guard"),
 			rumor_attitude_tag("npc:gang"),
 			rumor_attitude_tag("npc:hong")])
-	# 声望好熟客-5% 与商户听闻+5% 叠加约原价
-	if absf(rumor_price_mult() - 0.95 * 1.05) > 0.001:
-		fails.append("discount_mult=%.3f" % rumor_price_mult())
+	# 公开熟客-5% 全店; 传闻+5%只叠加面馆本店, 武器店只享熟客价
+	if absf(rumor_price_mult("noodle") - 0.95 * 1.05) > 0.001 \
+			or absf(rumor_price_mult("weapon") - 0.95) > 0.001:
+		fails.append("discount noodle=%.3f weapon=%.3f" % [
+			rumor_price_mult("noodle"), rumor_price_mult("weapon")])
 	crime_rep = -3
-	if absf(rumor_price_mult() - 1.10) > 0.001:
-		fails.append("surcharge_cap_mult=%.3f" % rumor_price_mult())
+	if absf(rumor_price_mult("noodle") - 1.10) > 0.001 \
+			or absf(rumor_price_mult("weapon") - 1.10) > 0.001:
+		fails.append("surcharge_cap noodle=%.3f weapon=%.3f" % [
+			rumor_price_mult("noodle"), rumor_price_mult("weapon")])
 	var guard_n := npc_by_key("npc:guard")
 	(guard_n["rig"] as Rig).position = Vector3(15.5, 0, 19.5)
 	(guard_n["rig"] as Rig).visible = true
@@ -6920,6 +7037,33 @@ func rumor_audit() -> void:
 	if rumor_warning_check() != "gang_warn":
 		fails.append("gang_no_warning_bad_rel")
 	log.append("attitude_ok discount_surcharge_warn")
+	# P4-C2-FIX 42米外攻击: 固定冲突点旁的人不误记, 被击实体近处才目击
+	reset_conflict()
+	var far_gang := conflict_unit_by_slot("gang1")
+	(far_gang["rig"] as Rig).position = CONFLICT_ARENA + Vector3(-42.0, 0, 0.0)
+	var arena_npc := npc_by_key("sched:wander2")
+	(arena_npc["rig"] as Rig).position = CONFLICT_ARENA + Vector3(3.0, 0, 3.0)
+	(arena_npc["rig"] as Rig).visible = true
+	var near_npc := npc_by_key("sched:wander4")
+	(near_npc["rig"] as Rig).position = (far_gang["rig"] as Rig).position \
+		+ Vector3(4.0, 0, 0.0)
+	(near_npc["rig"] as Rig).visible = true
+	var far_dist := (far_gang["rig"] as Rig).position.distance_to(CONFLICT_ARENA)
+	conflict_on_hero_hit(far_gang)
+	var eid_far_hit := ""
+	for eid4 in rumor_events.keys():
+		if str((rumor_events[eid4] as Dictionary).get("kind", "")) \
+				== "hero_hit":
+			eid_far_hit = eid4 # 最新一条 (seq 递增, 字典序后者覆盖)
+	if absf(far_dist - 42.0) > 0.01 or eid_far_hit == "" \
+			or rumor_knows("sched:wander2", eid_far_hit) \
+			or not rumor_knows("sched:wander4", eid_far_hit):
+		fails.append("far_hit_witness dist=%.1f eid=%s arena_knows=%s near_knows=%s" % [
+			far_dist, eid_far_hit,
+			str(rumor_knows("sched:wander2", eid_far_hit)),
+			str(rumor_knows("sched:wander4", eid_far_hit))])
+	log.append("far_hit_42m_ok arena_npc_not_witness near_npc_witness")
+	reset_conflict()
 	# 6) 存档往返: 销毁场景重载后记忆/传播进度/结算保留 (第二阶段验)
 	conflict_guard_rel = 1
 	conflict_gang_rel = -2
@@ -7036,8 +7180,8 @@ func build_shop_rows(id: String) -> Array:
 		var def := item_def(item_id)
 		var owned: bool = is_unique_item(item_id) and owns_item(item_id)
 		var buy_cost := int(def["value"])
-		# P4-B 声望差/通缉+10%; P4-C2 熟客-5%/商户听闻偷窃+5%(上限+10%)
-		buy_cost = int(ceil(float(buy_cost) * rumor_price_mult()))
+		# P4-B 公开声望/通缉照旧; P4-C2-FIX 传闻+5%只按本店店主记忆
+		buy_cost = int(ceil(float(buy_cost) * rumor_price_mult(id)))
 		rows.append({"kind": "buy", "item": item_id,
 			"cost": buy_cost, "disabled": owned,
 			"label": "买 %s%s [%s] €%d · %.1fkg%s" % [def["name"],
@@ -7100,7 +7244,7 @@ func open_shop(id: String) -> void:
 		bag_weight(), carry_cap(),
 		int(hero_e["hp"]), int(hero_e["maxhp"]),
 		" · 出血中" if hero_e["bleed"] else "",
-		rumor_price_note()]
+		rumor_price_note(id)]
 	shop_rows = build_shop_rows(id) if id != "metro" else []
 	for ch in shop_list_box.get_children():
 		ch.queue_free()
