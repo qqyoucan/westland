@@ -1036,3 +1036,31 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   export/shots-p5-1/（follow/team/combat/rescue/dialogue
   打码）。未托管、未推仓库；真机帧率/触屏/出声未测；
   仍 26 招子集非 48 全量。
+
+# 夜市断刃 P5-1-FIX（仅修三项，未托管）
+
+- 1) 补推 scripts/dialogue_manager.gd：仓库 a303256 该文件仍为
+  旧版（238 节点，bar_recruit 被排除、sang_ 与招募 action
+  未开放）；本轮含 dialogue_manager.gd/main.gd/README 一并
+  推文本，干净 clone 实测 243 节点、真实对话招募成功、
+  teamtest 无 maxhp 错误（结果见下）。
+- 2) 待命锚点跨存档：companion 存档新增 stay_x/stay_z；
+  旧档无锚点以队友存档位置为准，不回 (0,0)。验收队友在
+  (12,-16) 待命存档销毁场景重载，锚点与位置均为 (12,-16)，
+  10 秒后仍在原地；旧档模拟（删锚点字段）锚点=(12,-16)。
+- 3) 救治复用主角包扎节奏：3.2 秒读条（pose/进度环/音效
+  同主角包扎），移动/受击/交战经 interrupt_bandage 打断，
+  打断不扣绷带、队友仍倒地出血；读条完成才扣绷带 1、
+  止血、生命恢复至至少 18%（35）/+35、伤势 -18。禁止
+  按一下瞬间回血。验收：1 秒未完成不救起不扣绷带、受击
+  打断、移动打断、2 秒仍未完成、3.2 秒完成救起 hp=35。
+- 验收：--teamtest PASS（solo connected=243、拒绝、试用、
+  跟随、共同战斗、撤离、待命/跟随、救治打断+完成、正式
+  €45 只扣一次、待命读档、旧档锚点、离队重载重加入不
+  收费、死亡重载不复活）；剧情回归 dialogue（connected=
+  243）/quest/p34a/p34b/p34c/battle/font PASS。
+- 包 export/hosting-p5-1-fix/：PCK 22433196 字节 SHA256
+  2f835cad…639f，分片 base64 [7477732x4] 每片 4 的倍数+
+  数组初始化包装，Node 模拟 loader 逐片 atob 解码逐字节
+  一致，本地 HTTP 200。未托管；真机帧率/触屏/出声未测；
+  仍 26 招子集非 48 全量。暂不做其他队友和装备系统。

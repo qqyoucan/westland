@@ -6061,6 +6061,40 @@ func team_audit() -> void:
 			ProjectSettings.globalize_path(TEAM_RELOAD_MARKER))
 		fails = exp.get("fails", [])
 		log = exp.get("log", [])
+		if str(exp.get("stage", "")) == "stay":
+			# P5-1-FIX 待命锚点 (12,-16) 跨存档, 10秒不擅自走开
+			if comp_order != "stay":
+				fails.append("reload_stay_order=%s" % comp_order)
+			if comp_stay_pos.distance_to(Vector3(12, 0, -16)) > 0.05:
+				fails.append("reload_stay_anchor=%s" % str(comp_stay_pos))
+			var cp0: Vector3 = (comp_e["rig"] as Rig).position
+			if cp0.distance_to(Vector3(12, 0, -16)) > 0.05:
+				fails.append("reload_stay_pos=%s" % str(cp0))
+			(hero_e["rig"] as Rig).position = Vector3(0, 0, 5)
+			_team_sim(10.0)
+			var cp1: Vector3 = (comp_e["rig"] as Rig).position
+			if cp1.distance_to(Vector3(12, 0, -16)) > 1.0:
+				fails.append("reload_stay_wandered pos=%s" % str(cp1))
+			log.append("reload_stay_ok anchor=%s pos10s=%s" % [str(comp_stay_pos), str(cp1)])
+			# 旧档兼容: 无锚点字段以队友存档位置为准
+			var old_d := comp_save()
+			old_d.erase("stay_x"); old_d.erase("stay_z")
+			comp_stay_pos = Vector3.ZERO
+			comp_load(old_d)
+			if comp_stay_pos.distance_to(cp1) > 0.05:
+				fails.append("old_save_stay_anchor=%s exp=%s" % [str(comp_stay_pos), str(cp1)])
+			log.append("old_save_stay_ok anchor=%s" % str(comp_stay_pos))
+			comp_set_order("follow")
+			comp_leave()
+			if comp_status != "left" or not (comp_npc["rig"] as Rig).visible:
+				fails.append("leave status=%s" % comp_status)
+			save_game()
+			var mfs := FileAccess.open(TEAM_RELOAD_MARKER, FileAccess.WRITE)
+			mfs.store_string(JSON.stringify({"stage": "left", "fails": fails,
+				"log": log, "money": money}))
+			mfs.close()
+			get_tree().reload_current_scene()
+			return
 		if str(exp.get("stage", "")) == "left":
 			if comp_status != "left" or comp_mode != "formal":
 				fails.append("reload_left status=%s mode=%s" % [comp_status, comp_mode])
@@ -6288,13 +6322,47 @@ func team_audit() -> void:
 	if band0 <= 0:
 		add_item("bandage", 1)
 		band0 = item_count("bandage")
+	# P5-1-FIX 救治读条: 1秒未完成不救起不扣绷带; 受击打断; 移动打断;
+	# 完整读条(3.2s)后才止血救起扣绷带
+	var comp_hp_down := float(comp_e["hp"])
 	cmd_rescue_companion()
+	_team_sim(1.0)
+	if not bool(comp_e.get("dead", false)) or item_count("bandage") != band0 \
+			or float(comp_e["hp"]) > comp_hp_down + 0.01 \
+			or hero_e["state"] != "bandage":
+		fails.append("rescue_instant dead=%s band=%d hp=%.0f state=%s" % [
+			str(comp_e.get("dead", false)), item_count("bandage"),
+			float(comp_e["hp"]), str(hero_e["state"])])
+	hurt(hero_e, 5.0, (comp_e["rig"] as Rig).position, 0.48, {}, {"name": "验收"})
+	if hero_e["state"] == "bandage" or item_count("bandage") != band0 \
+			or not bool(comp_e.get("dead", false)):
+		fails.append("rescue_hit_interrupt state=%s band=%d" % [
+			str(hero_e["state"]), item_count("bandage")])
+	log.append("rescue_hit_interrupt_ok band=%d still_down" % item_count("bandage"))
+	(hero_e["rig"] as Rig).position = (comp_e["rig"] as Rig).position + Vector3(0.9, 0, 0)
+	hero_e["state"] = "idle"; hero_e["act"] = {}
+	cmd_rescue_companion()
+	_team_sim(0.5)
+	cmd_move((hero_e["rig"] as Rig).position + Vector3(2.0, 0, 0))
+	if hero_e["state"] == "bandage" or item_count("bandage") != band0 \
+			or not bool(comp_e.get("dead", false)):
+		fails.append("rescue_move_interrupt state=%s band=%d" % [
+			str(hero_e["state"]), item_count("bandage")])
+	log.append("rescue_move_interrupt_ok band=%d still_down" % item_count("bandage"))
+	_team_sim(3.0)
+	(hero_e["rig"] as Rig).position = (comp_e["rig"] as Rig).position + Vector3(0.9, 0, 0)
+	hero_e["state"] = "idle"; hero_e["act"] = {}; hero_e["has_dest"] = false
+	cmd_rescue_companion()
+	_team_sim(2.0)
+	if not bool(comp_e.get("dead", false)):
+		fails.append("rescue_too_fast_2s")
+	_team_sim(1.6)
 	if bool(comp_e.get("dead", false)) or bool(comp_e.get("bleed", false)) \
 			or item_count("bandage") != band0 - 1:
 		fails.append("rescue dead=%s bleed=%s band=%d->%d" % [
 			str(comp_e.get("dead", false)), str(comp_e.get("bleed", false)),
 			band0, item_count("bandage")])
-	log.append("rescue_ok hp=%.0f band=%d" % [float(comp_e["hp"]), item_count("bandage")])
+	log.append("rescue_ok hp=%.0f band=%d dur=3.2" % [float(comp_e["hp"]), item_count("bandage")])
 	# ---- 正式招募 €45 只扣一次 ----
 	money = 100
 	dlg.start("sang_hub", "npc:sang")
@@ -6313,13 +6381,14 @@ func team_audit() -> void:
 	if "YH" not in tt or "桑榆" not in tt or "双爪刃" not in tt:
 		fails.append("team_text_both")
 	log.append("formal_ok money=55 team_text_both")
-	# ---- 离队 -> 存档重载 (第二阶段) ----
-	comp_leave()
-	if comp_status != "left" or not (comp_npc["rig"] as Rig).visible:
-		fails.append("leave status=%s" % comp_status)
+	# ---- 待命 (12,-16) -> 存档重载验锚点 (第二阶段, 后续离队/死亡) ----
+	(comp_e["rig"] as Rig).position = Vector3(12, 0, -16)
+	comp_set_order("stay")
+	if comp_stay_pos.distance_to(Vector3(12, 0, -16)) > 0.05:
+		fails.append("stay_anchor_set=%s" % str(comp_stay_pos))
 	save_game()
 	var mf3 := FileAccess.open(TEAM_RELOAD_MARKER, FileAccess.WRITE)
-	mf3.store_string(JSON.stringify({"stage": "left", "fails": fails,
+	mf3.store_string(JSON.stringify({"stage": "stay", "fails": fails,
 		"log": log, "money": money}))
 	mf3.close()
 	get_tree().reload_current_scene()
@@ -8650,11 +8719,42 @@ func cmd_rescue_companion() -> void:
 		comp_rescue_now()
 
 func comp_rescue_now() -> void:
+	# P5-1-FIX 复用主角包扎节奏: 3.2秒读条, 移动/受击/交战打断
+	# (interrupt_bandage), 打断不扣绷带; 完成才止血救起, 禁瞬间回血
 	if not comp_active() or not bool(comp_e.get("dead", false)) \
 			or str(comp_e.get("down_state", "")) == "dead":
 		return
+	if hero_e["state"] == "bandage":
+		return # 已在包扎/救治中
 	if item_count("bandage") <= 0:
 		log_msg("没有绷带，救不了桑榆")
+		return
+	var cp: Vector3 = (comp_e["rig"] as Rig).position
+	face_toward(hero_e, cp, 1.0, 10.0)
+	hero_e["state"] = "bandage"
+	hero_e["act"] = {"type": "bandage", "t": 0.0, "dur": 3.2,
+		"sfx_t": 0.0, "rescue_comp": true}
+	hero_e["target"] = null
+	hero_e["manual_target"] = null
+	hero_e["loot_target"] = null
+	hero_e["has_dest"] = false
+	hero_e["vel"] = Vector3.ZERO
+	set_hero_weapon_visible(true)
+	play_sfx("gear_leather", -13.0, 0.95, (hero_e["rig"] as Rig).position + Vector3(0, 0.7, 0))
+	spawn_float(hero_e, "救治桑榆", Color(0.75, 1.0, 0.88))
+	log_msg("蹲下包扎救治桑榆中…移动/受击会打断（打断不扣绷带）")
+	refresh_hud()
+
+func comp_rescue_finish() -> void:
+	# 包扎读条完成才结算: 耗绷带1, 止血, 生命至少18%/+35, 伤势-18
+	if not comp_active() or not bool(comp_e.get("dead", false)) \
+			or str(comp_e.get("down_state", "")) == "dead":
+		log_msg("救治中止：桑榆状态已变化（绷带未消耗）")
+		comp_rescue_pending = false
+		return
+	if item_count("bandage") <= 0:
+		log_msg("没有绷带，救不了桑榆（绷带未消耗）")
+		comp_rescue_pending = false
 		return
 	consume_item("bandage", 1)
 	var e := comp_e
@@ -8686,6 +8786,7 @@ func comp_rescue_now() -> void:
 func comp_save() -> Dictionary:
 	var d := {"status": comp_status, "mode": comp_mode,
 		"order": comp_order, "skill": comp_skill,
+		"stay_x": comp_stay_pos.x, "stay_z": comp_stay_pos.z,
 		"wounds": comp_wounds.duplicate(true)}
 	if not comp_e.is_empty() and not bool(comp_e.get("freed", false)):
 		var ep: Vector3 = (comp_e["rig"] as Rig).position
@@ -8710,6 +8811,11 @@ func comp_load(d: Dictionary) -> void:
 	comp_status = str(d.get("status", "none"))
 	comp_mode = str(d.get("mode", ""))
 	comp_order = str(d.get("order", "follow"))
+	# P5-1-FIX 待命锚点跨存档; 旧档无锚点以队友存档位置为准 (不回 0,0)
+	if d.has("stay_x") and d.has("stay_z"):
+		comp_stay_pos = Vector3(float(d["stay_x"]), 0, float(d["stay_z"]))
+	elif d.has("x") and d.has("z"):
+		comp_stay_pos = Vector3(float(d["x"]), 0, float(d["z"]))
 	comp_skill = clampf(float(d.get("skill", 18.0)), 0.0, 100.0)
 	for k in comp_wounds.keys():
 		comp_wounds[k] = clampf(float((d.get("wounds", {}) as Dictionary) \
@@ -11490,6 +11596,7 @@ func set_hero_weapon_visible(v: bool) -> void:
 ## 绷带只在包扎完成时扣(打断不扣), 打断后可立刻重新包扎。
 func interrupt_bandage(reason: String) -> void:
 	if hero_e["state"] == "bandage":
+		var was_rescue: bool = bool(hero_e["act"].get("rescue_comp", false))
 		hero_e["state"] = "idle"
 		hero_e["act"] = {}
 		hero_e["target"] = null
@@ -11498,7 +11605,11 @@ func interrupt_bandage(reason: String) -> void:
 		if bandage_ring:
 			bandage_ring.visible = false
 			bandage_lab.visible = false
-		log_msg("包扎被%s打断（绷带未消耗，可重新包扎）" % reason)
+		if was_rescue:
+			comp_rescue_pending = false
+			log_msg("救治被%s打断（绷带未消耗，桑榆仍倒地，可重新救治）" % reason)
+		else:
+			log_msg("包扎被%s打断（绷带未消耗，可重新包扎）" % reason)
 		spawn_float(hero_e, "包扎打断", Color(1.0, 0.75, 0.4))
 		refresh_hud()
 
@@ -13938,7 +14049,12 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				if float(act["sfx_t"]) <= 0.0:
 					act["sfx_t"] = 0.85
 					play_sfx("gear_leather", -17.0, 0.92, rig.position + Vector3(0, 0.5, 0)) # 布料缠绕近似
-				if t >= dur:
+				if t >= dur and bool(act.get("rescue_comp", false)):
+					# P5-1-FIX 救治完成: 只救队友, 主角不回血不止血
+					e["state"] = "idle"
+					set_hero_weapon_visible(true)
+					comp_rescue_finish()
+				elif t >= dur:
 					consume_item("bandage") # P2-4 完成才扣背包绷带1
 					heal_wounds(18.0)
 					e["bleed"] = false
@@ -16108,6 +16224,7 @@ func reset_save() -> void:
 	comp_status = "none"
 	comp_mode = ""
 	comp_order = "follow"
+	comp_stay_pos = Vector3.ZERO
 	comp_skill = 18.0
 	comp_wounds = {"head": 0.0, "torso": 0.0, "arm": 0.0, "leg": 0.0}
 	comp_rescue_pending = false

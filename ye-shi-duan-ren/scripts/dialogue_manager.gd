@@ -18,20 +18,23 @@ const FILES := ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
 # (172->204)。
 # P3-4C 第一章结算: gang/guard 结算前置 (4) + assembly_ (18) +
 # end_ (6) + after_ (6) = 34新节点 (204->238), 原文结局不改写。
-# 未接: 护送 escort_ (10)/招募 (3)/salvage/start_gate/sang_/zhong_/
-# street_/night_ 等依赖未实现系统节点 (选项禁用不泄露不模拟)。
+# P5-1 首位队友: bar_recruit + sang_ (4) 接入 (试用/正式€45/拒绝),
+# 共 +5 节点 (238->243)。未接: 护送 escort_ (10)/第二位招募
+# zhong_/musician_recruit/salvage/start_gate/street_/night_ 等
+# 依赖未实现系统节点 (选项禁用不泄露不模拟)。
 const CONNECTED_PREFIXES := ["clinic_", "market_", "stall_", "pawn_", "repair_",
 	"weapon_", "hotel_", "bar_", "ling_", "musician_", "alley_", "defeat_",
 	"cart_", "qin_", "gang_", "ruin_", "wansheng_",
-	"warehouse_", "guard_", "assembly_", "end_", "after_"]
+	"warehouse_", "guard_", "assembly_", "end_", "after_", "sang_"]
 # 已接入的战斗模板 (其余 encounter 选项仍禁用未开放, 不伪造结果)
 const CONNECTED_ENCOUNTERS := ["alley_brawl", "cart_thugs",
 	"ruin_scavengers", "ruin_cleanup", "warehouse_guards",
 	"assembly_intruders"]
 # P3-4C 结算动作 (一次性, host 记录结算状态/事件/目标清理)
 const CONNECTED_ACTIONS := ["resolve_joint", "resolve_gang",
-	"resolve_guard", "resolve_sale", "resolve_burn", "resolve_delay"]
-const CONNECTED_EXCLUDE := ["bar_recruit", "musician_recruit", "musician_join",
+	"resolve_guard", "resolve_sale", "resolve_burn", "resolve_delay",
+	"recruit_sang_trial", "recruit_sang"]
+const CONNECTED_EXCLUDE := ["musician_recruit", "musician_join",
 	"escort_brief", "salvage_brief"]
 # 节点归属 NPC trigger (跨地点判定: 目标归属 != 当前会话 NPC 即跨地点)
 const OWNER_RULES := [
@@ -55,6 +58,7 @@ const OWNER_RULES := [
 	["after_guard", "npc:hotel"], ["after_sale", "npc:pawn"],
 	["after_burn", "npc:bar"], ["after_delay", "region:assembly"],
 	["assembly_", "region:assembly"], # end_ 无归属: 在触发结算的会话内收束
+	["sang_", "npc:sang"], ["bar_recruit", "npc:bar"],
 	["bar_", "npc:bar"]]
 # 可重复执行的白名单动作 (交易/治疗/饮食类, README: 显式可重做)
 const REPEATABLE_ACTIONS := ["clinic_heal", "clinic_credit", "pay_clinic_debt",
