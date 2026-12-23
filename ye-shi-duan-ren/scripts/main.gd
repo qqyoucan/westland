@@ -3779,6 +3779,1078 @@ func loot_take_all() -> void:
 	_loot_after_take(e)
 	check_quests()
 
+
+# ---------- P4-B 犯罪/目击/治安 (第一阶段小闭环) ----------
+# 现有货箱少量带归属容器: 废墟无主=「搜刮」, 商户财产=「偷窃」,
+# 拾取前标签+面板标题明确; 物品进背包负重, 容器剩余持久化。
+# 犯罪只有被场内 NPC 实际目击(距离<=12m + 朝向 + 建筑遮挡视线)
+# 才引发治安: 目击者叫喊并沿路向现有守卫报告, 守卫沿路接近警告,
+# 归还/罚金配合结案, 拒绝/离开才追捕(现有战斗/寻路), 不全城攻击。
+# 自卫与搜刮敌对者不走犯罪路径, 不误触。治安/罚金/声望持久化,
+# 进出店铺/睡觉/读档不消除未解决事件, 不锁剧情与医疗。
+const CRIME_WITNESS_R := 12.0 # 目击距离上限(m)
+const CRIME_GUARD_HEAR_R := 14.0 # 目击者距守卫此内叫喊即接报, 否则跑去报告
+const CRIME_ESCAPE_R := 26.0 # 追捕脱离距离(m), 持续6秒脱离
+var crime_test := false
+var containers: Array = [] # {id,name,owner,owned,pos,money,items,label}
+var container_open_id := ""
+var pending_container := ""
+var crime_panel: PanelContainer
+var crime_title: Label
+var crime_body: Label
+var crime_list_box: VBoxContainer
+var crime_close_btn: Button
+var crime_btns: Array = []
+var crime_panel_mode := "" # container / warn / fine
+var crime_rep := 0 # 街区声望 -10..10, 影响罚金倍率与商铺买价
+var crime_fine_due := 0 # 未缴罚金(配合但钱不足时记账, 找守卫缴清)
+var crime_offenses := 0
+var crime_resolved := 0
+var crime_incident := {} # {state,witness,guard_trigger,owner,container_id,stolen_money,stolen_items,value,fine}
+var crime_escape_t := 0.0
+var crime_approach_t := 0.0
+var crime_wanted_cd := 0.0
+
+func init_containers() -> void:
+	for old_c in containers: # 重置时清旧标签, 不叠字
+		var old_lab: Variant = old_c.get("label", null)
+		if old_lab != null and is_instance_valid(old_lab):
+			(old_lab as Label3D).queue_free()
+	containers = [
+		{"id": "ruin_west", "name": "废墟货箱", "owner": "", "owned": false,
+			"pos": Vector3(-30.2, 0, 24.9), "money": 26,
+			"items": {"part": 2, "food_cake": 1}},
+		{"id": "ruin_south", "name": "废墟货箱", "owner": "", "owned": false,
+			"pos": Vector3(-18.2, 0, 12.9), "money": 0,
+			"items": {"bandage": 1, "part": 1}},
+		{"id": "clinic_crate", "name": "夜诊所货箱", "owner": "夜诊所", "owned": true,
+			"pos": Vector3(4.3, 0, -4.2), "money": 0,
+			"items": {"bandage": 2}},
+		{"id": "noodle_crate", "name": "面馆货箱", "owner": "面馆", "owned": true,
+			"pos": Vector3(-4.9, 0, -3.6), "money": 18,
+			"items": {"food_noodle": 2}},
+		{"id": "supply_crate", "name": "补给摊货箱", "owner": "补给摊", "owned": true,
+			"pos": Vector3(-7.6, 0, 1.9), "money": 0,
+			"items": {"part": 3, "food_cake": 1}},
+		{"id": "warehouse_crate", "name": "仓库货箱", "owner": "仓库", "owned": true,
+			"pos": Vector3(25.6, 0, -13.6), "money": 42,
+			"items": {"part": 2, "bandage": 1}},
+	]
+	for c in containers:
+		var lab := label3d(self, "", (c["pos"] as Vector3) + Vector3(0, 1.55, 0),
+			0.30, Color(1, 1, 1), 0.0, true, 8)
+		lab.no_depth_test = true
+		c["label"] = lab
+		refresh_container_label(c)
+
+func container_by_id(id: String) -> Dictionary:
+	for c in containers:
+		if str(c["id"]) == id:
+			return c
+	return {}
+
+func container_empty(c: Dictionary) -> bool:
+	if int(c.get("money", 0)) > 0:
+		return false
+	for id in (c.get("items", {}) as Dictionary).keys():
+		if int(c["items"][id]) > 0:
+			return false
+	return true
+
+func refresh_container_label(c: Dictionary) -> void:
+	var lab: Label3D = c.get("label", null)
+	if lab == null:
+		return
+	if container_empty(c):
+		lab.text = "%s（已空）" % c["name"]
+		lab.modulate = Color(0.55, 0.60, 0.64)
+	elif bool(c["owned"]):
+		lab.text = "偷窃 · %s" % c["name"]
+		lab.modulate = Color(1.0, 0.45, 0.38)
+	else:
+		lab.text = "搜刮 · %s" % c["name"]
+		lab.modulate = Color(0.98, 0.85, 0.50)
+
+func build_crime_panel(root: Control) -> void:
+	crime_panel = PanelContainer.new()
+	crime_panel.anchor_left = 0.5; crime_panel.anchor_right = 0.5
+	crime_panel.anchor_top = 0.5; crime_panel.anchor_bottom = 0.5
+	crime_panel.position = Vector2(-310, -300)
+	crime_panel.size = Vector2(620, 600)
+	crime_panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.05, 0.08, 0.96)
+	sb.border_color = Color(1.0, 0.45, 0.38, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(20)
+	crime_panel.add_theme_stylebox_override("panel", sb)
+	root.add_child(crime_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	crime_panel.add_child(vb)
+	crime_title = Label.new()
+	crime_title.add_theme_font_override("font", font)
+	crime_title.add_theme_font_size_override("font_size", 30)
+	crime_title.add_theme_color_override("font_color", Color(1.0, 0.62, 0.50))
+	vb.add_child(crime_title)
+	crime_body = Label.new()
+	crime_body.add_theme_font_override("font", font)
+	crime_body.add_theme_font_size_override("font_size", 17)
+	crime_body.add_theme_color_override("font_color", Color(0.90, 0.92, 0.94))
+	crime_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(crime_body)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(576, 392)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(scroll)
+	crime_list_box = VBoxContainer.new()
+	crime_list_box.add_theme_constant_override("separation", 7)
+	crime_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(crime_list_box)
+	_register_touch_scroll(scroll)
+	crime_close_btn = Button.new()
+	crime_close_btn.text = "离开"
+	crime_close_btn.custom_minimum_size = Vector2(576, 48)
+	crime_close_btn.add_theme_font_override("font", font)
+	crime_close_btn.add_theme_font_size_override("font_size", 20)
+	crime_close_btn.focus_mode = Control.FOCUS_NONE
+	crime_close_btn.pressed.connect(func() -> void: crime_panel_close_pressed())
+	vb.add_child(crime_close_btn)
+
+func _crime_btn(text: String, cb: Callable, disabled := false) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(556, 46)
+	b.add_theme_font_override("font", font)
+	b.add_theme_font_size_override("font_size", 18)
+	b.focus_mode = Control.FOCUS_NONE
+	b.disabled = disabled
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = Color(0.10, 0.10, 0.13, 0.95)
+	bs.border_color = Color(1.0, 0.50, 0.42, 0.40)
+	bs.set_border_width_all(1)
+	bs.set_corner_radius_all(8)
+	b.add_theme_stylebox_override("normal", bs)
+	b.add_theme_stylebox_override("hover", bs)
+	b.add_theme_stylebox_override("pressed", bs)
+	b.add_theme_stylebox_override("disabled", bs)
+	b.add_theme_color_override("font_color", Color(0.97, 0.94, 0.88))
+	b.add_theme_color_override("font_disabled_color", Color(0.45, 0.50, 0.54))
+	b.pressed.connect(cb)
+	crime_list_box.add_child(b)
+	crime_btns.append(b)
+	return b
+
+func open_container(c: Dictionary) -> void:
+	if c.is_empty():
+		return
+	container_open_id = str(c["id"])
+	pending_container = ""
+	crime_panel_mode = "container"
+	hero_e["state"] = "idle"
+	rebuild_container_panel()
+	crime_panel.visible = true
+	unlock_audio()
+	play_sfx("gear_leather", -11.0, 1.0, (c["pos"] as Vector3) + Vector3(0, 0.6, 0))
+	refresh_hud()
+
+func rebuild_container_panel() -> void:
+	var c := container_by_id(container_open_id)
+	if c.is_empty() or crime_panel == null:
+		return
+	var owned: bool = bool(c["owned"])
+	crime_title.text = "%s · %s" % ["偷窃" if owned else "搜刮", c["name"]]
+	crime_body.text = "%s\n欧元 €%d · 负重 %.1f/%.0fkg%s" % [
+		"这是%s的财产。拿走是偷窃，被人看见会引来守卫。" % c["owner"] if owned
+		else "无主物品，拿走不犯法。",
+		money, bag_weight(), carry_cap(),
+		" · 超重减速" if bag_weight() > carry_cap() else ""]
+	for ch in crime_list_box.get_children():
+		ch.queue_free()
+	crime_btns = []
+	var verb := "偷走" if owned else "取走"
+	var any_row := false
+	if int(c.get("money", 0)) > 0:
+		any_row = true
+		_crime_btn("%s 欧元 €%d" % [verb, int(c["money"])],
+			func() -> void: container_take("money", ""))
+	var ids: Array = (c.get("items", {}) as Dictionary).keys()
+	ids.sort()
+	for id in ids:
+		var n := int(c["items"][id])
+		if n <= 0 or not ITEM_DEFS.has(str(id)):
+			continue
+		any_row = true
+		var def := item_def(str(id))
+		var item_id := str(id)
+		_crime_btn("%s %s ×%d [%s] 价值€%d · %.1fkg" % [verb, def["name"], n,
+			ITEM_QUALITY_NAMES[int(def["quality"])], int(def["value"]) * n,
+			float(def["weight"]) * n],
+			func() -> void: container_take("item", item_id))
+	if not any_row:
+		var lab := Label.new()
+		lab.text = "（货箱已空）"
+		lab.add_theme_font_override("font", font)
+		lab.add_theme_font_size_override("font_size", 18)
+		lab.add_theme_color_override("font_color", Color(0.62, 0.70, 0.76))
+		crime_list_box.add_child(lab)
+	else:
+		_crime_btn("全部%s" % verb, func() -> void: container_take_all())
+	crime_close_btn.text = "离开"
+
+func container_take(kind: String, item_id: String) -> void:
+	var c := container_by_id(container_open_id)
+	if c.is_empty():
+		close_crime_panel()
+		return
+	var gain_money := 0
+	var taken := {}
+	if kind == "money":
+		gain_money = int(c.get("money", 0))
+		if gain_money <= 0:
+			return
+		c["money"] = 0
+		add_money(gain_money)
+	else:
+		var items: Dictionary = c.get("items", {})
+		var n := int(items.get(item_id, 0))
+		if n <= 0 or not ITEM_DEFS.has(item_id):
+			return
+		items.erase(item_id)
+		c["items"] = items
+		add_item(item_id, n)
+		taken[item_id] = n
+	_after_container_take(c, gain_money, taken)
+
+func container_take_all() -> void:
+	var c := container_by_id(container_open_id)
+	if c.is_empty():
+		close_crime_panel()
+		return
+	var gain_money := int(c.get("money", 0))
+	c["money"] = 0
+	if gain_money > 0:
+		add_money(gain_money)
+	var taken := {}
+	var items: Dictionary = (c.get("items", {}) as Dictionary).duplicate()
+	for id in items.keys():
+		var n := int(items[id])
+		if n <= 0 or not ITEM_DEFS.has(str(id)):
+			continue
+		add_item(str(id), n)
+		taken[str(id)] = n
+		items.erase(id)
+	c["items"] = items
+	if gain_money <= 0 and taken.is_empty():
+		return
+	_after_container_take(c, gain_money, taken)
+
+func _after_container_take(c: Dictionary, gain_money: int, taken: Dictionary) -> void:
+	refresh_container_label(c)
+	save_dirty = true
+	var names: Array = []
+	if gain_money > 0:
+		names.append("欧元€%d" % gain_money)
+	for id in taken.keys():
+		names.append("%s×%d" % [item_def(str(id))["name"], int(taken[id])])
+	var owned: bool = bool(c["owned"])
+	log_msg("%s%s：%s（负重 %.1fkg）" % ["偷窃" if owned else "搜刮",
+		c["name"], "、".join(names), bag_weight()])
+	spawn_float(hero_e, "偷窃" if owned else "搜刮",
+		Color(1.0, 0.50, 0.42) if owned else Color(0.98, 0.85, 0.50))
+	play_sfx("gear_leather", -11.0, 1.0)
+	if owned:
+		var value := gain_money
+		for id in taken.keys():
+			value += int(item_def(str(id))["value"]) * int(taken[id])
+		register_theft(c, gain_money, taken, value)
+	rebuild_container_panel()
+	refresh_hud()
+
+func close_crime_panel() -> void:
+	container_open_id = ""
+	crime_panel_mode = ""
+	if crime_panel:
+		crime_panel.visible = false
+
+func crime_panel_close_pressed() -> void:
+	if crime_panel_mode == "warn":
+		crime_refuse() # 警告面板离开=拒绝配合, 守卫追捕
+	else:
+		close_crime_panel()
+
+# ---- NPC 名字/标识 (目击事件栏写明谁发现) ----
+func npc_display_name(n: Dictionary) -> String:
+	var trig := str(n.get("dlg_trigger", ""))
+	var by_trig := {"npc:doctor": "诊所医生", "npc:guard": "守卫队长",
+		"npc:warehouse_guard": "仓库值守人", "npc:drinks": "饮料摊主",
+		"npc:grocery": "杂货摊主", "npc:ling": "酒吧歌手",
+		"npc:musician": "电子琴手", "npc:bbq": "串烧摊主",
+		"npc:repair": "修理摊主", "npc:hong": "面馆老板",
+		"npc:supply": "补给摊主", "npc:liquor": "酒水摊主",
+		"npc:qin": "老秦", "npc:liao": "拾荒者", "npc:wansheng": "失踪者",
+		"npc:gang": "西街口地头蛇"}
+	if by_trig.has(trig):
+		return str(by_trig[trig])
+	if n.has("keeper_id"):
+		return {"bbq": "串烧摊主", "repair": "修理摊主", "noodle": "面馆老板",
+			"supply": "补给摊主", "liquor": "酒水摊主",
+			"egg": "蛋烘糕摊主"}.get(str(n["keeper_id"]), "摊主")
+	if str(n.get("sched_id", "")).begins_with("wander"):
+		var idx := int(str(n["sched_id"]).trim_prefix("wander"))
+		return ["路人阿青", "路人小梅", "路人老周", "路人阿珍",
+			"路人阿强", "路人老吴"][idx % 6]
+	return {"woman": "路人女子", "oldman": "路人老人",
+		"vendor": "街边商贩"}.get(str(n.get("kind", "")), "路人")
+
+func npc_key(n: Dictionary) -> String:
+	if str(n.get("dlg_trigger", "")) != "":
+		return str(n["dlg_trigger"])
+	if n.has("keeper_id"):
+		return "keeper:" + str(n["keeper_id"])
+	if n.has("sched_id"):
+		return "sched:" + str(n["sched_id"])
+	var h: Vector3 = n.get("home", Vector3.ZERO)
+	return "home:%.1f,%.1f" % [h.x, h.z]
+
+func npc_by_key(key: String) -> Dictionary:
+	for n in npcs:
+		if npc_key(n) == key:
+			return n
+	return {}
+
+func guard_npcs() -> Array:
+	var out: Array = []
+	for n in npcs:
+		if str(n.get("dlg_trigger", "")) in ["npc:guard", "npc:warehouse_guard"]:
+			out.append(n)
+	return out
+
+func nearest_guard_npc(from_pos: Vector3) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := 1e9
+	for g in guard_npcs():
+		if not (g["rig"] as Rig).visible:
+			continue
+		var d := from_pos.distance_to((g["rig"] as Rig).position)
+		if d < best_d:
+			best_d = d
+			best = g
+	return best
+
+# ---- 目击判定: 距离 + 朝向 + 建筑遮挡视线 ----
+func crime_los_clear(a: Vector3, b: Vector3) -> bool:
+	var d := a.distance_to(b)
+	var steps := maxi(1, int(ceil(d / 0.25)))
+	for i in range(1, steps):
+		var p := a.lerp(b, float(i) / float(steps))
+		for r in OBSTACLES + obstacles:
+			var rect: Rect2 = r
+			# 只算建筑/摊位级遮挡 (货箱等小件不挡视线)
+			if rect.size.x * rect.size.y < 2.0 or minf(rect.size.x, rect.size.y) < 0.8:
+				continue
+			if rect.has_point(Vector2(p.x, p.z)):
+				return false
+	return true
+
+func crime_witness(c: Dictionary) -> Dictionary:
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	var best: Dictionary = {}
+	var best_d := 1e9
+	for n in npcs:
+		var rig: Rig = n["rig"]
+		if not rig.visible:
+			continue
+		var d := rig.position.distance_to(hp)
+		if d > CRIME_WITNESS_R or d >= best_d:
+			continue
+		if d > 3.0: # 近身必察觉; 远处须在视野内(朝向夹角<100度)
+			var fwd := Vector3(sin(rig.rotation.y), 0, cos(rig.rotation.y))
+			var to_hero := (hp - rig.position)
+			to_hero.y = 0
+			if to_hero.length() > 0.01 and fwd.angle_to(to_hero.normalized()) > deg_to_rad(100.0):
+				continue
+		if not crime_los_clear(rig.position + Vector3(0, 1.4, 0), hp + Vector3(0, 1.2, 0)):
+			continue # 建筑遮挡, 没看见
+		best = n
+		best_d = d
+	return best
+
+func crime_fine_calc(value: int) -> int:
+	var mult := 1.5
+	if crime_rep >= 2:
+		mult = 1.2 # 声望好: 守卫从轻
+	elif crime_rep <= -3:
+		mult = 1.95 # 声望差: 加重
+	return maxi(30, int(ceil(float(value) * mult)))
+
+func register_theft(c: Dictionary, gain_money: int, taken: Dictionary, value: int) -> void:
+	if not crime_incident.is_empty():
+		# 已有未解决事件: 赃物并入同一事件, 罚金重算, 不重复派守卫
+		crime_incident["stolen_money"] = int(crime_incident.get("stolen_money", 0)) + gain_money
+		var si: Dictionary = crime_incident.get("stolen_items", {})
+		for id in taken.keys():
+			si[str(id)] = int(si.get(str(id), 0)) + int(taken[id])
+		crime_incident["stolen_items"] = si
+		crime_incident["value"] = int(crime_incident.get("value", 0)) + value
+		crime_incident["fine"] = crime_fine_calc(int(crime_incident["value"]))
+		add_event("npc", "又偷了%s的财物，罚金增至 €%d" % [c["owner"],
+			int(crime_incident["fine"])])
+		save_dirty = true
+		return
+	var witness := crime_witness(c)
+	if witness.is_empty():
+		add_event("loot", "无人目击，你偷走了%s的财物" % c["owner"])
+		save_dirty = true
+		return # 无人目击: 无治安反应, 不全地图知情
+	var wname := npc_display_name(witness)
+	crime_offenses += 1
+	crime_incident = {"state": "reported", "witness": wname,
+		"witness_key": npc_key(witness), "guard_trigger": "",
+		"owner": str(c["owner"]), "container_id": str(c["id"]),
+		"stolen_money": gain_money, "stolen_items": taken.duplicate(),
+		"value": value, "fine": crime_fine_calc(value)}
+	spawn_float(witness, "抓小偷！", Color(1.0, 0.45, 0.38))
+	play_sfx("ui", -6.0, 0.75, (witness["rig"] as Rig).position + Vector3(0, 1.4, 0))
+	var guard := nearest_guard_npc((witness["rig"] as Rig).position)
+	if guard.is_empty():
+		add_event("npc", "目击者%s发现你偷窃，但附近没有守卫" % wname)
+		crime_incident["state"] = "wanted"
+		save_dirty = true
+		return
+	crime_incident["guard_trigger"] = str(guard["dlg_trigger"])
+	if str(witness.get("dlg_trigger", "")) == str(guard["dlg_trigger"]):
+		add_event("npc", "目击者%s当场发现你偷窃" % wname)
+		dispatch_guard(guard, wname)
+	elif (witness["rig"] as Rig).position.distance_to((guard["rig"] as Rig).position) <= CRIME_GUARD_HEAR_R:
+		add_event("npc", "目击者%s发现你偷窃，叫喊引来了%s" % [wname, npc_display_name(guard)])
+		dispatch_guard(guard, wname)
+	else:
+		add_event("npc", "目击者%s发现你偷窃，正跑去向守卫报告" % wname)
+		witness["crime_role"] = "report"
+		witness["path"] = []
+	save_dirty = true
+	refresh_hud()
+
+func dispatch_guard(guard: Dictionary, witness_name: String) -> void:
+	if crime_incident.is_empty() or guard.is_empty():
+		return
+	crime_incident["state"] = "approach"
+	crime_incident["guard_trigger"] = str(guard["dlg_trigger"])
+	crime_approach_t = 0.0
+	guard["crime_role"] = "approach"
+	guard["path"] = []
+	spawn_float(guard, "站住！", Color(1.0, 0.62, 0.45))
+	add_event("npc", "%s接报（目击者%s），正赶来盘问" % [npc_display_name(guard), witness_name])
+	save_dirty = true
+
+# ---- 守卫警告/结案/追捕 ----
+func open_crime_warn() -> void:
+	if crime_incident.is_empty() and crime_fine_due <= 0:
+		return
+	crime_panel_mode = "warn" if not crime_incident.is_empty() else "fine"
+	container_open_id = ""
+	hero_e["state"] = "idle"
+	hero_e["has_dest"] = false
+	for ch in crime_list_box.get_children():
+		ch.queue_free()
+	crime_btns = []
+	var guard := npc_by_key(str(crime_incident.get("guard_trigger", "npc:guard")))
+	var gname := npc_display_name(guard) if not guard.is_empty() else "守卫"
+	if crime_panel_mode == "fine":
+		crime_title.text = "治安罚金"
+		crime_body.text = "%s：你还有未缴罚金 €%d。缴清后街区声望慢慢恢复。\n欧元 €%d · 声望 %d" % [
+			gname, crime_fine_due, money, crime_rep]
+		_crime_btn("缴纳罚金 €%d" % crime_fine_due, func() -> void: crime_pay_fine_due(),
+			money < crime_fine_due)
+		crime_close_btn.text = "离开"
+	else:
+		var fine := int(crime_incident.get("fine", 0))
+		var si: Dictionary = crime_incident.get("stolen_items", {})
+		var goods: Array = []
+		if int(crime_incident.get("stolen_money", 0)) > 0:
+			goods.append("欧元€%d" % int(crime_incident["stolen_money"]))
+		for id in si.keys():
+			goods.append("%s×%d" % [item_def(str(id))["name"], int(si[id])])
+		crime_title.text = "守卫盘问"
+		crime_body.text = "%s：有人看见你偷了%s的财物（%s，价值€%d）。\n归还赃物，或缴纳罚金 €%d 结案。拒绝将被追捕。\n欧元 €%d · 声望 %d%s" % [
+			gname, crime_incident.get("owner", "商户"), "、".join(goods),
+			int(crime_incident.get("value", 0)), fine, money, crime_rep,
+			"（声望差，罚金加重）" if crime_rep <= -3 else ("（声望好，罚金从轻）" if crime_rep >= 2 else "")]
+		_crime_btn("归还赃物结案", func() -> void: crime_resolve_return())
+		_crime_btn("缴纳罚金 €%d 结案%s" % [fine,
+			"（钱不足，差额记账）" if money < fine else ""],
+			func() -> void: crime_resolve_pay())
+		crime_close_btn.text = "拒绝配合，离开"
+	crime_panel.visible = true
+	unlock_audio()
+	play_sfx("ui", -8.0, 0.85)
+	refresh_hud()
+
+func _crime_finish_incident(how: String) -> void:
+	crime_incident = {}
+	crime_resolved += 1
+	crime_escape_t = 0.0
+	for g in guard_npcs():
+		if str(g.get("crime_role", "")) == "approach":
+			g["crime_role"] = "return"
+			g["path"] = []
+	var ge := crime_guard_entity()
+	if not ge.is_empty() and not bool(ge.get("dead", false)):
+		ge["aggro"] = false
+		ge["target"] = null
+		ge["state"] = "idle"
+		ge["parked"] = true
+		(ge["rig"] as Rig).visible = false
+		(ge["label"] as Label3D).visible = false
+		(ge["bar"] as Label3D).visible = false
+		var guard := npc_by_key("npc:guard")
+		if not guard.is_empty():
+			(guard["rig"] as Rig).visible = true
+			guard["crime_role"] = "return"
+	add_event("npc", "治安事件结案：%s（声望 %d%s）" % [how, crime_rep,
+		"，未缴罚金 €%d" % crime_fine_due if crime_fine_due > 0 else ""])
+	close_crime_panel()
+	save_dirty = true
+	refresh_hud()
+
+func crime_resolve_return() -> void:
+	if crime_incident.is_empty():
+		return
+	var missing_value := 0
+	var sm := int(crime_incident.get("stolen_money", 0))
+	var paid_back := mini(money, sm)
+	money -= paid_back
+	missing_value += sm - paid_back
+	var si: Dictionary = crime_incident.get("stolen_items", {})
+	for id in si.keys():
+		var need := int(si[id])
+		var have := mini(item_count(str(id)), need)
+		if have > 0:
+			consume_item(str(id), have)
+		missing_value += (need - have) * int(item_def(str(id))["value"])
+	crime_rep = clampi(crime_rep - 1, -10, 10)
+	if missing_value > 0:
+		var extra := crime_fine_calc(missing_value)
+		var paid := mini(money, extra)
+		money -= paid
+		crime_fine_due += extra - paid
+		_crime_finish_incident("归还赃物，缺失部分折罚金 €%d" % extra)
+	else:
+		_crime_finish_incident("归还赃物")
+
+func crime_resolve_pay() -> void:
+	if crime_incident.is_empty():
+		return
+	var fine := int(crime_incident.get("fine", 0))
+	var paid := mini(money, fine)
+	money -= paid
+	crime_fine_due += fine - paid
+	crime_rep = clampi(crime_rep - 1, -10, 10)
+	_crime_finish_incident("缴纳罚金 €%d" % paid)
+
+func crime_pay_fine_due() -> void:
+	if crime_fine_due <= 0 or money < crime_fine_due:
+		return
+	money -= crime_fine_due
+	add_event("npc", "缴清治安罚金 €%d" % crime_fine_due)
+	crime_fine_due = 0
+	crime_rep = clampi(crime_rep + 1, -10, 10)
+	close_crime_panel()
+	save_dirty = true
+	refresh_hud()
+
+func crime_guard_entity() -> Dictionary:
+	for e in entities:
+		if str(e.get("story_id", "")) == "crime_guard":
+			return e
+	return {}
+
+func crime_refuse() -> void:
+	if crime_incident.is_empty():
+		close_crime_panel()
+		return
+	close_crime_panel()
+	crime_rep = clampi(crime_rep - 2, -10, 10)
+	crime_incident["state"] = "pursuit"
+	crime_escape_t = 0.0
+	var guard := npc_by_key(str(crime_incident.get("guard_trigger", "npc:guard")))
+	var gpos: Vector3 = (guard["rig"] as Rig).position if not guard.is_empty() \
+		else (hero_e["rig"] as Rig).position + Vector3(3, 0, 0)
+	var ge := crime_guard_entity()
+	if ge.is_empty() or bool(ge.get("dead", false)) or bool(ge.get("freed", false)):
+		if not ge.is_empty():
+			ge["story_id"] = "crime_guard_old" # 旧守卫已倒地/清理, 新班次接替
+		ge = spawn_entity("spear", "街区守卫", gpos, 0.0, enemy_cfg("spear"),
+			"spear", 230.0)
+		ge["story_id"] = "crime_guard"
+	ge["parked"] = false
+	ge["dead"] = false
+	ge["down_state"] = ""
+	ge["hp"] = maxf(float(ge["hp"]), float(ge["maxhp"]) * 0.8)
+	ge["carry"] = {"money": 0, "items": {}}
+	ge["home"] = (guard["home"] if not guard.is_empty() else gpos)
+	ge["spawn_home"] = ge["home"]
+	(ge["rig"] as Rig).position = gpos
+	(ge["rig"] as Rig).visible = true
+	(ge["label"] as Label3D).visible = true
+	ge["aggro"] = true
+	ge["target"] = hero_e
+	ge["state"] = "combat"
+	if not guard.is_empty():
+		guard.erase("crime_role")
+		(guard["rig"] as Rig).visible = false # 守卫本人转入战斗实体, 不双人
+	spawn_float(ge, "拒捕！", Color(1.0, 0.45, 0.38))
+	add_event("combat", "你拒绝配合，街区守卫开始追捕（声望 %d）" % crime_rep)
+	save_dirty = true
+	refresh_hud()
+
+func _crime_end_pursuit(reason: String) -> void:
+	if crime_incident.is_empty():
+		return
+	crime_incident["state"] = "wanted"
+	crime_escape_t = 0.0
+	crime_wanted_cd = 20.0
+	var ge := crime_guard_entity()
+	if not ge.is_empty() and not bool(ge.get("dead", false)):
+		ge["aggro"] = false
+		ge["target"] = null
+		ge["state"] = "idle"
+		ge["parked"] = true
+		(ge["rig"] as Rig).visible = false
+		(ge["label"] as Label3D).visible = false
+		(ge["bar"] as Label3D).visible = false
+	var guard := npc_by_key(str(crime_incident.get("guard_trigger", "npc:guard")))
+	if not guard.is_empty():
+		(guard["rig"] as Rig).position = guard["home"]
+		(guard["rig"] as Rig).visible = true
+		guard.erase("crime_role")
+	add_event("npc", "%s；通缉未解除，罚金 €%d 仍待处理" % [reason,
+		int(crime_incident.get("fine", 0))])
+	save_dirty = true
+	refresh_hud()
+
+# NPC 犯罪角色移动 (报告/接近/回岗), 独立于作息冻结, 沿道路寻路
+func crime_npc_move(n: Dictionary, delta: float) -> bool:
+	var role := str(n.get("crime_role", ""))
+	if role == "":
+		return false
+	var rig: Rig = n["rig"]
+	var dest := Vector3.ZERO
+	var speed := 2.2
+	match role:
+		"report":
+			var guard := nearest_guard_npc(rig.position)
+			if guard.is_empty():
+				n.erase("crime_role")
+				return true
+			dest = (guard["rig"] as Rig).position
+			if rig.position.distance_to(dest) < 2.2:
+				n.erase("crime_role")
+				if not crime_incident.is_empty() \
+						and str(crime_incident.get("state", "")) == "reported":
+					dispatch_guard(guard, str(crime_incident.get("witness", npc_display_name(n))))
+				if not schedule_frozen():
+					n["sched_state"] = ""
+					evaluate_schedules() # 报告完回作息岗位
+				return true
+		"approach":
+			dest = (hero_e["rig"] as Rig).position
+			speed = 2.7
+			if rig.position.distance_to(dest) < 3.0:
+				n["vel"] = Vector3.ZERO
+				rig.rotation.y = lerp_angle(rig.rotation.y,
+					atan2(dest.x - rig.position.x, dest.z - rig.position.z),
+					clampf(delta * 6.0, 0, 1))
+				if crime_panel_mode != "warn" and shop_open_id == "" \
+						and not dlg_open and menu_open_id == "":
+					open_crime_warn()
+				return true
+		"return":
+			dest = n["home"]
+			if rig.position.distance_to(dest) < 0.5:
+				n.erase("crime_role")
+				rig.position = dest
+				return true
+		_:
+			n.erase("crime_role")
+			return false
+	var r := _npc_path_move(n, delta, dest, speed, true)
+	if r == 0:
+		n["phase"] = float(n["phase"]) + delta * 7.5
+		if not npc_sim_fast:
+			var wp := pose_walk("npc", float(n["phase"]), true)
+			var sw := sin(float(n["phase"])) * 0.22
+			wp["wr_r"] = Vector3(0.28, 0.92, sw)
+			wp["wr_l"] = Vector3(-0.28, 0.92, -sw)
+			wp.erase("grip")
+			wp.erase("blade_dir")
+			apply_npc_pose(n, wp)
+	elif r == 2:
+		n["path"] = [] # 不可达下帧重寻, 不僵死
+	return true
+
+func update_crime(delta: float) -> void:
+	crime_wanted_cd = maxf(0.0, crime_wanted_cd - delta)
+	if crime_incident.is_empty() or hero_e.is_empty():
+		return
+	var state := str(crime_incident.get("state", ""))
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	if state == "approach":
+		crime_approach_t += delta
+		var guard := npc_by_key(str(crime_incident.get("guard_trigger", "")))
+		if guard.is_empty() or crime_approach_t > 90.0:
+			_crime_end_pursuit("守卫一时追不上你")
+		elif hp.distance_to((guard["rig"] as Rig).position) > 34.0:
+			_crime_end_pursuit("你甩开了赶来的守卫")
+	elif state == "pursuit":
+		var ge := crime_guard_entity()
+		if bool(hero_e.get("dead", false)):
+			_crime_end_pursuit("你被送医，追捕暂停")
+		elif ge.is_empty() or bool(ge.get("dead", false)):
+			_crime_end_pursuit("追捕守卫倒地")
+		elif hp.distance_to((ge["rig"] as Rig).position) > CRIME_ESCAPE_R:
+			crime_escape_t += delta
+			if crime_escape_t >= 6.0:
+				_crime_end_pursuit("你脱离了追捕范围")
+		else:
+			crime_escape_t = 0.0
+	elif state == "wanted" and crime_wanted_cd <= 0.0 \
+			and shop_open_id == "" and not dlg_open and menu_open_id == "":
+		# 通缉中再被守卫看见: 重新接近盘问 (进出店/睡觉/读档不消除)
+		for g in guard_npcs():
+			var gp: Vector3 = (g["rig"] as Rig).position
+			if (g["rig"] as Rig).visible and gp.distance_to(hp) <= 10.0 \
+					and crime_los_clear(gp + Vector3(0, 1.4, 0), hp + Vector3(0, 1.2, 0)):
+				dispatch_guard(g, str(crime_incident.get("witness", "守卫")))
+				break
+
+# ---- 存档/重置 ----
+func containers_save() -> Dictionary:
+	var out := {}
+	for c in containers:
+		out[str(c["id"])] = {"money": int(c.get("money", 0)),
+			"items": (c.get("items", {}) as Dictionary).duplicate(true)}
+	return out
+
+func containers_load(data: Variant) -> void:
+	if not (data is Dictionary):
+		return
+	for c in containers:
+		var v: Variant = (data as Dictionary).get(str(c["id"]), null)
+		if v is Dictionary:
+			c["money"] = maxi(0, int(v.get("money", 0)))
+			var items := {}
+			for id in (v.get("items", {}) as Dictionary).keys():
+				if ITEM_DEFS.has(str(id)) and int(v["items"][id]) > 0:
+					items[str(id)] = int(v["items"][id])
+			c["items"] = items
+			refresh_container_label(c)
+
+func crime_save() -> Dictionary:
+	return {"rep": crime_rep, "fine_due": crime_fine_due,
+		"offenses": crime_offenses, "resolved": crime_resolved,
+		"incident": crime_incident.duplicate(true)}
+
+func crime_load(data: Variant) -> void:
+	if not (data is Dictionary):
+		return
+	crime_rep = clampi(int(data.get("rep", 0)), -10, 10)
+	crime_fine_due = maxi(0, int(data.get("fine_due", 0)))
+	crime_offenses = maxi(0, int(data.get("offenses", 0)))
+	crime_resolved = maxi(0, int(data.get("resolved", 0)))
+	crime_incident = (data.get("incident", {}) as Dictionary).duplicate(true)
+	# 恢复未解决事件的执行者: 报告中目击者继续跑, 接近中守卫继续赶,
+	# 追捕实体由 enemies 存档恢复, 通缉等再被守卫看见
+	var state := str(crime_incident.get("state", ""))
+	if state == "reported":
+		var w := npc_by_key(str(crime_incident.get("witness_key", "")))
+		if not w.is_empty():
+			w["crime_role"] = "report"
+			w["path"] = []
+	elif state in ["approach", "warn"]:
+		crime_incident["state"] = "approach"
+		var g := npc_by_key(str(crime_incident.get("guard_trigger", "npc:guard")))
+		if not g.is_empty():
+			(g["rig"] as Rig).visible = true
+			g["crime_role"] = "approach"
+			g["path"] = []
+	elif state == "pursuit":
+		var g2 := npc_by_key(str(crime_incident.get("guard_trigger", "npc:guard")))
+		if not g2.is_empty():
+			(g2["rig"] as Rig).visible = false
+	refresh_hud()
+
+func reset_crime() -> void:
+	crime_rep = 0
+	crime_fine_due = 0
+	crime_offenses = 0
+	crime_resolved = 0
+	crime_incident = {}
+	crime_escape_t = 0.0
+	pending_container = ""
+	close_crime_panel()
+	for n in npcs:
+		n.erase("crime_role")
+		(n["rig"] as Rig).visible = true
+	var ge := crime_guard_entity()
+	if not ge.is_empty():
+		ge["aggro"] = false
+		ge["target"] = null
+		ge["parked"] = true
+		(ge["rig"] as Rig).visible = false
+		(ge["label"] as Label3D).visible = false
+		(ge["bar"] as Label3D).visible = false
+	init_containers() # 货箱内容复原 (标签重建)
+
+# ---- P4-B 验收: 六种情况真实操作 ----
+func _crime_sim(seconds: float) -> void:
+	var steps := int(seconds / 0.1)
+	for i in range(steps):
+		game_t += 0.1
+		for n in npcs:
+			if (n["rig"] as Rig).visible:
+				update_npc(n, 0.1)
+		update_crime(0.1)
+		if not hero_e.is_empty() and hero_e["state"] == "move":
+			update_entity(hero_e, 0.1)
+
+func _crime_reset_scene() -> void:
+	reset_crime()
+	money = 200
+	medical_debt = 0
+	init_new_game()
+	money = 200
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and str(e.get("story_id", "")) == "":
+			e["parked"] = true
+			e["aggro"] = false
+			(e["rig"] as Rig).visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+	for n in npcs:
+		n.erase("crime_role")
+		(n["rig"] as Rig).position = n["home"]
+		(n["rig"] as Rig).visible = true
+		n["path"] = []
+	hero_e["hp"] = hero_e["maxhp"]
+	hero_e["dead"] = false
+	hero_e["bleed"] = false
+	hero_e["state"] = "idle"
+	hero_e["target"] = null
+	events = []
+
+func _crime_click_container(c: Dictionary) -> bool:
+	# 真实点击路径: 屏幕坐标 -> handle_click -> 走近 -> 面板打开
+	var sp := cam.unproject_position((c["pos"] as Vector3) + Vector3(0, 1.0, 0))
+	handle_click(sp)
+	var steps := 0
+	while crime_panel_mode != "container" and steps < 300:
+		update_entity(hero_e, 0.1)
+		if pending_container != "":
+			# 与 _process 相同的到点开面板判定
+			if (hero_e["rig"] as Rig).position.distance_to(c["pos"]) < 2.3:
+				open_container(c)
+		steps += 1
+	return crime_panel_mode == "container" and crime_panel.visible
+
+func crime_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	var log: Array = []
+	# 1) 无主拾取: 废墟货箱搜刮, 不犯法
+	_crime_reset_scene()
+	var ruin := container_by_id("ruin_south")
+	(hero_e["rig"] as Rig).position = Vector3(-16.5, 0, 11.0)
+	cam_target = Vector3(-17.0, 0.6, 12.0)
+	set_camera(cam_target, cam_ortho)
+	if not _crime_click_container(ruin):
+		fails.append("ruin_panel_not_open")
+	if not crime_title.text.contains("搜刮"):
+		fails.append("ruin_title=" + crime_title.text)
+	var band0 := item_count("bandage")
+	container_take_all()
+	if item_count("bandage") != band0 + 1 or item_count("part") < 1:
+		fails.append("ruin_take bag=%s" % str(bag))
+	if not crime_incident.is_empty() or crime_offenses != 0:
+		fails.append("ruin_crime_triggered")
+	if not container_empty(ruin):
+		fails.append("ruin_not_empty")
+	close_crime_panel()
+	log.append("unowned_ok bag_bandage=%d" % item_count("bandage"))
+	# 2) 无人目击偷窃: 商户货箱, 周围 NPC 全移远/背对, 无治安反应
+	_crime_reset_scene()
+	var clinic_c := container_by_id("clinic_crate")
+	(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.8)
+	cam_target = Vector3(4.3, 0.6, -3.4)
+	set_camera(cam_target, cam_ortho)
+	for n in npcs:
+		(n["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	if not _crime_click_container(clinic_c):
+		fails.append("clinic_panel_not_open")
+	if not crime_title.text.contains("偷窃"):
+		fails.append("clinic_title=" + crime_title.text)
+	band0 = item_count("bandage")
+	container_take_all()
+	if item_count("bandage") != band0 + 2:
+		fails.append("unwitnessed_take")
+	if not crime_incident.is_empty():
+		fails.append("unwitnessed_incident=%s" % str(crime_incident))
+	var saw_unwitnessed := false
+	for e in events:
+		if str(e.get("text", "")).contains("无人目击"):
+			saw_unwitnessed = true
+	if not saw_unwitnessed:
+		fails.append("unwitnessed_event_missing")
+	close_crime_panel()
+	log.append("unwitnessed_ok")
+	# 2b) 建筑遮挡: NPC 在墙后 8m 内也看不见
+	_crime_reset_scene()
+	var doctor := npc_by_key("npc:doctor")
+	(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.8)
+	(doctor["rig"] as Rig).position = Vector3(4.3, 0, -9.5) # 诊所建筑北侧墙后
+	(doctor["rig"] as Rig).rotation.y = 0.0
+	for n in npcs:
+		if n != doctor:
+			(n["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	if not crime_witness(clinic_c).is_empty():
+		fails.append("occlusion_witness_seen")
+	log.append("occlusion_ok")
+	# 3) 目击举报 + 4) 配合结案: 医生目击 -> 跑去报告/叫喊接报 ->
+	# 守卫沿路接近 -> 警告面板 -> 缴纳罚金结案
+	_crime_reset_scene()
+	(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.8)
+	cam_target = Vector3(4.3, 0.6, -3.4)
+	set_camera(cam_target, cam_ortho)
+	(doctor["rig"] as Rig).position = Vector3(4.4, 0, -3.1)
+	(doctor["rig"] as Rig).rotation.y = atan2(4.3 - 4.4, -2.8 + 3.1)
+	for n in npcs:
+		if n != doctor and str(n.get("dlg_trigger", "")) not in ["npc:guard", "npc:warehouse_guard"]:
+			(n["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	if not _crime_click_container(clinic_c):
+		fails.append("witness_panel_not_open")
+	container_take_all()
+	close_crime_panel()
+	if crime_incident.is_empty():
+		fails.append("witness_no_incident")
+	var saw_witness_event := false
+	for e in events:
+		if str(e.get("text", "")).contains("目击者诊所医生"):
+			saw_witness_event = true
+	if not saw_witness_event:
+		fails.append("witness_event_name_missing events=%s" % str(events))
+	_crime_sim(60.0) # 目击者报告 + 守卫沿路接近到警告
+	if crime_panel_mode != "warn" or not crime_panel.visible:
+		fails.append("guard_warn_not_open state=%s mode=%s" % [
+			str(crime_incident.get("state", "")), crime_panel_mode])
+	var fine := int(crime_incident.get("fine", 0))
+	var money0 := money
+	if fine <= 0:
+		fails.append("fine_zero")
+	# 进出店铺/睡觉不消除未解决事件
+	close_crime_panel()
+	open_shop("clinic")
+	close_shop()
+	advance_world_minutes(120.0)
+	if crime_incident.is_empty():
+		fails.append("incident_cleared_by_shop_sleep")
+	_crime_sim(30.0)
+	if crime_panel_mode != "warn":
+		# 守卫已在近旁: 直接再盘问
+		open_crime_warn()
+	crime_resolve_pay()
+	if not crime_incident.is_empty() or money != money0 - fine:
+		fails.append("pay_resolve money=%d expect=%d incident=%s" % [
+			money, money0 - fine, str(crime_incident)])
+	if crime_rep != -1 or crime_resolved != 1:
+		fails.append("pay_rep=%d resolved=%d" % [crime_rep, crime_resolved])
+	log.append("witness_report_pay_ok fine=%d" % fine)
+	# 5) 拒绝追捕: 再次偷窃被目击 -> 拒绝 -> 守卫战斗追捕 -> 脱离通缉保留
+	_crime_reset_scene()
+	var noodle_c := container_by_id("noodle_crate")
+	(hero_e["rig"] as Rig).position = Vector3(-4.9, 0, -2.4)
+	cam_target = Vector3(-4.9, 0.6, -3.0)
+	set_camera(cam_target, cam_ortho)
+	var hong := _keeper("noodle")
+	(hong["rig"] as Rig).position = Vector3(-4.2, 0, -3.4)
+	(hong["rig"] as Rig).rotation.y = atan2(-4.9 + 4.2, -2.4 + 3.4)
+	for n in npcs:
+		if n != hong and str(n.get("dlg_trigger", "")) not in ["npc:guard", "npc:warehouse_guard"]:
+			(n["rig"] as Rig).position = Vector3(30.0, 0, 20.0)
+	if not _crime_click_container(noodle_c):
+		fails.append("refuse_panel_not_open")
+	container_take_all()
+	close_crime_panel()
+	if crime_incident.is_empty():
+		fails.append("refuse_no_incident")
+	_crime_sim(90.0)
+	if crime_panel_mode != "warn":
+		fails.append("refuse_warn_not_open state=%s" % str(crime_incident.get("state", "")))
+	crime_refuse()
+	var ge := crime_guard_entity()
+	if ge.is_empty() or not bool(ge.get("aggro", false)) \
+			or str(crime_incident.get("state", "")) != "pursuit":
+		fails.append("pursuit_not_started")
+	# 真实战斗数秒: 守卫接近并交战(或主角反击), 非全城攻击
+	var guard_pos0: Vector3 = (ge["rig"] as Rig).position
+	for i in range(80):
+		update_entity(ge, 0.1)
+		update_entity(hero_e, 0.1)
+		update_crime(0.1)
+	if (ge["rig"] as Rig).position.distance_to(guard_pos0) < 1.0 \
+			and (ge["rig"] as Rig).position.distance_to((hero_e["rig"] as Rig).position) > 4.0:
+		fails.append("guard_not_pursuing")
+	var other_aggro := 0
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and e != ge and bool(e.get("aggro", false)) \
+				and not bool(e.get("parked", false)):
+			other_aggro += 1
+	if other_aggro > 0:
+		fails.append("whole_city_attack n=%d" % other_aggro)
+	# 脱离追捕范围持续6秒 -> 通缉保留不消除
+	(hero_e["rig"] as Rig).position = Vector3(-34.0, 0, 24.0)
+	hero_e["state"] = "idle"
+	_crime_sim(8.0)
+	if str(crime_incident.get("state", "")) != "wanted":
+		fails.append("escape_not_wanted state=%s" % str(crime_incident.get("state", "")))
+	log.append("refuse_pursuit_escape_ok rep=%d" % crime_rep)
+	# 6) 存档往返: 通缉/罚金/声望/容器状态不消除不重复
+	save_game()
+	var saved_fine := int(crime_incident.get("fine", 0))
+	var saved_rep := crime_rep
+	crime_incident = {}
+	crime_rep = 0
+	containers_load({}) # 不动容器, 下面 load_save 应恢复空箱
+	load_save()
+	if str(crime_incident.get("state", "")) != "wanted" \
+			or int(crime_incident.get("fine", 0)) != saved_fine \
+			or crime_rep != saved_rep:
+		fails.append("save_crime incident=%s rep=%d" % [str(crime_incident), crime_rep])
+	if not container_empty(container_by_id("noodle_crate")):
+		fails.append("save_container_not_empty")
+	# 自卫/搜刮敌对者不误触犯罪
+	var before_offenses := crime_offenses
+	var foe: Dictionary = entities[1]
+	foe["parked"] = false
+	foe["dead"] = true
+	foe["down_state"] = "dead"
+	foe["carry"] = {"money": 20, "items": {"part": 1}}
+	(foe["rig"] as Rig).visible = true
+	(foe["rig"] as Rig).position = (hero_e["rig"] as Rig).position + Vector3(1, 0, 0)
+	open_loot_panel(foe)
+	loot_take_all()
+	close_loot_panel()
+	if crime_offenses != before_offenses:
+		fails.append("loot_hostile_crime")
+	log.append("save_roundtrip_ok fine=%d rep=%d" % [saved_fine, saved_rep])
+	print("CRIME_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" | ", " | ".join(log))
+	get_tree().quit()
+
+
 ## P2-4 商铺货架: 武器/防具/义体/消耗品标价上架, 与背包同一数据
 func shop_stock(id: String) -> Array:
 	match id:
@@ -3846,11 +4918,14 @@ func build_shop_rows(id: String) -> Array:
 	for item_id in shop_stock(id):
 		var def := item_def(item_id)
 		var owned: bool = is_unique_item(item_id) and owns_item(item_id)
+		var buy_cost := int(def["value"])
+		if crime_rep <= -3 or not crime_incident.is_empty():
+			buy_cost = int(ceil(float(buy_cost) * 1.1)) # P4-B 声望差/通缉商户涨价
 		rows.append({"kind": "buy", "item": item_id,
-			"cost": int(def["value"]), "disabled": owned,
+			"cost": buy_cost, "disabled": owned,
 			"label": "买 %s%s [%s] €%d · %.1fkg%s" % [def["name"],
 				" ×%d" % item_count(item_id) if item_count(item_id) > 0 else "",
-				ITEM_QUALITY_NAMES[int(def["quality"])], int(def["value"]),
+				ITEM_QUALITY_NAMES[int(def["quality"])], buy_cost,
 				float(def["weight"]), "（已拥有）" if owned else ""]})
 	for svc in shop_services(id):
 		var dis := false
@@ -3902,12 +4977,13 @@ func open_shop(id: String) -> void:
 		"metro": "楼梯向下没入黑暗，管灯在潮气里滋滋作响。闸门后有列车经过的震动——现在还不是下去的时候。（后续剧情入口，未开放）",
 	}
 	shop_title.text = names.get(id, id)
-	shop_body.text = "%s\n欧元 €%d%s · 负重 %.1f/%.0fkg · 生命 %d/%d%s" % [
+	shop_body.text = "%s\n欧元 €%d%s · 负重 %.1f/%.0fkg · 生命 %d/%d%s%s" % [
 		descs.get(id, ""), money,
 		" · 医疗债务 €%d" % medical_debt if medical_debt > 0 else "",
 		bag_weight(), carry_cap(),
 		int(hero_e["hp"]), int(hero_e["maxhp"]),
-		" · 出血中" if hero_e["bleed"] else ""]
+		" · 出血中" if hero_e["bleed"] else "",
+		" · 声望差，买价+10%%" if (crime_rep <= -3 or not crime_incident.is_empty()) else ""]
 	shop_rows = build_shop_rows(id) if id != "metro" else []
 	for ch in shop_list_box.get_children():
 		ch.queue_free()
@@ -4136,6 +5212,23 @@ var pending_npc_trigger := ""
 var pending_npc_pos := Vector3.ZERO
 
 func try_interact_at(at: Vector2) -> bool:
+	# P4-B 货箱容器优先: 标签已标搜刮/偷窃, 点击走近开面板
+	var best_c: Dictionary = {}
+	var best_cd := 36.0 # 精确点箱才拦截, 不误触附近地面移动点击
+	for c in containers:
+		var csp := cam.unproject_position((c["pos"] as Vector3) + Vector3(0, 1.0, 0))
+		var cd := csp.distance_to(at)
+		if cd < best_cd:
+			best_cd = cd
+			best_c = c
+	if not best_c.is_empty():
+		if (hero_e["rig"] as Rig).position.distance_to(best_c["pos"]) < 2.3:
+			open_container(best_c)
+		else:
+			cmd_move(best_c["pos"])
+			pending_container = str(best_c["id"]) # cmd_move 会清, 恢复
+			log_msg("前往货箱…")
+		return true
 	# P3-2 对话 NPC 实体: 点人物走近交谈, 禁远程对话
 	for n in npcs:
 		var trig := str(n.get("dlg_trigger", ""))
@@ -4145,6 +5238,15 @@ func try_interact_at(at: Vector2) -> bool:
 		var nsp := cam.unproject_position(np + Vector3(0, 1.2, 0))
 		if nsp.distance_to(at) < float(n.get("click_r", 95.0)):
 			var hp0: Vector3 = (hero_e["rig"] as Rig).position
+			if trig in ["npc:guard", "npc:warehouse_guard"] \
+					and (crime_fine_due > 0 or not crime_incident.is_empty()):
+				if hp0.distance_to(np) < 3.6:
+					open_crime_warn()
+				else:
+					pending_npc_trigger = trig
+					pending_npc_pos = np
+					cmd_move(np)
+				return true
 			if hp0.distance_to(np) < 3.6:
 				open_dialogue(trig)
 			else:
@@ -4736,6 +5838,7 @@ func _ready() -> void:
 	mus_test = "--mustest" in args
 	mus_demo = "--musdemo" in args
 	clock_test = "--clocktest" in args
+	crime_test = "--crimetest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	if amb_demo or mus_demo: # 录像用独立干净存档, 不读正式档
 		save_path = "user://ye_shi_save_test_ambdemo.json"
@@ -4823,6 +5926,7 @@ func _ready() -> void:
 	init_schedules() # P4-A 作息表 (时钟冻结时不派单, 行为同旧版)
 	init_new_game() # P2-4 开局: 廉价直刀+基础装备+绷带x2, 欧元60
 	dlg = DialogueManager.new(self) # P3-2 加载269节点, 接诊所/集市/商铺/旅館/酒吧
+	init_containers() # P4-B 货箱容器 (读档恢复剩余)
 	load_save() # 存档v2: 事件/店铺 + 背包/装备/货币/成长 (测试运行不读RPG进度)
 	if discovered_shops.is_empty():
 		discovered_shops["clinic"] = true # 出生点夜诊所默认已知, 不刷发现事件
@@ -5185,6 +6289,36 @@ func _ready() -> void:
 						update_entity(claw_s, 0.05)
 					spawn_float(claw_s, "苏醒撤退", Color(0.98, 0.82, 0.45))
 					cam_target = Vector3(-1.4, 0.6, 1.2)
+			"crime_container", "crime_warn", "crime_wanted":
+				seed_rpg_demo()
+				medical_debt = 0
+				money = 200
+				(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.7)
+				cam_target = Vector3(4.6, 0.6, -3.4)
+				cam_ortho = 8.5
+				if hud_shot == "crime_container":
+					open_container(container_by_id("clinic_crate"))
+				else:
+					crime_incident = {"state": "approach", "witness": "诊所医生",
+						"witness_key": "npc:doctor", "guard_trigger": "npc:guard",
+						"owner": "夜诊所", "container_id": "clinic_crate",
+						"stolen_money": 0, "stolen_items": {"bandage": 2},
+						"value": 40, "fine": 60}
+					crime_offenses = 1
+					var doc := npc_by_key("npc:doctor")
+					(doc["rig"] as Rig).position = Vector3(5.3, 0, -3.2)
+					spawn_float(doc, "抓小偷！", Color(1.0, 0.45, 0.38))
+					add_event("npc", "目击者诊所医生发现你偷窃，叫喊引来了守卫队长")
+					if hud_shot == "crime_warn":
+						var gd := npc_by_key("npc:guard")
+						(gd["rig"] as Rig).position = Vector3(6.6, 0, -1.6)
+						(gd["rig"] as Rig).rotation.y = atan2(4.3 - 6.6, -2.7 + 1.6)
+						open_crime_warn()
+					else:
+						crime_refuse()
+						var ge2 := crime_guard_entity()
+						(ge2["rig"] as Rig).position = Vector3(7.4, 0, -0.8)
+						spawn_float(ge2, "拒捕！", Color(1.0, 0.45, 0.38))
 			"growth_skills", "growth_char", "growth_event":
 				seed_rpg_demo()
 				weapon_skill = {"single": 18.4, "katana": 7.2, "daggers": 3.0}
@@ -5241,6 +6375,8 @@ func _ready() -> void:
 		await npc_audit()
 	if mus_test:
 		await mus_audit()
+	if crime_test:
+		await crime_audit()
 	if clock_test:
 		await clock_audit()
 	if shot_mode != "":
@@ -7916,6 +9052,9 @@ func cmd_move(dest: Vector3) -> void:
 	if hero_e["dead"]:
 		return
 	close_loot_panel()
+	pending_container = ""
+	if crime_panel_mode == "container":
+		close_crime_panel()
 	if shop_open_id != "":
 		close_shop()
 	interrupt_bandage("移动")
@@ -10430,7 +11569,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			last_drag_pos = event.position
 
 func handle_click(at: Vector2) -> void:
-	if shop_open_id != "" or menu_open_id != "" or dlg_open or not loot_open_target.is_empty():
+	if shop_open_id != "" or menu_open_id != "" or dlg_open or not loot_open_target.is_empty() \
+			or crime_panel_mode != "":
 		return
 	if try_interact_at(at):
 		return
@@ -10922,6 +12062,9 @@ func classify_log(s: String) -> Array:
 			return ["trade", "", 0.0, 0.0]
 	if s.begins_with("拾取："):
 		return ["loot", "", 0.0, 0.0]
+	for w in ["目击", "偷窃", "通缉", "罚金", "守卫", "结案", "追捕", "搜刮货箱", "前往货箱"]:
+		if w in s:
+			return ["npc", "", 0.0, 0.0]
 	if s.begins_with("任务完成") or s.begins_with("任务奖励") \
 			or "熟练度提升" in s or s.begins_with("等级提升"):
 		return ["quest", "", 0.0, 0.0]
@@ -11226,6 +12369,7 @@ func save_game() -> void:
 		"amb_volume": amb_volume, "music_volume": music_volume,
 		"world_day_offset": world_day_offset, "world_minutes": world_minutes,
 		"sched_states": _sched_states_save(),
+		"containers": containers_save(), "crime": crime_save(),
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -11263,6 +12407,8 @@ func load_save() -> void:
 		log_history.append(e.get("text", ""))
 	if dlg != null:
 		dlg.load_state(parsed.get("dialogue", {}))
+	containers_load(parsed.get("containers", {})) # P4-B 容器剩余持久化
+	crime_load(parsed.get("crime", {})) # P4-B 未解决事件读档不消除
 	# P4-A 世界时钟/作息恢复 (测试档同样往返, clocktest 验证)
 	world_day_offset = int(parsed.get("world_day_offset", 0))
 	world_minutes = clampf(float(parsed.get("world_minutes", CLOCK_START_MIN)), 0.0, 1439.99)
@@ -11480,6 +12626,7 @@ func reset_save() -> void:
 	discovered_shops = {"clinic": true}
 	init_new_game()
 	medical_debt = 0
+	reset_crime() # P4-B 新开局治安/货箱复原
 	game_t = 0.0
 	world_day_offset = 0 # P4-A 新开局回到开局日期时间
 	world_minutes = CLOCK_START_MIN
@@ -12521,7 +13668,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo or clock_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo or clock_test or crime_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
@@ -14630,6 +15777,7 @@ func build_game_hud() -> void:
 		Vector2(16, 316), 13, muted)
 	build_shop_menu(root)
 	build_loot_panel(root)
+	build_crime_panel(root)
 	build_dialogue_ui(root)
 	refresh_map_data(minimap_view) # 首帧即有轮廓, 不等10Hz节流
 	refresh_event_bar()
@@ -14654,6 +15802,10 @@ func refresh_hud() -> void:
 	if hunger < 25.0: abn.append("饥饿")
 	if fatigue < 25.0: abn.append("疲劳")
 	if bag_weight() > carry_cap(): abn.append("超重")
+	if not crime_incident.is_empty():
+		abn.append("通缉中·罚金€%d" % int(crime_incident.get("fine", 0)))
+	elif crime_fine_due > 0:
+		abn.append("未缴罚金€%d" % crime_fine_due)
 	if abn.is_empty():
 		hud_abnormal.text = "● 状态正常"
 		hud_abnormal.add_theme_color_override("font_color", Color(0.72, 0.78, 0.84))
@@ -15707,6 +16859,8 @@ func _npc_path_move(n: Dictionary, delta: float, target: Vector3,
 	return 0
 
 func update_npc(n: Dictionary, delta: float) -> void:
+	if crime_npc_move(n, delta):
+		return
 	var rig: Rig = n["rig"]
 	var moving := false
 	# P4-A 作息移动: 去岗位/休息点/目的地点, 沿实际道路寻路
@@ -16559,6 +17713,12 @@ func _process(delta: float) -> void:
 	if light_cull_t <= 0.0:
 		light_cull_t = 0.4
 		update_light_culling()
+	if pending_container != "" and crime_panel_mode == "":
+		var pc := container_by_id(pending_container)
+		if not pc.is_empty() and (hero_e["rig"] as Rig).position.distance_to(pc["pos"]) < 2.3:
+			open_container(pc)
+		elif hero_e["state"] == "idle":
+			pending_container = ""
 	if pending_interact != "" and shop_open_id == "" and not dlg_open:
 		for ip in interact_points:
 			if ip["id"] == pending_interact:
@@ -16576,9 +17736,14 @@ func _process(delta: float) -> void:
 		if hp2b.distance_to(pending_npc_pos) < 3.6:
 			var trig2 := pending_npc_trigger
 			pending_npc_trigger = ""
-			open_dialogue(trig2)
+			if trig2 in ["npc:guard", "npc:warehouse_guard"] \
+					and (crime_fine_due > 0 or not crime_incident.is_empty()):
+				open_crime_warn()
+			else:
+				open_dialogue(trig2)
 		elif hero_e["state"] == "idle":
 			pending_npc_trigger = ""
+	update_crime(delta) # P4-B 治安状态机
 	update_quest_battle() # P3-3 胜/撤自动判定 + 结果分支自动打开
 	# P3-3 武器店前广场争端提示: 靠近未解决时提醒点人物交谈(不自动打断)
 	alley_hint_cd = maxf(0.0, alley_hint_cd - delta)
