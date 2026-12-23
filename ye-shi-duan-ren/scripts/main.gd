@@ -3782,7 +3782,8 @@ func loot_take_all() -> void:
 
 # ---------- P4-B 犯罪/目击/治安 (第一阶段小闭环) ----------
 # 现有货箱少量带归属容器: 废墟无主=「搜刮」, 商户财产=「偷窃」,
-# 拾取前标签+面板标题明确; 物品进背包负重, 容器剩余持久化。
+# 物体上低亮白点慢闪提示 (无大字标签), 点击面板标题/按钮明确区分;
+# 物品进背包负重, 容器剩余持久化, 空箱白点消失。
 # 犯罪只有被场内 NPC 实际目击(距离<=12m + 朝向 + 建筑遮挡视线)
 # 才引发治安: 目击者叫喊并沿路向现有守卫报告, 守卫沿路接近警告,
 # 归还/罚金配合结案, 拒绝/离开才追捕(现有战斗/寻路), 不全城攻击。
@@ -3792,7 +3793,7 @@ const CRIME_WITNESS_R := 12.0 # 目击距离上限(m)
 const CRIME_GUARD_HEAR_R := 14.0 # 目击者距守卫此内叫喊即接报, 否则跑去报告
 const CRIME_ESCAPE_R := 26.0 # 追捕脱离距离(m), 持续6秒脱离
 var crime_test := false
-var containers: Array = [] # {id,name,owner,owned,pos,money,items,label}
+var containers: Array = [] # {id,name,owner,owned,pos,money,items,marker,marker_core}
 var container_open_id := ""
 var pending_container := ""
 var crime_panel: PanelContainer
@@ -3812,10 +3813,11 @@ var crime_approach_t := 0.0
 var crime_wanted_cd := 0.0
 
 func init_containers() -> void:
-	for old_c in containers: # 重置时清旧标签, 不叠字
-		var old_lab: Variant = old_c.get("label", null)
-		if old_lab != null and is_instance_valid(old_lab):
-			(old_lab as Label3D).queue_free()
+	for old_c in containers: # 重置时清旧提示点, 不叠加
+		for mk in ["marker", "marker_core"]:
+			var old_dot: Variant = old_c.get(mk, null)
+			if old_dot != null and is_instance_valid(old_dot):
+				(old_dot as Node3D).queue_free()
 	containers = [
 		{"id": "ruin_west", "name": "废墟货箱", "owner": "", "owned": false,
 			"pos": Vector3(-30.2, 0, 24.9), "money": 26,
@@ -3837,10 +3839,29 @@ func init_containers() -> void:
 			"items": {"part": 2, "bandage": 1}},
 	]
 	for c in containers:
-		var lab := label3d(self, "", (c["pos"] as Vector3) + Vector3(0, 1.55, 0),
-			0.30, Color(1, 1, 1), 0.0, true, 8)
-		lab.no_depth_test = true
-		c["label"] = lab
+		# 低亮白色圆形点贴在货箱上慢速呼吸闪烁, 不再头顶大字
+		var dot := Sprite3D.new()
+		dot.texture = load("res://assets/tex/glow.png") as Texture2D
+		dot.pixel_size = 0.0018 # 约0.46m柔和光晕
+		dot.position = (c["pos"] as Vector3) + Vector3(0.58, 1.12, 0.58) # 箱堆东南前表面, 不埋进箱体
+		dot.modulate = Color(1, 1, 1, 0.28)
+		dot.shaded = false
+		dot.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		dot.no_depth_test = false
+		dot.render_priority = 6
+		add_child(dot)
+		var core := Sprite3D.new()
+		core.texture = dot.texture
+		core.pixel_size = 0.00062 # 约0.16m白芯
+		core.position = dot.position
+		core.modulate = Color(1, 1, 1, 0.55)
+		core.shaded = false
+		core.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		core.no_depth_test = false
+		core.render_priority = 7
+		add_child(core)
+		c["marker"] = dot
+		c["marker_core"] = core
 		refresh_container_label(c)
 
 func container_by_id(id: String) -> Dictionary:
@@ -3858,18 +3879,25 @@ func container_empty(c: Dictionary) -> bool:
 	return true
 
 func refresh_container_label(c: Dictionary) -> void:
-	var lab: Label3D = c.get("label", null)
-	if lab == null:
-		return
-	if container_empty(c):
-		lab.text = "%s（已空）" % c["name"]
-		lab.modulate = Color(0.55, 0.60, 0.64)
-	elif bool(c["owned"]):
-		lab.text = "偷窃 · %s" % c["name"]
-		lab.modulate = Color(1.0, 0.45, 0.38)
-	else:
-		lab.text = "搜刮 · %s" % c["name"]
-		lab.modulate = Color(0.98, 0.85, 0.50)
+	# 空箱提示点消失; 有货时白点慢闪 (update_container_markers)
+	var show := not container_empty(c)
+	for mk in ["marker", "marker_core"]:
+		var dot: Sprite3D = c.get(mk, null)
+		if dot != null:
+			dot.visible = show
+
+func update_container_markers() -> void:
+	# 慢速呼吸闪烁: 约3.1秒一周期, 低亮不抢画面
+	var pulse := 0.5 + 0.5 * sin(game_t * 2.0)
+	for c in containers:
+		if container_empty(c):
+			continue
+		var dot: Sprite3D = c.get("marker", null)
+		var core: Sprite3D = c.get("marker_core", null)
+		if dot != null:
+			dot.modulate = Color(1, 1, 1, lerpf(0.18, 0.42, pulse))
+		if core != null:
+			core.modulate = Color(1, 1, 1, lerpf(0.38, 0.70, pulse))
 
 func build_crime_panel(root: Control) -> void:
 	crime_panel = PanelContainer.new()
@@ -4093,7 +4121,9 @@ func npc_display_name(n: Dictionary) -> String:
 		"npc:qin": "老秦", "npc:liao": "拾荒者", "npc:wansheng": "失踪者",
 		"npc:gang": "西街口地头蛇", "npc:weapon": "武器店老板",
 		"npc:pawn": "当铺老板", "npc:hotel": "旅馆老板",
-		"npc:bar": "酒吧老板"}
+		"npc:bar": "酒吧老板", "region:alley_brawl": "争端者",
+		"region:cart": "打手", "region:ruin": "废楼来客",
+		"region:assembly": "结算人"}
 	if by_trig.has(trig):
 		return str(by_trig[trig])
 	if n.has("keeper_id"):
@@ -4122,6 +4152,39 @@ func npc_by_key(key: String) -> Dictionary:
 		if npc_key(n) == key:
 			return n
 	return {}
+
+## 故事/剧情NPC头顶小字名字 (普通路人不加, 克制不遮挡)
+func refresh_npc_name_labels() -> void:
+	for n in npcs:
+		var trig := str(n.get("dlg_trigger", ""))
+		var is_story: bool = trig.begins_with("npc:") or trig.begins_with("region:") \
+			or n.has("keeper_id")
+		if not is_story:
+			continue
+		var lab: Label3D = n.get("name_label", null)
+		if lab == null:
+			lab = Label3D.new()
+			lab.font = font
+			lab.font_size = 64
+			lab.pixel_size = 0.0016 # 约0.10m小字
+			lab.modulate = Color(0.94, 0.90, 0.80, 0.92)
+			lab.outline_size = 6
+			lab.outline_modulate = Color(0, 0, 0, 0.75)
+			lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			lab.no_depth_test = false
+			add_child(lab)
+			n["name_label"] = lab
+		lab.text = npc_display_name(n)
+	update_npc_name_labels()
+
+func update_npc_name_labels() -> void:
+	for n in npcs:
+		var lab: Label3D = n.get("name_label", null)
+		if lab == null:
+			continue
+		var rig: Rig = n["rig"]
+		lab.visible = rig.visible
+		lab.position = rig.position + Vector3(0, 2.04, 0)
 
 func guard_npcs() -> Array:
 	var out: Array = []
@@ -4650,7 +4713,7 @@ func reset_crime() -> void:
 		(ge["rig"] as Rig).visible = false
 		(ge["label"] as Label3D).visible = false
 		(ge["bar"] as Label3D).visible = false
-	init_containers() # 货箱内容复原 (标签重建)
+	init_containers() # 货箱内容复原 (提示点重建)
 
 # ---- P4-B 验收: 六种情况真实操作 ----
 func _crime_sim(seconds: float) -> void:
@@ -4793,6 +4856,21 @@ func crime_audit() -> void:
 		fails.append("ruin_crime_triggered")
 	if not container_empty(ruin):
 		fails.append("ruin_not_empty")
+	if (ruin.get("marker", null) as Sprite3D).visible:
+		fails.append("empty_marker_still_visible")
+	var clinic_m := container_by_id("clinic_crate")
+	if not (clinic_m.get("marker", null) as Sprite3D).visible \
+			or clinic_m.has("label"):
+		fails.append("crate_marker_missing_or_label_left")
+	game_t = 0.0
+	update_container_markers()
+	var alpha_lo := (clinic_m["marker"] as Sprite3D).modulate.a
+	game_t = PI / 4.0
+	update_container_markers()
+	var alpha_hi := (clinic_m["marker"] as Sprite3D).modulate.a
+	if alpha_hi <= alpha_lo + 0.05 or alpha_hi > 0.45:
+		fails.append("marker_pulse lo=%.2f hi=%.2f" % [alpha_lo, alpha_hi])
+	log.append("marker_dot empty_hidden pulse=%.2f->%.2f" % [alpha_lo, alpha_hi])
 	close_crime_panel()
 	log.append("unowned_ok bag_bandage=%d" % item_count("bandage"))
 	# 2) 无人目击偷窃: 商户货箱, 周围 NPC 全移远/背对, 无治安反应
@@ -5368,8 +5446,7 @@ func conflict_start() -> void:
 			e["aggro"] = false
 			e["target"] = null
 			e["routine_wait"] = 0.0
-			spawn_float(e, "站住！" if str(e.get("faction", "")) == "guard" \
-				else "找死？", Color(1.0, 0.72, 0.45))
+			maybe_battle_shout(e)
 	conflict_record_witnesses()
 	conflict_assign_civilians()
 	if conflict_hero_near():
@@ -5540,13 +5617,11 @@ func conflict_on_hero_hit(victim: Dictionary) -> void:
 	if faction == "guard":
 		conflict_guard_rel = clampi(conflict_guard_rel - 2, -5, 5)
 		conflict_gang_rel = clampi(conflict_gang_rel + 1, -5, 5)
-		add_event("npc", "你攻击巡查守卫：守卫敌视你，帮派对你改观（守卫关系 %d，帮派关系 %d）"
-			% [conflict_guard_rel, conflict_gang_rel])
+		add_event("npc", "被巡查守卫盯上")
 	else:
 		conflict_gang_rel = clampi(conflict_gang_rel - 2, -5, 5)
 		conflict_guard_rel = clampi(conflict_guard_rel + 1, -5, 5)
-		add_event("npc", "你攻击帮派成员：帮派敌视你，巡查守卫对你改观（守卫关系 %d，帮派关系 %d）"
-			% [conflict_guard_rel, conflict_gang_rel])
+		add_event("npc", "被帮派成员盯上")
 	save_dirty = true
 
 func update_conflict(delta: float) -> void:
@@ -5618,7 +5693,8 @@ func update_conflict(delta: float) -> void:
 			if rel <= -3 and (e2["rig"] as Rig).position.distance_to(
 					(hero_e["rig"] as Rig).position) <= 9.0:
 				e2["hero_hostile"] = true
-				spawn_float(e2, "又是你！", Color(1.0, 0.55, 0.40))
+				spawn_float(e2, "盯上你了", Color(1.0, 0.55, 0.40))
+				add_event("npc", "被「%s」盯上" % e2["name"])
 	if conflict_phase == "fight":
 		conflict_assign_civilians()
 		# 撤退判定: 重伤或同伴倒下且自身伤重 -> 逃向街口 (现有 flee)
@@ -6664,7 +6740,7 @@ func rumor_warning_check() -> String:
 		if conflict_guard_rel <= -3 or (crime_guard_informed()
 				and rumor_knows(key,
 				str(crime_incident.get("rumor_eid", "")))):
-			spawn_float(g, "站住，盯着你呢", Color(1.0, 0.62, 0.45))
+			spawn_float(g, "盯上你了", Color(1.0, 0.62, 0.45))
 			rumor_warn_cd = 30.0
 			return "guard_warn"
 	var gang_n := npc_by_key("npc:gang")
@@ -7473,7 +7549,7 @@ var pending_npc_trigger := ""
 var pending_npc_pos := Vector3.ZERO
 
 func try_interact_at(at: Vector2) -> bool:
-	# P4-B 货箱容器优先: 标签已标搜刮/偷窃, 点击走近开面板
+	# P4-B 货箱容器优先: 白点提示, 点击走近开面板标明搜刮/偷窃
 	var best_c: Dictionary = {}
 	var best_cd := 36.0 # 精确点箱才拦截, 不误触附近地面移动点击
 	for c in containers:
@@ -7637,7 +7713,8 @@ func build_actors() -> void:
 	spawn_npc(Vector3(-3.4, 0, 3.6), 1.30, {
 		"armor": Color("#7d5f6c"), "edge": Color("#8a707c"), "cloth": Color("#3c3038"),
 		"dark": Color("#241c20"), "accent": Color("#d88a9a"), "bulk": 0.84,
-		"skin": Color("#e0b090"), "hair": Color("#241418"), "style": "woman", "skirt": true, "pouch": true}, "woman")
+		"skin": Color("#e0b090"), "hair": Color("#241418"), "style": "woman", "skirt": true, "pouch": true,
+		"lowpoly_sample": true}, "woman") # 无剧情路人低边 (Hao 过目合格推广)
 	# v0.7 新增闲逛 NPC x6 (共9名分散街头)
 	spawn_wander_npc(Vector3(-16.0, 0, -8.5), "vendor", Color("#5a4a6e"), Color("#c8a24a"))
 	spawn_wander_npc(Vector3(16.0, 0, -8.5), "woman", Color("#4e5e6e"), Color("#8ad8e0"))
@@ -7648,7 +7725,8 @@ func build_actors() -> void:
 	spawn_npc(Vector3(7.6, 0, 2.2), 2.55, {
 		"armor": Color("#6a6458"), "edge": Color("#7c766a"), "cloth": Color("#38342e"),
 		"dark": Color("#22201c"), "accent": Color("#9ab0a8"), "bulk": 0.9,
-		"skin": Color("#c09070"), "hair": Color("#b8b4ac"), "style": "oldman"}, "oldman")
+		"skin": Color("#c09070"), "hair": Color("#b8b4ac"), "style": "oldman",
+		"lowpoly_sample": true}, "oldman") # 无剧情路人低边
 	# P3-1 夜诊所 NPC (对话入口人物, 站诊所门前光圈旁, 不改地图)
 	spawn_npc(Vector3(4.4, 0, -3.1), 2.85, {
 		"armor": Color("#8fa8a0"), "edge": Color("#b8d8cc"), "cloth": Color("#3a4a44"),
@@ -7878,20 +7956,30 @@ func spawn_npc(pos: Vector3, rot_y: float, cfg: Dictionary, kind: String) -> voi
 		p.merge({"el_r": Vector3(0.36, 1.18, 0.22), "wr_r": Vector3(0.30, 1.02, 0.52),
 			"el_l": Vector3(-0.36, 1.18, 0.22), "wr_l": Vector3(-0.30, 1.02, 0.52),
 			"head_rot": Vector3(0.10, 0.15, 0)}, true)
-	elif kind == "woman":
-		p.merge({"hips": Vector3(0, 0.94, 0), "torso_rot": Vector3(0.05, 0.12, 0),
-			"el_r": Vector3(0.30, 1.14, -0.14), "wr_r": Vector3(0.27, 0.90, -0.30),
-			"el_l": Vector3(-0.30, 1.14, 0.20), "wr_l": Vector3(-0.26, 0.92, 0.36),
+	elif kind == "woman" or str(cfg.get("style", "")) in ["woman", "civilian_f"]:
+		# 女性待机自然叉腰站立 (Hao: 不要手臂僵直下垂外撇):
+		# 双手叉腰侧微前, 双肘向外打开, 重心偏一侧
+		# (模型前臂长0.31, 抱臂交叉会把肘拉进胸前, 叉腰更自然可读)
+		p.merge({"hips": Vector3(0.02, 0.95, 0),
+			"torso_rot": Vector3(0.04, 0.10, 0.035),
+			"head_rot": Vector3(0.02, -0.06, -0.02),
+			"el_r": Vector3(0.41, 1.17, -0.03), "wr_r": Vector3(0.205, 1.00, 0.09),
+			"el_l": Vector3(-0.41, 1.17, -0.03), "wr_l": Vector3(-0.205, 1.00, 0.09),
 			# 自然站立双脚微错, 禁迈步冻结姿 (Hao截图: 青袖NPC箱旁迈步静止)
 			"knee_r": Vector3(0.14, 0.51, -0.03), "ank_r": Vector3(0.16, 0.09, -0.07),
 			"knee_l": Vector3(-0.14, 0.50, 0.05), "ank_l": Vector3(-0.15, 0.09, 0.10)}, true)
 	else:
+		# 老人背手: 肘收近身体微后, 双手在腰后相扣; 肩点内收下沉
+		# 使上臂根部藏入肩盖/袖口不穿模
 		p.merge({"torso_rot": Vector3(0.13, 0, 0), "head_rot": Vector3(0.16, -0.2, 0),
-			"el_r": Vector3(0.32, 1.12, -0.10), "wr_r": Vector3(0.10, 0.94, -0.26),
-			"el_l": Vector3(-0.32, 1.12, -0.10), "wr_l": Vector3(-0.10, 0.94, -0.26)}, true)
+			"sh_r": Vector3(0.225, 1.47, -0.01), "sh_l": Vector3(-0.225, 1.47, -0.01),
+			"el_r": Vector3(0.30, 1.10, -0.13), "wr_r": Vector3(0.08, 0.96, -0.27),
+			"el_l": Vector3(-0.30, 1.10, -0.13), "wr_l": Vector3(-0.08, 0.96, -0.27)}, true)
 	var rig := make_actor(pos, rot_y, cfg, p, "none")
 	npcs.append({"rig": rig, "pose": p, "seed": rng.randf() * 10.0, "radius": 0.34,
-		"kind": kind, "home": pos, "wander": false, "target": pos, "wait_t": rng.randf_range(0.5, 2.5),
+		"lowpoly": bool(cfg.get("lowpoly_sample", false)),
+		"kind": kind, "style": str(cfg.get("style", "")),
+		"home": pos, "wander": false, "target": pos, "wait_t": rng.randf_range(0.5, 2.5),
 		"phase": rng.randf() * 6.0, "vel": Vector3.ZERO})
 
 # 路人皮肤升级: 10套配色/发型/肤色组合 (夹克/内搭/长裤/鞋分色),
@@ -7920,7 +8008,7 @@ func spawn_wander_npc(pos: Vector3, kind: String, cloth: Color, accent: Color) -
 		"bulk": rng.randf_range(0.86, 1.05),
 		"skin": Color(str(look[5])), "hair": Color(str(look[6])),
 		"style": style, "skirt": style in ["woman", "civilian_f"],
-		"pouch": true}, kind)
+		"pouch": true, "lowpoly_sample": true}, kind) # 无剧情路人低边推广
 	npcs[-1]["wander"] = true
 
 func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
@@ -8196,6 +8284,7 @@ func _ready() -> void:
 	omni(self, Vector3(-9.0, 2.3, 2.0), Color(1.0, 0.36, 0.55), 1.05, 7.0)
 	omni(self, Vector3(8.4, 2.2, 0.0), Color(0.40, 0.92, 0.86), 0.85, 6.5)
 	build_actors()
+	refresh_npc_name_labels() # 故事NPC头顶小字名字
 	init_schedules() # P4-A 作息表 (时钟冻结时不派单, 行为同旧版)
 	init_new_game() # P2-4 开局: 廉价直刀+基础装备+绷带x2, 欧元60
 	dlg = DialogueManager.new(self) # P3-2 加载269节点, 接诊所/集市/商铺/旅館/酒吧
@@ -8562,6 +8651,132 @@ func _ready() -> void:
 						update_entity(claw_s, 0.05)
 					spawn_float(claw_s, "苏醒撤退", Color(0.98, 0.82, 0.45))
 					cam_target = Vector3(-1.4, 0.6, 1.2)
+			"clinic_woman_crate":
+				seed_rpg_demo()
+				medical_debt = 0
+				var doc_s := npc_by_key("npc:doctor")
+				(doc_s["rig"] as Rig).position = Vector3(4.4, 0, -3.1)
+				(doc_s["rig"] as Rig).rotation.y = 0.85 # 截图正面核对叉腰
+				(hero_e["rig"] as Rig).position = Vector3(10.5, 0, 1.5)
+				for ei2 in range(1, entities.size()):
+					entities[ei2]["parked"] = true
+					(entities[ei2]["rig"] as Rig).visible = false
+					(entities[ei2]["label"] as Label3D).visible = false
+					(entities[ei2]["bar"] as Label3D).visible = false
+				game_t = PI / 4.0 # 白点脉冲高点便于截图核对
+				update_container_markers()
+				_apply_npc_idle(doc_s)
+				cam_target = Vector3(4.6, 0.75, -3.7)
+				cam_ortho = 4.3
+			"oldman_back":
+				seed_rpg_demo()
+				medical_debt = 0
+				var olds: Array = []
+				for n4 in npcs:
+					if str(n4.get("style", "")) == "oldman" \
+							or str(n4.get("kind", "")) == "oldman":
+						olds.append(n4)
+				var rots := [0.85, 2.35, -2.30] # 正/侧后/背三角度
+				for oi in range(mini(3, olds.size())):
+					var on: Dictionary = olds[oi]
+					(on["rig"] as Rig).position = Vector3(2.6 + oi * 1.7, 0, -2.6)
+					(on["rig"] as Rig).rotation.y = rots[oi]
+					(on["rig"] as Rig).visible = true
+					_apply_npc_idle(on)
+				(hero_e["rig"] as Rig).position = Vector3(10.5, 0, 1.5)
+				for ei3 in range(1, entities.size()):
+					entities[ei3]["parked"] = true
+					(entities[ei3]["rig"] as Rig).visible = false
+					(entities[ei3]["label"] as Label3D).visible = false
+					(entities[ei3]["bar"] as Label3D).visible = false
+				cam_target = Vector3(4.3, 0.8, -2.6)
+				cam_ortho = 4.8
+			"lowpoly_sample":
+				seed_rpg_demo()
+				medical_debt = 0
+				var look_cfg := {"armor": Color("#4a4258"), "edge": Color("#7a7288"),
+					"cloth": Color("#7a7288"), "pants": Color("#2e2c38"),
+					"shoes": Color("#201e26"), "dark": Color("#201e26"),
+					"accent": Color("#84c4bd"), "bulk": 0.95,
+					"skin": Color("#e8c0a0"), "hair": Color("#1c1410"),
+					"style": "civilian_m", "pouch": true}
+				spawn_npc(Vector3(3.4, 0, -0.8), 0.8, look_cfg, "vendor")
+				var cur_n: Dictionary = npcs[-1]
+				var low_cfg := look_cfg.duplicate()
+				low_cfg["lowpoly_sample"] = true
+				spawn_npc(Vector3(5.2, 0, -0.8), 0.8, low_cfg, "vendor")
+				var low_n: Dictionary = npcs[-1]
+				_apply_npc_idle(cur_n)
+				_apply_npc_idle(low_n)
+				for pair in [[cur_n, "现行路人"], [low_n, "低边样件"]]:
+					var tl := Label3D.new()
+					tl.text = str(pair[1])
+					tl.font = font
+					tl.font_size = 64
+					tl.pixel_size = 0.0020
+					tl.modulate = Color(0.95, 0.92, 0.82)
+					tl.outline_size = 8
+					tl.outline_modulate = Color(0, 0, 0, 0.85)
+					tl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+					tl.position = (pair[0]["rig"] as Rig).position + Vector3(0, 2.15, 0)
+					add_child(tl)
+				var cur_actor: Node3D = (cur_n["rig"] as Rig).visual_root
+				var low_actor: Node3D = (low_n["rig"] as Rig).visual_root
+				print("[lowpoly] current tris=", cur_actor.tri_count(),
+					" parts=", cur_actor.part_count(),
+					" low tris=", low_actor.tri_count(),
+					" parts=", low_actor.part_count())
+				(hero_e["rig"] as Rig).position = Vector3(10.5, 0, 1.5)
+				for ei5 in range(1, entities.size()):
+					entities[ei5]["parked"] = true
+					(entities[ei5]["rig"] as Rig).visible = false
+					(entities[ei5]["label"] as Label3D).visible = false
+					(entities[ei5]["bar"] as Label3D).visible = false
+				cam_target = Vector3(4.3, 0.9, -0.8)
+				cam_ortho = 4.8
+			"battle_shout":
+				seed_rpg_demo()
+				medical_debt = 0
+				var g1: Dictionary = entities[1]
+				var g2: Dictionary = entities[2]
+				g1["faction"] = "gang"
+				g2["faction"] = "guard"
+				(g1["rig"] as Rig).position = Vector3(3.2, 0, -0.8)
+				(g2["rig"] as Rig).position = Vector3(5.6, 0, -0.8)
+				(g1["rig"] as Rig).rotation.y = 0.8
+				(g2["rig"] as Rig).rotation.y = 0.8
+				for ge2 in [g1, g2]:
+					ge2["parked"] = false
+					(ge2["rig"] as Rig).visible = true
+					(ge2["label"] as Label3D).visible = true
+				maybe_battle_shout(g1, true)
+				maybe_battle_shout(g2, true)
+				(hero_e["rig"] as Rig).position = Vector3(10.5, 0, 1.5)
+				cam_target = Vector3(4.4, 0.9, -0.8)
+				cam_ortho = 5.2
+			"npc_separate":
+				seed_rpg_demo()
+				medical_debt = 0
+				var trio: Array = []
+				for n5 in npcs:
+					if bool(n5.get("wander", false)):
+						trio.append(n5)
+				for ti in range(mini(3, trio.size())):
+					var tn: Dictionary = trio[ti]
+					(tn["rig"] as Rig).position = Vector3(4.4, 0, -1.6) # 先贴同一点
+					(tn["rig"] as Rig).rotation.y = 0.85 + ti * 0.5
+					(tn["rig"] as Rig).visible = true
+				separate_npcs()
+				for ti2 in range(mini(3, trio.size())):
+					_apply_npc_idle(trio[ti2])
+				(hero_e["rig"] as Rig).position = Vector3(10.5, 0, 1.5)
+				for ei4 in range(1, entities.size()):
+					entities[ei4]["parked"] = true
+					(entities[ei4]["rig"] as Rig).visible = false
+					(entities[ei4]["label"] as Label3D).visible = false
+					(entities[ei4]["bar"] as Label3D).visible = false
+				cam_target = Vector3(4.4, 0.8, -1.6)
+				cam_ortho = 4.6
 			"crime_container", "crime_warn", "crime_wanted":
 				seed_rpg_demo()
 				medical_debt = 0
@@ -8632,8 +8847,8 @@ func _ready() -> void:
 				hero_e["armor"] = equip_def_total()
 				update_hero_prof()
 				if hud_shot == "growth_event":
-					add_event("combat", "成长：单手直刃 +0.21（命中）", "growth", 0.21)
-					add_event("combat", "成长：防御 +0.18（招架）", "growth2", 0.18)
+					add_event("quest", "熟练度提升：单手直刃 熟练（20.0）")
+					add_event("npc", "被「爪刃混混」盯上")
 					refresh_event_bar()
 				else:
 					open_menu("skills" if hud_shot == "growth_skills" else "char")
@@ -10491,7 +10706,7 @@ func play_sfx(cat: String, vol_db: float, pitch: float, pos := Vector3.INF) -> v
 	sfx_event_log.append([game_t, cat, vi, vol, pit, pan])
 
 # ---------- v0.5 头顶漂浮小字 ----------
-func spawn_float(e: Dictionary, text: String, c: Color) -> void:
+func spawn_float(e: Dictionary, text: String, c: Color, life := 0.85) -> void:
 	if e.is_empty() or font == null:
 		return
 	var mine: Array = []
@@ -10515,7 +10730,7 @@ func spawn_float(e: Dictionary, text: String, c: Color) -> void:
 	var rig: Rig = e["rig"]
 	l.position = rig.position + Vector3(0, 2.52, 0)
 	add_child(l)
-	floaters.append({"node": l, "t": 0.0, "life": 0.85, "owner": e})
+	floaters.append({"node": l, "t": 0.0, "life": life, "owner": e})
 	float_count += 1
 
 func update_floaters(delta: float) -> void:
@@ -10646,7 +10861,7 @@ func setup_shot_kind() -> void:
 		(entities[2]["rig"] as Rig).position = Vector3(-1.25, 0, 1.65)
 		(entities[2]["rig"] as Rig).rotation.y = 0.55
 		cam_target = Vector3(0.0, 0.85, 0.4)
-		cam_ortho = 4.6
+		cam_ortho = 4.3
 	elif shot_kind == "floattext":
 		(hero_e["rig"] as Rig).position = Vector3(-0.9, 0, 0.7)
 		(hero_e["rig"] as Rig).rotation.y = 2.25
@@ -11454,6 +11669,60 @@ func spawn_sparks(pos: Vector3, c: Color) -> void:
 		sparks.append({"node": s, "vel": Vector3(rng.randf_range(-1.6, 1.6), rng.randf_range(0.6, 2.4), rng.randf_range(-1.6, 1.6)), "t": 0.0})
 
 
+## 开战头顶喊话: 按身份分池, 脏话尺度按 Hao 例句, 概率触发不刷屏
+const BATTLE_SHOUTS := {
+	"guard": ["站住！他妈的别跑！", "操！再动一下试试！", "放下刀！你完了！",
+		"妈的，敢在老子地盘闹事？", "跪下！不然打断你的腿！",
+		"他妈的，敬酒不吃吃罚酒！", "都给我上！弄死他！", "跑？跑得了吗你！"],
+	"gang": ["操！你他妈完了今天！", "杀了你这个鸡巴人！", "妈的，砍死他！",
+		"你他妈找死是吧？", "操你妈的，敢动我们的人？", "今天不卸你一条腿我不姓这个姓！",
+		"鸡巴玩意儿，过来受死！", "他妈的，往死里打！"],
+	"street": ["操！你他妈完了今天！", "杀了你这个鸡巴人！", "妈的，老子跟你拼了！",
+		"你他妈别欺人太甚！", "操！有种别跑！", "今天不是你死就是我亡！",
+		"鸡巴人，纳命来！", "他妈的，砍的就是你！"],
+	"story": ["操！你他妈完了今天！", "杀了你这个鸡巴人！", "妈的，这事没完！",
+		"你他妈逼我的！", "今天谁也别想走！", "操！老子等这一天很久了！",
+		"他妈的，动手！", "你完了，听见没有？你完了！"]}
+var battle_shout_window_t := -99.0
+var battle_shout_window_n := 0
+
+func battle_shout_identity(e: Dictionary) -> String:
+	var faction := str(e.get("faction", ""))
+	if faction in ["guard", "gang"]:
+		return faction
+	if str(e.get("story_id", "")) != "" or str(e.get("quest_encounter", "")) != "":
+		return "story"
+	var nm := str(e.get("name", ""))
+	if "守卫" in nm or "值守" in nm or "队长" in nm:
+		return "guard"
+	if "帮派" in nm or "地头蛇" in nm or "打手" in nm:
+		return "gang"
+	return "street"
+
+func maybe_battle_shout(e: Dictionary, force := false) -> String:
+	if e.is_empty() or bool(e.get("dead", false)) or str(e.get("kind", "")) == "hero":
+		return ""
+	if not force:
+		if rng.randf() > 0.45: # 不是每个必喊
+			return ""
+		if game_t - float(e.get("shout_t", -99.0)) < 25.0:
+			return ""
+		if game_t - battle_shout_window_t > 4.0:
+			battle_shout_window_t = game_t
+			battle_shout_window_n = 0
+		if battle_shout_window_n >= 2: # 同场最多两人喊, 不刷屏
+			return ""
+		battle_shout_window_n += 1
+	e["shout_t"] = game_t
+	var pool: Array = BATTLE_SHOUTS[battle_shout_identity(e)]
+	var last := str(e.get("shout_last", ""))
+	var line := str(pool[rng.randi_range(0, pool.size() - 1)])
+	if line == last and pool.size() > 1: # 轮换不连喊同一句
+		line = str(pool[(pool.find(line) + 1) % pool.size()])
+	e["shout_last"] = line
+	spawn_float(e, line, Color(1.0, 0.72, 0.45), 2.2)
+	return line
+
 ## v0.8 仇恨自动对峙反击: 被攻击/被锁定/格挡招架后自行转入对峙立回
 ## 并反击该对手, 不等玩家点击。玩家点击地面移动/搜刮设抑制窗可覆盖
 ## (撤退优先), 点新目标切换对手; 包扎中/菜单中不触发(被打先按打断
@@ -11462,9 +11731,12 @@ func auto_engage(victim: Dictionary, attacker: Dictionary, reason: String) -> vo
 	if victim.is_empty() or attacker.is_empty() or victim["dead"] or attacker["dead"]:
 		return
 	if victim["kind"] != "hero":
+		var was_aggro: bool = bool(victim.get("aggro", false))
 		victim["aggro"] = true
 		victim["target"] = attacker
 		victim["state"] = "combat"
+		if not was_aggro:
+			maybe_battle_shout(victim)
 		victim["cool"] = minf(float(victim["cool"]), 0.40)
 		print("[auto-engage] ", victim["name"], " -> ", attacker["name"], " reason=", reason)
 		return
@@ -11495,8 +11767,8 @@ func auto_engage(victim: Dictionary, attacker: Dictionary, reason: String) -> vo
 	victim["cool"] = minf(float(victim["cool"]), 0.35)
 	if not already:
 		auto_engage_count += 1
-		spawn_float(victim, "自动对峙", Color(0.55, 0.95, 0.90))
-		log_msg("被「%s」盯上，自动对峙反击（点地面可撤退）" % attacker["name"])
+		maybe_battle_shout(attacker)
+		log_msg("被「%s」盯上" % attacker["name"])
 		print("[auto-engage] hero -> ", attacker["name"], " reason=", reason, " count=", auto_engage_count)
 
 ## ---------- 倒地动画 (Hao: 不要瞬发平躺, 按最后一击方向倒;
@@ -11849,7 +12121,7 @@ func demodeath_setup() -> void:
 	(hero_e["rig"] as Rig).position = Vector3(0.4, 0, 2.6)
 	apply_pose(hero_e, pose_daily("hero"))
 	cam_target = Vector3(2.0, 0.7, 1.0)
-	cam_ortho = 4.6
+	cam_ortho = 4.3
 	demodeath_step = 0
 	demodeath_t = 0.0
 
@@ -13360,6 +13632,7 @@ func start_quest_battle(encounter: String, result_node: String) -> bool:
 			e["aggro"] = true
 			e["target"] = hero_e
 			e["state"] = "combat"
+			maybe_battle_shout(e)
 	sync_alley_npcs()
 	sync_chain_npcs()
 	add_event("quest", str(spec["label"]) + "开始", encounter + "_start", 1.0)
@@ -14367,6 +14640,9 @@ func classify_log(s: String) -> Array:
 			return []
 	if "熟练度：" in s:
 		return []
+	# 事件栏降噪: 逐次成长获得不显示, 仅升级/档位提升提示
+	if s.begins_with("成长："):
+		return []
 	if s.begins_with("搜刮取走") or s.begins_with("搜刮：") and "零件" not in s:
 		return ["loot", "", 0.0, 0.0]
 	if s.begins_with("搜刮："):
@@ -14403,7 +14679,8 @@ func classify_log(s: String) -> Array:
 		if w in s:
 			return ["npc", "", 0.0, 0.0]
 	if s.begins_with("任务完成") or s.begins_with("任务奖励") \
-			or "熟练度提升" in s or s.begins_with("等级提升"):
+			or "熟练度提升" in s or "防御提升" in s \
+			or "韧性提升" in s or s.begins_with("等级提升"):
 		return ["quest", "", 0.0, 0.0]
 	if "心脏是租来的" in s:
 		return ["quest", "heart", 0.0, 0.0]
@@ -14431,6 +14708,8 @@ func event_text(e: Dictionary) -> String:
 
 func add_event(cat: String, base: String, key := "", amount := 0.0,
 		amount2 := 0.0, window := 6.0) -> void:
+	if base.begins_with("成长："):
+		return # 逐次成长获得不进事件栏, 仅升级时提示
 	if key != "" and not events.is_empty():
 		var last: Dictionary = events[events.size() - 1]
 		if str(last["key"]) == key and game_t - float(last["t"]) <= window:
@@ -14725,7 +15004,10 @@ func load_save() -> void:
 	f.close()
 	if not (parsed is Dictionary):
 		return
-	events = (parsed.get("events", []) as Array).slice(-200)
+	# 旧档事件栏里的逐次成长刷屏读档时过滤, 只留升级提示
+	events = (parsed.get("events", []) as Array).filter(
+		func(e): return not str((e as Dictionary).get("base", "")) \
+			.begins_with("成长：")).slice(-200)
 	amb_volume = clampf(float(parsed.get("amb_volume", 0.70)), 0.0, 1.0) # S1 环境音音量设置保存
 	apply_amb_bus()
 	if amb_slider:
@@ -15383,6 +15665,59 @@ func event_audit() -> void:
 		counts[fid] = n
 	if counts != {"all": 5, "combat": 2, "loottrade": 2, "npcquest": 1}:
 		fails.append("filter_counts:" + str(counts))
+	# 事件栏降噪: 逐次成长不进栏, 仅档位/等级提升提示; 盯上简化
+	var foe_e: Dictionary = entities[1]
+	foe_e.erase("growth_weapon_gain"); foe_e.erase("growth_def_gain")
+	foe_e.erase("growth_def_n"); foe_e.erase("growth_tough_gain")
+	foe_e.erase("growth_hits_taken")
+	var ev_before := events.size()
+	log_msg("成长：单手直刃 +0.14（招架）")
+	add_event("combat", "成长：防御 +0.18（招架）", "growth_def", 0.18)
+	weapon_skill["single"] = 10.0
+	gain_weapon_skill("single", GROWTH_HIT, foe_e, "命中")
+	defense_skill = 10.0
+	gain_defense(foe_e, "招架")
+	toughness_skill = 10.0
+	gain_toughness(foe_e, 25.0)
+	if events.size() != ev_before:
+		fails.append("growth_spam_in_events +%d" % (events.size() - ev_before))
+	if skill_of("single") <= 10.0 or defense_skill <= 10.0 \
+			or toughness_skill <= 10.0:
+		fails.append("growth_not_settled skill=%.2f def=%.2f tough=%.2f" % [
+			skill_of("single"), defense_skill, toughness_skill])
+	foe_e.erase("growth_weapon_gain"); foe_e.erase("growth_def_gain")
+	foe_e.erase("growth_def_n"); foe_e.erase("growth_tough_gain")
+	foe_e.erase("growth_hits_taken")
+	weapon_skill["single"] = 19.99
+	gain_weapon_skill("single", GROWTH_HIT, foe_e, "命中")
+	defense_skill = 19.99
+	gain_defense(foe_e, "招架")
+	toughness_skill = 49.995
+	gain_toughness(foe_e, 25.0)
+	hero_level = 1
+	hero_exp = 19
+	gain_exp(1)
+	var upgrade_texts: Array = []
+	for e2 in events.slice(ev_before):
+		upgrade_texts.append(str(e2["text"]))
+	if upgrade_texts.size() != 4 \
+			or not str(upgrade_texts[0]).begins_with("熟练度提升：") \
+			or not str(upgrade_texts[1]).begins_with("防御提升：") \
+			or not str(upgrade_texts[2]).begins_with("韧性提升：") \
+			or not str(upgrade_texts[3]).begins_with("等级提升"):
+		fails.append("upgrade_events=" + str(upgrade_texts))
+	foe_e["name"] = "爪刃混混"
+	foe_e["dead"] = false
+	hero_e["state"] = "idle"
+	hero_e["target"] = null
+	hero_e["manual_target"] = null
+	auto_suppress_t = 0.0
+	auto_engage(hero_e, foe_e, "test")
+	if str(events[events.size() - 1]["text"]) != "被「爪刃混混」盯上":
+		fails.append("aggro_text=" + str(events[events.size() - 1]["text"]))
+	hero_e["state"] = "idle"
+	hero_e["target"] = null
+	foe_e["aggro"] = false
 	# 默认栏只显示最近3条且非空
 	refresh_event_bar()
 	var bar_shown := 0
@@ -15400,6 +15735,25 @@ func event_audit() -> void:
 	load_save()
 	if events.size() != saved_events or not discovered_shops.get("noodle", false):
 		fails.append("save_roundtrip")
+	# 开战喊话: 身份分池/概率不全喊/轮换
+	var foe_s: Dictionary = entities[1]
+	foe_s["faction"] = "gang"
+	var line1 := maybe_battle_shout(foe_s, true)
+	if line1 not in BATTLE_SHOUTS["gang"]:
+		fails.append("shout_pool_gang")
+	foe_s["faction"] = "guard"
+	if maybe_battle_shout(foe_s, true) not in BATTLE_SHOUTS["guard"]:
+		fails.append("shout_pool_guard")
+	foe_s.erase("faction")
+	var shout_n := 0
+	for _si in range(40):
+		foe_s["shout_t"] = -99.0
+		battle_shout_window_t = -99.0
+		battle_shout_window_n = 0
+		if maybe_battle_shout(foe_s) != "":
+			shout_n += 1
+	if shout_n == 0 or shout_n >= 40:
+		fails.append("shout_probability n=%d/40" % shout_n)
 	print("EVENT_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" events=", events.size(), " counts=", counts,
 		" texts=", events.map(func(e: Dictionary) -> String: return str(e["text"])))
@@ -15780,14 +16134,13 @@ func gain_weapon_skill(kind: String, base: float, foe: Dictionary,
 		foe["growth_weapon_gain"] = rec
 	weapon_skill[kind] = clampf(cur + gain, 0.0, 100.0)
 	weapon_xp[kind] = int(weapon_xp.get(kind, 0)) + 1 # 命中统计兼容
-	var crossed := int(cur / 5.0) < int(weapon_skill[kind] / 5.0)
-	if crossed or skill_tier(weapon_skill[kind]) > skill_tier(cur):
-		log_msg("%s熟练度 %.1f（%s）" % [WEAPON_STATS[kind]["name"],
-			weapon_skill[kind], PROF_NAMES[weapon_prof_tier(kind)]])
-		spawn_float(hero_e, "%s %.0f" % [WEAPON_STATS[kind]["name"],
-			weapon_skill[kind]], Color(0.55, 0.98, 0.92))
-	add_event("combat", "成长：%s +%.2f（%s）" % [
-		WEAPON_STATS[kind]["name"], gain, label], "growth_" + kind, gain)
+	# 逐次获得不显示; 仅熟练度档位提升 (新手->熟练->高手) 时提示
+	if skill_tier(weapon_skill[kind]) > skill_tier(cur):
+		add_event("quest", "熟练度提升：%s %s（%.1f）" % [
+			WEAPON_STATS[kind]["name"],
+			PROF_NAMES[weapon_prof_tier(kind)], weapon_skill[kind]])
+		spawn_float(hero_e, "%s %s" % [WEAPON_STATS[kind]["name"],
+			PROF_NAMES[weapon_prof_tier(kind)]], Color(0.55, 0.98, 0.92))
 	update_hero_prof()
 	if not hero_e.is_empty():
 		hero_e["armor"] = equip_def_total() # 大师减伤随熟练度更新
@@ -15807,11 +16160,13 @@ func gain_defense(foe: Dictionary, label: String) -> float:
 	gain = minf(gain, GROWTH_DEF_CAP - gained)
 	foe["growth_def_gain"] = gained + gain
 	foe["growth_def_n"] = n + 1
+	var def_before := defense_skill
 	defense_skill = clampf(defense_skill + gain, 0.0, 100.0)
 	if not hero_e.is_empty():
 		hero_e["armor"] = equip_def_total()
-	add_event("combat", "成长：防御 +%.2f（%s）" % [gain, label],
-		"growth_def", gain)
+	if skill_tier(defense_skill) > skill_tier(def_before):
+		add_event("quest", "防御提升：%s（%.1f）" % [
+			PROF_NAMES[skill_tier(defense_skill)], defense_skill])
 	save_dirty = true
 	return gain
 
@@ -15829,9 +16184,11 @@ func gain_toughness(foe: Dictionary, dmg: float) -> float:
 	gain = minf(gain, GROWTH_TOUGH_CAP - gained)
 	foe["growth_tough_gain"] = gained + gain
 	foe["growth_hits_taken"] = n + 1
+	var tough_before := toughness_skill
 	toughness_skill = clampf(toughness_skill + gain, 0.0, 100.0)
-	add_event("combat", "成长：韧性 +%.2f（受击）" % gain,
-		"growth_tough", gain)
+	if skill_tier(toughness_skill) > skill_tier(tough_before):
+		add_event("quest", "韧性提升：%s（%.1f）" % [
+			PROF_NAMES[skill_tier(toughness_skill)], toughness_skill])
 	save_dirty = true
 	return gain
 
@@ -15840,12 +16197,18 @@ func gain_defeat_growth() -> void:
 	if game_t - last_defeat_growth_t < 180.0:
 		return
 	last_defeat_growth_t = game_t
+	var def_before2 := defense_skill
+	var tough_before2 := toughness_skill
 	defense_skill = clampf(defense_skill + 0.8 * growth_decay(defense_skill),
 		0.0, 100.0)
 	toughness_skill = clampf(toughness_skill
 		+ 1.2 * growth_decay(toughness_skill), 0.0, 100.0)
-	add_event("combat", "成长：战败磨练 防御%.1f 韧性%.1f" % [
-		defense_skill, toughness_skill], "growth_defeat", 1.0)
+	if skill_tier(defense_skill) > skill_tier(def_before2):
+		add_event("quest", "防御提升：%s（%.1f）" % [
+			PROF_NAMES[skill_tier(defense_skill)], defense_skill])
+	if skill_tier(toughness_skill) > skill_tier(tough_before2):
+		add_event("quest", "韧性提升：%s（%.1f）" % [
+			PROF_NAMES[skill_tier(toughness_skill)], toughness_skill])
 	save_dirty = true
 
 func gain_weapon_xp(kind: String, n := 1) -> void:
@@ -17089,6 +17452,10 @@ func growth_audit() -> void:
 	var g_ctr := gain_weapon_skill("single", GROWTH_COUNTER, claw, "反击")
 	if not (g_hit < g_parry and g_parry < g_ctr):
 		fails.append("settle_order %.3f/%.3f/%.3f" % [g_hit, g_parry, g_ctr])
+	for e3 in events:
+		if str(e3.get("base", "")).begins_with("成长："):
+			fails.append("growth_spam_event=" + str(e3["base"]))
+			break
 	# 强敌收益 > 弱敌 (同熟练度)
 	enemy_prof = 0
 	weapon_skill["single"] = 10.0
@@ -19153,11 +19520,11 @@ func _npc_path_move(n: Dictionary, delta: float, target: Vector3,
 		n["vel"] = Vector3.ZERO
 		n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
 		return 2
-	# 看门狗: 有移动意图但2.5秒位移<0.15 = 卡位
+	# 看门狗: 有移动意图但1.6秒位移<0.12 = 卡位, 重寻+侧步让行
 	n["stuck_t"] = float(n.get("stuck_t", 0.0)) + delta
-	if float(n["stuck_t"]) > 2.5:
+	if float(n["stuck_t"]) > 1.6:
 		var last_np: Vector3 = n.get("stuck_pos", rig.position)
-		if rig.position.distance_to(last_np) < 0.15:
+		if rig.position.distance_to(last_np) < 0.12:
 			n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
 			if int(n.get("stuck_retry", 0)) >= 1:
 				n["stuck_retry"] = 0
@@ -19177,6 +19544,23 @@ func _npc_path_move(n: Dictionary, delta: float, target: Vector3,
 	var sd := steer - rig.position
 	sd.y = 0
 	var want := sd.normalized() * speed if sd.length() > 0.05 else Vector3.ZERO
+	# 分离/让行转向: 1.15m内被推开, 相向时按种子侧向错身不顶牛
+	if want.length() > 0.01:
+		var wdir := want.normalized()
+		for other2 in npcs:
+			if other2 == n or not (other2["rig"] as Rig).visible:
+				continue
+			var od2: Vector3 = rig.position - (other2["rig"] as Rig).position
+			od2.y = 0
+			var dist2 := od2.length()
+			if dist2 < 1.15 and dist2 > 0.001:
+				want += od2.normalized() * (1.15 - dist2) * 1.7
+				var ovel: Vector3 = other2.get("vel", Vector3.ZERO)
+				if ovel.length() > 0.15 and wdir.dot(ovel.normalized()) < -0.45:
+					var side := 1.0 if fmod(float(n["seed"]), 2.0) < 1.0 else -1.0
+					want += Vector3(-wdir.z, 0, wdir.x) * side * 0.55
+		if want.length() > speed * 1.35:
+			want = want.normalized() * speed * 1.35
 	var vel: Vector3 = n.get("vel", Vector3.ZERO)
 	vel = vel.lerp(want, 1.0 - exp(-6.0 * delta))
 	n["vel"] = vel
@@ -19301,6 +19685,38 @@ func update_npc(n: Dictionary, delta: float) -> void:
 	else:
 		_apply_npc_idle(n)
 
+## NPC 全局分离: 待机贴身也推开 (三人贴一起根修), 岗位店员少动
+func separate_npcs() -> void:
+	for _pass in range(3):
+		for i in range(npcs.size()):
+			var a: Dictionary = npcs[i]
+			var ar: Rig = a["rig"]
+			if not ar.visible:
+				continue
+			for j in range(i + 1, npcs.size()):
+				var b: Dictionary = npcs[j]
+				var br: Rig = b["rig"]
+				if not br.visible:
+					continue
+				var d := br.position - ar.position
+				d.y = 0
+				var dist := d.length()
+				var min_d := 0.66
+				if dist >= min_d:
+					continue
+				var dir := d.normalized() if dist > 0.001 else Vector3(
+					sin(float(a["seed"]) * 7.0 + float(b["seed"])), 0,
+					cos(float(a["seed"]) * 7.0 + float(b["seed"]))).normalized()
+				var overlap := min_d - dist
+				var a_fixed := a.has("keeper") and str(a.get("sched_state", "post")) == "post"
+				var b_fixed := b.has("keeper") and str(b.get("sched_state", "post")) == "post"
+				var a_push := overlap * (0.0 if a_fixed and not b_fixed else (1.0 if b_fixed and not a_fixed else 0.5))
+				var b_push := overlap - a_push if not (a_fixed and b_fixed) else overlap * 0.5
+				if a_fixed and b_fixed:
+					a_push = overlap * 0.5
+				ar.position = collide(ar.position - dir * a_push)
+				br.position = collide(br.position + dir * b_push)
+
 # 店员进出柜台的短直行段 (摊内无碰撞, 出口点在摊前道路上)
 func _npc_direct_move(n: Dictionary, delta: float, dest: Vector3) -> int:
 	var rig: Rig = n["rig"]
@@ -19314,6 +19730,7 @@ func _npc_direct_move(n: Dictionary, delta: float, dest: Vector3) -> int:
 		1.0 - exp(-6.0 * delta))
 	n["vel"] = vel
 	rig.position += vel * delta
+	separate_npcs() # 进出柜台也不与人贴身卡住
 	rig.rotation.y = lerp_angle(rig.rotation.y, atan2(d.x, d.z),
 		clampf(delta * 5.0, 0, 1))
 	return 0
@@ -19336,8 +19753,20 @@ func _apply_npc_idle(n: Dictionary) -> void:
 	var tap := maxf(sin(game_t * 1.9 + float(n["seed"]) * 6.0), 0.0)
 	p["ank_r"] = (p["ank_r"] as Vector3) + Vector3(0, tap * 0.028, tap * 0.035)
 	p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(0, tap * 0.012, tap * 0.02)
-	p["wr_r"] = (p["wr_r"] as Vector3) + Vector3(0, brn * 0.012, swn * 0.02)
-	p["wr_l"] = (p["wr_l"] as Vector3) + Vector3(0, -brn * 0.012, -swn * 0.02)
+	if (str(n.get("kind", "")) == "woman" \
+			or str(n.get("style", "")) in ["woman", "civilian_f"]) \
+			and not n.has("keeper"):
+		# 叉腰随呼吸/重心轻微摇摆: 肘腕小幅浮动, 髋侧移略增, 不僵直
+		p["hips"] = (p["hips"] as Vector3) + Vector3(swn * 0.012, 0, 0)
+		p["torso_rot"] = (p.get("torso_rot", Vector3.ZERO) as Vector3) \
+			+ Vector3(brn * 0.008, 0, swn * 0.020)
+		p["el_r"] = (p["el_r"] as Vector3) + Vector3(swn * 0.010, brn * 0.008, 0)
+		p["el_l"] = (p["el_l"] as Vector3) + Vector3(swn * 0.010, brn * 0.008, 0)
+		p["wr_r"] = (p["wr_r"] as Vector3) + Vector3(0, brn * 0.010, swn * 0.008)
+		p["wr_l"] = (p["wr_l"] as Vector3) + Vector3(0, brn * 0.010, swn * 0.008)
+	else:
+		p["wr_r"] = (p["wr_r"] as Vector3) + Vector3(0, brn * 0.012, swn * 0.02)
+		p["wr_l"] = (p["wr_l"] as Vector3) + Vector3(0, -brn * 0.012, -swn * 0.02)
 	if n.has("keeper") and str(n.get("sched_state", "post")) == "post":
 		# 店员营业动作循环: 干活~4.5s -> 招呼/张望~1.6s -> 干活, 不傻站无标签
 		var cyc := fmod(game_t + float(n["seed"]) * 2.7, 6.4)
@@ -20054,6 +20483,8 @@ func _process(delta: float) -> void:
 		separate_bodies()
 		for n in npcs:
 			update_npc(n, sub_d)
+		separate_npcs()
+	update_npc_name_labels()
 	if smoke_bbq:
 		# 串燒青烟不定时: 约7s周期飘3.5s停3.5s, 微量克制
 		smoke_bbq.emitting = shop_is_open("bbq") and fmod(game_t, 7.0) < 3.6
@@ -20096,6 +20527,7 @@ func _process(delta: float) -> void:
 				open_dialogue(trig2)
 		elif hero_e["state"] == "idle":
 			pending_npc_trigger = ""
+	update_container_markers() # 货箱白点慢闪
 	update_crime(delta) # P4-B 治安状态机
 	update_conflict(delta) # P4-C1 独立街区冲突 (不在场也真实推进)
 	update_rumor(delta) # P4-C2 传闻传播/淡忘/回报 (低频)
@@ -22963,6 +23395,133 @@ func npc_audit() -> void:
 		fails.append("anim_frozen=%d" % frozen)
 	if stride_pose > 0:
 		fails.append("stride_pose=%d" % stride_pose)
+	# 女性叉腰待机: 诊所医生双手叉腰/肘外张, 采样摇摆位移
+	var doctor := npc_by_key("npc:doctor")
+	if doctor.is_empty():
+		fails.append("doctor_missing")
+	else:
+		(doctor["rig"] as Rig).visible = true
+		game_t = 10.0
+		_apply_npc_idle(doctor)
+		var dr: Rig = doctor["rig"]
+		var wr0 := dr.hand_r.position
+		var hips0 := dr.hips.position
+		if not (dr.hand_r.position.x > 0.12 and dr.hand_l.position.x < -0.12 \
+				and dr.hand_r.position.y > 0.92 and dr.hand_r.position.y < 1.10 \
+				and dr.hand_l.position.y > 0.92 and dr.hand_l.position.y < 1.10 \
+				and absf(dr.fore_r.position.x) > 0.32 \
+				and absf(dr.fore_l.position.x) > 0.32):
+			fails.append("woman_not_hands_on_hips wr=%s wl=%s elr=%s ell=%s" % [
+				str(dr.hand_r.position), str(dr.hand_l.position),
+				str(dr.fore_r.position), str(dr.fore_l.position)])
+		var sway_max := 0.0
+		for _si in range(40):
+			game_t += 0.1
+			_apply_npc_idle(doctor)
+			sway_max = maxf(sway_max, dr.hand_r.position.distance_to(wr0) \
+				+ dr.hips.position.distance_to(hips0))
+		if sway_max < 0.015:
+			fails.append("woman_idle_no_sway=%.3f" % sway_max)
+	# 戴帽老人背手: 双手腰后/肘贴身, 肩盖长椭球覆盖上臂顶端
+	var old_n := {}
+	for n3 in npcs:
+		if str(n3.get("style", "")) == "oldman":
+			old_n = n3
+			break
+	if old_n.is_empty():
+		fails.append("oldman_missing")
+	else:
+		(old_n["rig"] as Rig).visible = true
+		game_t = 12.0
+		_apply_npc_idle(old_n)
+		var orr: Rig = old_n["rig"]
+		if not (orr.hand_r.position.z < -0.18 and orr.hand_l.position.z < -0.18 \
+				and absf(orr.fore_r.position.x) < 0.36 \
+				and absf(orr.fore_l.position.x) < 0.36):
+			fails.append("oldman_not_hands_behind wr=%s wl=%s elr=%s" % [
+				str(orr.hand_r.position), str(orr.hand_l.position),
+				str(orr.fore_r.position)])
+		for r3 in rigs:
+			if r3["rig"] == orr:
+				var caps: Array = (r3["actor"] as Node3D).shoulder_caps
+				if caps.is_empty() or (caps[0] as MeshInstance3D).scale.y < 0.25:
+					fails.append("shoulder_cap_too_short")
+				break
+	# 三名NPC贴同一点: 全局分离推开不贴身; 相向行走让行不卡死
+	if wander.size() >= 3:
+		for ti3 in range(3):
+			(wander[ti3]["rig"] as Rig).position = Vector3(0, 0, 0)
+			(wander[ti3]["rig"] as Rig).visible = true
+		separate_npcs()
+		var min_pair := 9.9
+		for ai in range(3):
+			for bi in range(ai + 1, 3):
+				min_pair = minf(min_pair, (wander[ai]["rig"] as Rig).position \
+					.distance_to((wander[bi]["rig"] as Rig).position))
+		if min_pair < 0.58:
+			fails.append("npc_trio_still_stuck min_pair=%.2f" % min_pair)
+		var ha: Dictionary = wander[0]
+		var hb: Dictionary = wander[1]
+		(ha["rig"] as Rig).position = Vector3(-3.0, 0, 0)
+		(hb["rig"] as Rig).position = Vector3(3.0, 0, 0)
+		ha["path"] = []; hb["path"] = []
+		ha["vel"] = Vector3.ZERO; hb["vel"] = Vector3.ZERO
+		var head_min := 9.9
+		for _hi in range(160):
+			game_t += 0.05
+			_npc_path_move(ha, 0.05, Vector3(3.0, 0, 0), 1.15)
+			_npc_path_move(hb, 0.05, Vector3(-3.0, 0, 0), 1.15)
+			separate_npcs()
+			head_min = minf(head_min, (ha["rig"] as Rig).position \
+				.distance_to((hb["rig"] as Rig).position))
+		if (ha["rig"] as Rig).position.x < 1.8 or (hb["rig"] as Rig).position.x > -1.8:
+			fails.append("npc_headon_stuck ax=%.2f bx=%.2f" % [
+				(ha["rig"] as Rig).position.x, (hb["rig"] as Rig).position.x])
+		if head_min < 0.40:
+			fails.append("npc_headon_overlap min=%.2f" % head_min)
+	# 全NPC肩盖覆盖上臂顶 (待机/行走同口径)
+	var cap_short := 0
+	for r4 in rigs:
+		var caps2: Array = (r4["actor"] as Node3D).shoulder_caps
+		for cap2 in caps2:
+			if (cap2 as MeshInstance3D).scale.y < 0.22:
+				cap_short += 1
+	if cap_short > 0:
+		fails.append("shoulder_caps_short=%d" % cap_short)
+	# 故事NPC小字名字: 医生有/路人无/字号克制
+	refresh_npc_name_labels()
+	var doc_lab: Label3D = doctor.get("name_label", null) \
+		if not doctor.is_empty() else null
+	if doc_lab == null or doc_lab.text != "诊所医生" \
+			or doc_lab.pixel_size > 0.0018:
+		fails.append("story_name_label_missing")
+	var story_labels := 0
+	for n6 in npcs:
+		if n6.has("name_label"):
+			story_labels += 1
+		if bool(n6.get("wander", false)) and n6.has("name_label"):
+			fails.append("wander_has_name_label")
+			break
+	if story_labels < 12:
+		fails.append("story_labels=%d" % story_labels)
+	# 低边推广: 无剧情路人(闲逛+静态)全低边, 剧情/店员不低边
+	var low_n := 0
+	var low_tris := 0
+	for n7 in npcs:
+		var is_low := bool(n7.get("lowpoly", false))
+		if is_low:
+			low_n += 1
+			for r5 in rigs:
+				if r5["rig"] == n7["rig"]:
+					low_tris += int((r5["actor"] as Node3D).tri_count())
+					break
+		if bool(n7.get("wander", false)) and not is_low:
+			fails.append("wander_not_lowpoly")
+		if (n7.has("dlg_trigger") or n7.has("keeper")) and is_low:
+			fails.append("story_or_keeper_lowpoly")
+	if low_n != 8:
+		fails.append("lowpoly_n=%d" % low_n)
+	print("[lowpoly] promoted n=", low_n, " tris_total=", low_tris)
 	# 店员营业动作在动 (手腕位移), 非僵住
 	var keeper_moved := 0.0
 	for n in npcs:

@@ -903,6 +903,52 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   PASS（font/bag/menu/hud/event/survival/dialogue/quest/trade/
   growth/loot/battle/amb/p34a/p34b/p34c/retry/npc/mus/death/
   retarget/exit/switch/weapon/v08/map/clock/crime/conflict/
-  rumor），font_check missing=0。只修两处，不改地图/剧情/美术，
-  未托管；仓库只推文本 main.gd+README。下一阶段 P5-1 首位队友。
+  rumor；p34c 首跑超时无输出、单独重跑 22s PASS），
+  font_check missing=0。不改地图/剧情，未托管；仓库只推文本
+  main.gd+lowpoly_actor.gd+README。下一阶段 P5-1 首位队友。
+  真机帧率/触屏/出声未测；仍 26 招子集非 48 全量。
+- 同轮逐步修复（Hao 截图追加）：事件栏不再逐次显示熟练度/防御/
+  韧性获得（数值照常结算、技能页照常显示，旧存档刷屏条目读档
+  过滤），仅档位提升（熟练/高手）与等级提升时提示；仇恨提示
+  简化为「被XXX盯上」。女性 NPC 待机改自然叉腰+呼吸/重心轻微
+  摇摆，不再手臂僵直下垂外撇。货箱头顶大字标签取消，改箱体
+  上低亮白色慢速闪烁圆形点（约 3.1 秒周期，空箱点消失），
+  搜刮/偷窃区分保留在点击面板标题与按钮。全 NPC 上臂顶端穿模
+  根修：上臂近端延伸缩短、肩盖加长加粗盖住筒口（待机/行走/
+  背手同口径，npctest 全员肩盖检查）。NPC 互相分离：全局分离
+  推开贴身（岗位店员少动）、行走 1.15m 内分离转向+相向侧向
+  让行、卡住看门狗 1.6 秒重寻；npctest 三人贴同一点分离至
+  ≥0.58m、相向行走互穿不卡死。故事/剧情 NPC 头顶小字名字
+  （约 0.10m 暖白小字，普通路人不加）。开战 NPC 头顶喊话按
+  身份分池（守卫/帮派/街头/剧情各 8 句，脏话尺度按 Hao 例句
+  「操！你他妈完了今天！」「杀了你这个鸡巴人！」），45% 概率
+  触发不是每个必喊、同场 4 秒内最多 2 人、单人 25 秒冷却、
+  不连喊同一句，停留 2.2 秒。
+- 无剧情路人低边模型：同比例同部件（66 件）只降分段数
+  （球 18×12→10×6、锥筒 14→8、头 24→12 段等），样件三角面
+  26676→8788（-67%）。Hao 过目判定合格后已推广到全部无剧情
+  路人（6 名闲逛路人+2 名静态路人共 8 名，低边总三角面
+  72940）；剧情 NPC/店员/主角保持现行模型。npctest 断言
+  闲逛路人全低边、剧情/店员不低边、低边人数=8。
+  截图 screenshots/p4c2fix-*.png
+  （clinic-woman-crate/npc-separate/oldman-back/battle-shout/
+  lowpoly-sample）。
+
+# 夜市断刃 P4-C2-FIX2 低边路人推广（未托管，仓库只推文本）
+
+- Hao 判定低边路人样件合格，推广到全部无剧情路人：6 名闲逛
+  路人+2 名静态路人共 8 名低边（同比例同部件只降分段数，
+  样件三角面 26676→8788 -67%，8 名低边总三角面 72940）；
+  剧情 NPC/店员/主角保持现行模型。npctest 新增断言：闲逛
+  路人全低边、剧情/店员不低边、低边人数=8。
+- 全套回归 30 项 PASS（font/bag/menu/hud/event/survival/
+  dialogue/quest/trade/growth/loot/battle/amb/p34a/p34b/p34c/
+  retry/npc/mus/death/retarget/exit/switch/weapon/v08/map/
+  clock/crime/conflict/rumor），font_check missing=0。
+- 包 export/hosting-p4c2-fix2/：PCK 22401148 字节 SHA256
+  67266d41174388118f6a3877879a83e96e4acf328f6f347420f426a5b0e4eac6，
+  分片 base64 [7467048,7467048,7467048,7467056] 每片 4 的倍数+
+  数组初始化包装，Node 模拟 loader 逐片 atob 逐字节一致，
+  本地 HTTP 200。未托管（主 agent 托管）；仓库只推文本
+  main.gd+lowpoly_actor.gd+README（含 P4-C2-FIX 全部文本）。
   真机帧率/触屏/出声未测；仍 26 招子集非 48 全量。

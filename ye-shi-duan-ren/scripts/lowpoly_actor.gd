@@ -44,7 +44,8 @@ var hip_cover_m: MeshInstance3D # 裤装髋盖: 腹部前移时盖住双腿上�
 var waist_bridge_m: MeshInstance3D # 腰腹桥: 连接骨盆与腹部, 前倾不露缝
 var jacket_parts: Array[MeshInstance3D] = [] # 主角夹克: 领/拉链/口袋/肩盖/袖口/靴筒
 var is_hero := false
-var detailed := false # 主角样板级比例/哑光材质 (主角+路人/NPC)
+var detailed := false
+var lowpoly_sample := false # 无剧情路人低边 (Hao 过目合格已推广): 同比例同部件, 只降分段数 # 主角样板级比例/哑光材质 (主角+路人/NPC)
 var civ_parts: Array[MeshInstance3D] = [] # 路人夹克件: 立领/胸袋/袖口
 static var _mat_cache := {} # 材质共享缓存: 同色同参共用
 var parts: Array = []
@@ -82,8 +83,8 @@ func _sph(size: Vector3, m: Material) -> MeshInstance3D:
 	var sm := SphereMesh.new()
 	sm.radius = 0.5
 	sm.height = 1.0
-	sm.radial_segments = 18
-	sm.rings = 12
+	sm.radial_segments = 10 if lowpoly_sample else 18
+	sm.rings = 6 if lowpoly_sample else 12
 	sm.material = m
 	n.mesh = sm
 	n.scale = size
@@ -96,8 +97,8 @@ func _cone(top_d: float, bot_d: float, m: Material) -> MeshInstance3D:
 	cm.top_radius = top_d * 0.5
 	cm.bottom_radius = bot_d * 0.5
 	cm.height = 1.0
-	cm.radial_segments = 14
-	cm.rings = 2
+	cm.radial_segments = 8 if lowpoly_sample else 14
+	cm.rings = 1 if lowpoly_sample else 2
 	cm.material = m
 	n.mesh = cm
 	return _add(n)
@@ -107,8 +108,8 @@ func _cap(r: float, h: float, m: Material) -> MeshInstance3D:
 	var cm := CapsuleMesh.new()
 	cm.radius = r
 	cm.height = h
-	cm.radial_segments = 12
-	cm.rings = 6
+	cm.radial_segments = 8 if lowpoly_sample else 12
+	cm.rings = 3 if lowpoly_sample else 6
 	cm.material = m
 	n.mesh = cm
 	return _add(n)
@@ -119,7 +120,7 @@ func _disc(r: float, h: float, m: Material) -> MeshInstance3D:
 	cm.top_radius = r
 	cm.bottom_radius = r
 	cm.height = h
-	cm.radial_segments = 20
+	cm.radial_segments = 10 if lowpoly_sample else 20
 	cm.material = m
 	n.mesh = cm
 	return _add(n)
@@ -150,7 +151,7 @@ func _head_mesh(m: Material) -> MeshInstance3D:
 		[-0.166, 0.030, 0.042, -0.008], # 下颌底包颈
 		[-0.174, 0.012, 0.020, -0.006], # 底收口藏入颈柱内
 	]
-	var seg := 24
+	var seg := 12 if lowpoly_sample else 24
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(rings.size() - 1):
@@ -176,6 +177,7 @@ func _head_mesh(m: Material) -> MeshInstance3D:
 
 func make_actor(c: Dictionary) -> void:
 	cfg = c
+	lowpoly_sample = bool(c.get("lowpoly_sample", false))
 	bulk = float(c.get("bulk", 1.0))
 	var style := str(c.get("style", ""))
 	is_hero = style == "hero"
@@ -403,8 +405,9 @@ func apply_arm(i: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3, direct
 	var muscle := float(get_meta("muscle", 1.0))
 	var uw := (.158 if detailed else .125) * (0.78 + 0.22 * bulk) * muscle # 主角上臂加粗(夹克袖)
 	var fw := (.126 if detailed else .098) * muscle
-	limb(segments[4 + i * 2], shoulder, elbow, uw, uw)
-	limb(segments[5 + i * 2], elbow, wrist, fw, fw)
+	# 上臂近端只外延0.04藏入肩盖 (旧0.085平顶穿出肩盖椭球尖端)
+	limb(segments[4 + i * 2], shoulder, elbow, uw, uw, 0.04)
+	limb(segments[5 + i * 2], elbow, wrist, fw, fw, 0.06)
 	_bulge(4 + i * 2, shoulder, elbow, uw, 0.38)
 	_bulge(5 + i * 2, elbow, wrist, fw, 0.30)
 	joints[i * 6].position = shoulder
@@ -418,13 +421,14 @@ func apply_arm(i: int, shoulder: Vector3, elbow: Vector3, wrist: Vector3, direct
 	joints[i * 6 + 1].quaternion = Quaternion(Vector3.UP, fore_dir)
 	joints[i * 6 + 1].scale = Vector3(fw * .95, fw * .85, fw * .95)
 	joints[i * 6 + 2].scale = Vector3(.075, .07, .075)
-	# 袖筒肩盖随上臂轴联动: 中心在肩点略向肘, 椭球长轴沿臂, 全覆盖关节球
+	# 袖筒肩盖随上臂轴联动: 中心略向肩根内收, 长椭球全覆盖上臂顶端
+	# 与关节球 (背手时上臂顶不再穿出肩部)
 	if i < shoulder_caps.size():
 		var cap := shoulder_caps[i]
-		cap.position = shoulder + arm_dir * .015
+		cap.position = shoulder - arm_dir * .020
 		cap.quaternion = Quaternion(Vector3.UP, arm_dir)
-		var cap_d := uw * (1.12 if detailed and not is_hero else 1.34)
-		cap.scale = Vector3(cap_d, .20 if detailed and not is_hero else (.26 if detailed else .23), cap_d)
+		var cap_d := uw * (1.24 if detailed and not is_hero else 1.34)
+		cap.scale = Vector3(cap_d, .27 if detailed and not is_hero else (.26 if detailed else .23), cap_d)
 	var hb := Basis.looking_at(direction.normalized(), Vector3.UP, true) \
 		if direction.length() > .001 and absf(direction.normalized().dot(Vector3.UP)) < 0.95 else Basis.IDENTITY
 	hands[i].position = wrist
@@ -795,3 +799,27 @@ func pose_actor(f: Node3D) -> void:
 			cuff3.position = el3.lerp(wr3, 0.88)
 			var ax4 := (wr3 - el3).normalized() if wr3.distance_to(el3) > .001 else Vector3.DOWN
 			cuff3.quaternion = Quaternion(Vector3.UP, ax4)
+
+## 网格三角面总数 (样件对比/内存估算)
+func tri_count() -> int:
+	var total := 0
+	for ch in get_children():
+		var mi := ch as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for si in range(mi.mesh.get_surface_count()):
+			var arr := mi.mesh.surface_get_arrays(si)
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			if idx.size() > 0:
+				total += idx.size() / 3
+			else:
+				var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				total += verts.size() / 3
+	return total
+
+func part_count() -> int:
+	var n := 0
+	for ch in get_children():
+		if ch is MeshInstance3D:
+			n += 1
+	return n
