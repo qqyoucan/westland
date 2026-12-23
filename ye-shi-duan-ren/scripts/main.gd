@@ -5042,6 +5042,1049 @@ func crime_audit() -> void:
 	get_tree().reload_current_scene()
 
 
+
+## ================= P4-C1 独立街区冲突 =================
+## 2 名巡查守卫 (team2/阵营 patrol, 沿环路巡查) + 2 名帮派成员
+## (team3/阵营 gang, 南街西段活动), 独立身份不占用主线 NPC
+## (守卫队长/仓库值守人仍是对话 NPC, 不复制)。活动单位上限 4。
+## 特定地点南街西段 (CONFLICT_ARENA) + 特定时段 22:00-01:00,
+## 巡查进入该片且帮派在场时自行对峙->交战, 玩家不在场也真实
+## 推进 (实体照常更新, 决策 2Hz 低频)。玩家可围观/离开/介入:
+## 打帮派则守卫关系+, 打守卫则帮派关系+, 被打阵营转而敌视玩家。
+## 平民 (无剧情路人) 看见冲突停作息远离, 结束后恢复。倒地/昏迷
+## 苏醒撤退/重伤/死亡/尸体/搜刮全部走现有 B 轮规则。事件冷却
+## 6 游戏小时; 伤亡替补 12 游戏小时后从街口走入 (尸体未清理/
+## 人未离场前不进场, 不凭空消失不立刻补员)。胜负影响南街暂时
+## 安全程度 -3..3: 守卫胜巡查停留更短更勤+帮派活动点西移避开,
+## 帮派胜帮派活动点东移逼近中央+冲突窗口提前。状态跨存档保留。
+const CONFLICT_ARENA := Vector3(-10.0, 0, 11.0) # 南街西段/中央广场南缘冲突点
+const CONFLICT_MAX_ACTIVE := 4 # 活动单位上限 (2守卫+2帮派)
+const CONFLICT_COOLDOWN_MIN := 360.0 # 事件冷却 6 游戏小时
+const CONFLICT_REPLACE_MIN := 720.0 # 替补 12 游戏小时后从街口进入
+const CONFLICT_PATROL_ROUTE := [Vector3(-19.5, 0, 14.5), Vector3(0.0, 0, 14.5),
+	Vector3(19.5, 0, 14.5), Vector3(19.5, 0, -2.0), Vector3(19.5, 0, -16.0),
+	Vector3(0.0, 0, -16.5), Vector3(-19.5, 0, -16.0), Vector3(-19.5, 0, -2.0)]
+var conflict_test := false
+var conflict_phase := "idle" # idle / standoff / fight
+var conflict_t := 0.0 # 当前阶段计时 (秒)
+var conflict_cooldown_until := -1.0 # 绝对游戏分钟
+var conflict_safety := 0 # 南街暂时安全程度 -3..3
+var conflict_safety_decay_at := -1.0
+var conflict_guard_rel := 0 # 与巡查守卫关系 -5..5
+var conflict_gang_rel := 0 # 与帮派关系 -5..5
+var conflict_hero_side := "" # 玩家介入所助阵营 guard/gang/both(两边都打)
+var conflict_events := 0
+var conflict_last_outcome := ""
+var conflict_tick := 0.0
+var conflict_civ_resume_t := 0.0
+var conflict_replace_at := {} # slot -> 绝对游戏分钟
+var conflict_generation := {} # slot -> 代次
+var conflict_units: Array = [] # 4 个槽位实体 patrol0/patrol1/gang0/gang1
+const CONFLICT_RELOAD_MARKER := "user://ye_shi_conflict_reload.json"
+
+func conflict_abs_min() -> float:
+	return float(world_day_offset * 1440) + world_minutes
+
+func conflict_slot_spec(slot: String) -> Dictionary:
+	match slot:
+		"patrol0":
+			return {"kind": "spear", "faction": "guard", "team": 2,
+				"names": ["巡查守卫阿衡", "巡查守卫阿衡的替补", "巡查守卫新班阿衡"],
+				"pos": Vector3(-19.5, 0, 8.0), "rot": 0.0, "hp": 230.0,
+				"cfg": {"armor": Color("#44526a"), "edge": Color("#a8c8e8"),
+					"cloth": Color("#2e3848"), "dark": Color("#1e242e"),
+					"accent": Color("#59c8e6"), "bulk": 1.10, "skin": Color("#c89878"),
+					"hair": Color("#181a1e"), "style": "security",
+					"pauldron": 0.15, "pouch": true}}
+		"patrol1":
+			return {"kind": "spear", "faction": "guard", "team": 2,
+				"names": ["巡查守卫小兰", "巡查守卫小兰的替补", "巡查守卫新班小兰"],
+				"pos": Vector3(19.5, 0, -8.0), "rot": PI, "hp": 215.0,
+				"cfg": {"armor": Color("#3e5a5e"), "edge": Color("#8ad8d0"),
+					"cloth": Color("#2c3e42"), "dark": Color("#1e2a2e"),
+					"accent": Color("#59e6dc"), "bulk": 0.96, "skin": Color("#e0b090"),
+					"hair": Color("#241418"), "style": "security",
+					"pauldron": 0.13, "pouch": true}}
+		"gang0":
+			return {"kind": "claw", "faction": "gang", "team": 3,
+				"names": ["帮派成员阿彪", "帮派成员阿彪的替补", "帮派新面孔阿彪"],
+				"pos": Vector3(-15.0, 0, 16.5), "rot": -0.6, "hp": 185.0,
+				"cfg": {"armor": Color("#5e3a34"), "edge": Color("#e03a44"),
+					"cloth": Color("#3a2a28"), "dark": Color("#281c1a"),
+					"accent": Color("#ff7a4a"), "bulk": 1.08, "skin": Color("#b57e56"),
+					"hair": Color("#14100e"), "style": "claw",
+					"muscle": 1.20, "pouch": true}}
+		_:
+			return {"kind": "claw", "faction": "gang", "team": 3,
+				"names": ["帮派成员老蛇", "帮派成员老蛇的替补", "帮派新面孔老蛇"],
+				"pos": Vector3(-20.5, 0, 12.0), "rot": 0.8, "hp": 175.0,
+				"cfg": {"armor": Color("#4a3a4e"), "edge": Color("#c85a7a"),
+					"cloth": Color("#332838"), "dark": Color("#201a24"),
+					"accent": Color("#e05a8a"), "bulk": 0.98, "skin": Color("#a8744e"),
+					"hair": Color("#0e0c0a"), "style": "claw",
+					"muscle": 1.10, "pouch": true}}
+
+func conflict_label_color(e: Dictionary) -> Color:
+	return Color(0.45, 0.85, 1.0) if str(e.get("faction", "")) == "guard" \
+		else Color(1.0, 0.55, 0.30)
+
+func is_conflict_unit(e: Dictionary) -> bool:
+	return not e.is_empty() and str(e.get("conflict_id", "")) != ""
+
+func spawn_conflict_unit(slot: String, at_pos := Vector3.INF,
+		generation := 1) -> Dictionary:
+	var spec := conflict_slot_spec(slot)
+	var names: Array = spec["names"]
+	var ename := str(names[mini(generation - 1, names.size() - 1)])
+	var pos: Vector3 = spec["pos"] if at_pos == Vector3.INF else at_pos
+	var e := spawn_entity(str(spec["kind"]), ename, pos, float(spec["rot"]),
+		spec["cfg"], str(spec["kind"]), float(spec["hp"]))
+	e["team"] = int(spec["team"])
+	e["conflict_id"] = slot
+	e["faction"] = str(spec["faction"])
+	e["street"] = false
+	e["story_id"] = ""
+	e["home"] = spec["pos"]
+	e["spawn_home"] = spec["pos"]
+	e["hero_hostile"] = false
+	e["hero_hit_marked"] = false
+	e["lose_hero_t"] = 0.0
+	e["routine_wait"] = 0.0
+	e["bleed_t"] = 0.0
+	e["route_i"] = 0 if slot == "patrol0" else (4 if slot == "patrol1" \
+		else (0 if slot == "gang0" else 2))
+	if str(spec["faction"]) == "guard":
+		e["carry"] = {"money": 24 if slot == "patrol0" else 18,
+			"items": {"bandage": 1, "part": 1}}
+	else:
+		e["carry"] = {"money": 30 if slot == "gang0" else 22,
+			"items": {"part": 2, "bandage": 1} if slot == "gang0" \
+				else {"part": 1, "food_cake": 1}}
+	sync_looted(e)
+	(e["label"] as Label3D).modulate = conflict_label_color(e)
+	(e["bar"] as Label3D).modulate = conflict_label_color(e)
+	apply_pose(e, pose_daily(str(spec["kind"])))
+	return e
+
+func spawn_conflict_units() -> void:
+	conflict_units = []
+	for slot in ["patrol0", "patrol1", "gang0", "gang1"]:
+		conflict_generation[slot] = 1
+		conflict_units.append(spawn_conflict_unit(slot))
+	# 回归测试 (非 conflicttest) 停放隐藏, 不干扰既有验收点击/计数;
+	# 正式游戏与 conflicttest/冲突截图全程活跃
+	if is_test_run() and not conflict_test \
+			and hud_shot not in ["conflict_fight", "conflict_patrol"]:
+		for e in conflict_units:
+			e["parked"] = true
+			(e["rig"] as Rig).visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+
+func conflict_unit_by_slot(slot: String) -> Dictionary:
+	for e in conflict_units:
+		if str(e.get("conflict_id", "")) == slot:
+			return e
+	return {}
+
+func conflict_unit_active(e: Dictionary) -> bool:
+	return is_conflict_unit(e) and not bool(e.get("dead", false)) \
+		and not bool(e.get("parked", false)) and not bool(e.get("freed", false)) \
+		and str(e.get("state", "")) not in ["flee", "gone", "cleaned"]
+
+func conflict_active_units(faction := "") -> Array:
+	var out: Array = []
+	for e in conflict_units:
+		if conflict_unit_active(e) \
+				and (faction == "" or str(e.get("faction", "")) == faction):
+			out.append(e)
+	return out
+
+# 阵营敌对判定: 巡查与帮派只在冲突交战阶段互为敌对 (平时相遇
+# 不打); 与街头敌人/剧情敌人/队友互不敌对 (不误伤中立); 对玩家
+# 只在被玩家攻击后敌视 (不默认攻击玩家); 队友只助玩家所助阵营。
+func is_hostile_pair(a: Dictionary, b: Dictionary) -> bool:
+	if a.is_empty() or b.is_empty() or a == b:
+		return false
+	var a_conf := is_conflict_unit(a)
+	var b_conf := is_conflict_unit(b)
+	if a_conf and b_conf:
+		return str(a.get("faction", "")) != str(b.get("faction", "")) \
+			and conflict_phase == "fight"
+	if a_conf and str(b.get("kind", "")) == "hero":
+		return bool(a.get("hero_hostile", false))
+	if b_conf and str(a.get("kind", "")) == "hero":
+		if bool(b.get("hero_hostile", false)):
+			return true
+		var other := "gang" if str(b.get("faction", "")) == "guard" else "guard"
+		return conflict_hero_side == other or conflict_hero_side == "both"
+	if a_conf or b_conf:
+		var conf_e: Dictionary = a if a_conf else b
+		var other_e: Dictionary = b if a_conf else a
+		if int(other_e.get("team", 1)) == 0: # 玩家队友助所助阵营
+			var opp := "gang" if str(conf_e.get("faction", "")) == "guard" else "guard"
+			return conflict_hero_side == opp or conflict_hero_side == "both"
+		return false
+	return int(a.get("team", 1)) != int(b.get("team", 1))
+
+func conflict_routine_point(e: Dictionary) -> Vector3:
+	var i := int(e.get("route_i", 0))
+	if str(e.get("faction", "")) == "guard":
+		return CONFLICT_PATROL_ROUTE[i % CONFLICT_PATROL_ROUTE.size()]
+	# 帮派活动点随安全程度移动: 安全高西移避开, 安全低东移逼近中央
+	var spots := [Vector3(-22.0, 0, 12.0), Vector3(-15.0, 0, 16.5),
+		Vector3(-8.0, 0, 12.5), Vector3(-15.0, 0, 10.5)]
+	var p: Vector3 = spots[i % spots.size()]
+	if conflict_safety >= 2:
+		p.x -= 3.5
+	elif conflict_safety <= -2:
+		p.x += 3.0
+	return p
+
+func conflict_nearest_opponent(e: Dictionary) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := 1e9
+	for o in conflict_units:
+		if o == e or not conflict_unit_active(o):
+			continue
+		if str(o.get("faction", "")) == str(e.get("faction", "")):
+			continue
+		var d := (e["rig"] as Rig).position.distance_to((o["rig"] as Rig).position)
+		if d < best_d:
+			best_d = d
+			best = o
+	return best
+
+# 冲突单位单步移动 (由 update_entity 调用, 返回是否移动中);
+# 交战走现有 combat_step (索敌/对峙/出招/格挡全复用), 巡查/活动
+# 走现有 walk_toward 寻路。撤退 (state=flee) 由通用分支处理。
+func conflict_unit_step(e: Dictionary, delta: float) -> bool:
+	var rig: Rig = e["rig"]
+	e["conflict_run"] = false
+	# 日常恢复: 脱战后自包扎止血 + 缓慢回血 (伤势不凭空消失,
+	# 约 0.8 生命/秒, 重伤需数分钟; 交战中不恢复)
+	if conflict_phase == "idle" and not bool(e.get("hero_hostile", false)):
+		if bool(e.get("bleed", false)):
+			e["bleed_t"] = float(e.get("bleed_t", 0.0)) + delta
+			if float(e["bleed_t"]) >= 4.0:
+				e["bleed"] = false
+				e["bleed_t"] = 0.0
+				spawn_float(e, "包扎止血", Color(0.75, 1.0, 0.88))
+		elif float(e["hp"]) < float(e["maxhp"]):
+			e["hp"] = minf(float(e["maxhp"]), float(e["hp"]) + delta * 0.8)
+	# 被玩家攻击后敌视: 追打玩家 (脱离 26m 持续 6 秒后停手)
+	if bool(e.get("hero_hostile", false)) and not hero_e.is_empty() \
+			and not bool(hero_e.get("dead", false)):
+		var hd := rig.position.distance_to((hero_e["rig"] as Rig).position)
+		if hd < 26.0:
+			e["lose_hero_t"] = 0.0
+			e["aggro"] = true
+			e["target"] = hero_e
+			e["state"] = "combat"
+			e["conflict_run"] = hd > float(e["maai"]) + 1.1
+			return combat_step(e, hero_e, delta)
+		e["lose_hero_t"] = float(e.get("lose_hero_t", 0.0)) + delta
+		if float(e["lose_hero_t"]) >= 6.0:
+			e["hero_hostile"] = false
+			e["hero_hit_marked"] = false
+			e["aggro"] = false
+			e["target"] = null
+			e["state"] = "idle"
+			if conflict_phase == "idle":
+				conflict_hero_side = ""
+	if conflict_phase == "fight":
+		var foe := conflict_nearest_opponent(e)
+		if not foe.is_empty():
+			e["aggro"] = true
+			e["target"] = foe
+			e["state"] = "combat"
+			var fd := rig.position.distance_to((foe["rig"] as Rig).position)
+			e["conflict_run"] = fd > float(e["maai"]) + 1.1
+			return combat_step(e, foe, delta)
+		e["aggro"] = false
+		e["target"] = null
+	elif conflict_phase == "standoff":
+		# 对峙: 走到冲突点两侧站位, 持械戒备面向对方
+		var slot_i := 0 if str(e["conflict_id"]).ends_with("0") else 1
+		var side := -2.6 if str(e.get("faction", "")) == "guard" else 2.6
+		var spot := CONFLICT_ARENA + Vector3(side, 0, -1.6 if slot_i == 0 else 1.6)
+		e["guard_t"] = 2.0
+		e["state"] = "combat"
+		if rig.position.distance_to(spot) > 0.8:
+			e["conflict_run"] = rig.position.distance_to(spot) > 6.0
+			return walk_toward(e, spot, delta, 2.6)
+		var opp := conflict_nearest_opponent(e)
+		if not opp.is_empty():
+			face_toward(e, (opp["rig"] as Rig).position, delta, float(e["turn"]))
+		return false
+	# 日常: 守卫沿环路巡查 / 帮派在南街西段活动, 到点停留
+	e["aggro"] = false
+	e["target"] = null
+	if float(e.get("routine_wait", 0.0)) > 0.0:
+		e["routine_wait"] = float(e["routine_wait"]) - delta
+		e["state"] = "idle"
+		return false
+	var dest := conflict_routine_point(e)
+	if rig.position.distance_to(dest) < 0.7:
+		e["route_i"] = int(e.get("route_i", 0)) + 1
+		# 安全程度高: 巡查停留更短 (更勤); 帮派停留更久 (避风头)
+		var base_wait := 5.0 if str(e.get("faction", "")) == "guard" else 9.0
+		if str(e.get("faction", "")) == "guard" and conflict_safety >= 1:
+			base_wait = 2.0
+		if str(e.get("faction", "")) == "gang" and conflict_safety >= 2:
+			base_wait = 14.0
+		e["routine_wait"] = base_wait * rng.randf_range(0.7, 1.3)
+		e["state"] = "idle"
+		return false
+	e["state"] = "move"
+	return walk_toward(e, dest, delta,
+		1.55 if str(e.get("faction", "")) == "guard" else 1.25)
+
+func conflict_hero_near(r := 30.0) -> bool:
+	return not hero_e.is_empty() and (hero_e["rig"] as Rig).position \
+		.distance_to(CONFLICT_ARENA) <= r
+
+func conflict_start() -> void:
+	conflict_phase = "standoff"
+	conflict_t = 3.0
+	conflict_events += 1
+	conflict_hero_side = ""
+	for e in conflict_units:
+		if conflict_unit_active(e):
+			e["aggro"] = false
+			e["target"] = null
+			e["routine_wait"] = 0.0
+			spawn_float(e, "站住！" if str(e.get("faction", "")) == "guard" \
+				else "找死？", Color(1.0, 0.72, 0.45))
+	conflict_assign_civilians()
+	if conflict_hero_near():
+		add_event("npc", "南街西段巡查守卫与帮派成员对峙（可围观、介入或离开）")
+	save_dirty = true
+
+func conflict_begin_fight() -> void:
+	conflict_phase = "fight"
+	conflict_t = 0.0
+	for e in conflict_units:
+		if conflict_unit_active(e):
+			var foe := conflict_nearest_opponent(e)
+			if not foe.is_empty():
+				e["aggro"] = true
+				e["target"] = foe
+				e["state"] = "combat"
+	if conflict_hero_near():
+		add_event("combat", "南街西段街区冲突打起来了，平民正在躲避")
+	save_dirty = true
+
+func conflict_end(outcome: String) -> void:
+	conflict_phase = "idle"
+	conflict_t = 0.0
+	conflict_last_outcome = outcome
+	conflict_cooldown_until = conflict_abs_min() + CONFLICT_COOLDOWN_MIN
+	conflict_civ_resume_t = 3.0
+	for e in conflict_units:
+		if conflict_unit_active(e):
+			e["aggro"] = false
+			e["target"] = null
+			e["state"] = "idle"
+			e["bleed"] = false # 幸存者自行包扎, 不战后出血倒地
+			e["hero_hit_marked"] = false
+	var msg := ""
+	match outcome:
+		"guard_win":
+			conflict_safety = mini(3, conflict_safety + 1)
+			conflict_safety_decay_at = conflict_abs_min() + 720.0
+			msg = "街区冲突结束：巡查守卫占上风，南街暂时更安全（巡查更勤，帮派避开）"
+		"gang_win":
+			conflict_safety = maxi(-3, conflict_safety - 1)
+			conflict_safety_decay_at = conflict_abs_min() + 720.0
+			msg = "街区冲突结束：帮派占上风，南街暂时更危险（帮派活动逼近中央）"
+		_:
+			msg = "街区冲突结束：双方停手散开，南街暂时平静"
+	if conflict_hero_near(36.0):
+		add_event("npc", msg + "（安全程度 %d）" % conflict_safety)
+	save_dirty = true
+	refresh_hud()
+
+# 平民避让: 无剧情路人看见冲突 (距离+视线) 停作息远离, 结束后恢复;
+# 剧情 NPC/店员豁免 (防任务卡死/店铺无人), 不会被误伤 (无血量系统)
+func conflict_assign_civilians() -> void:
+	if conflict_phase == "idle":
+		return
+	var safe_spots := [Vector2(4.0, 18.0), Vector2(8.0, 11.0),
+		Vector2(-24.0, 20.0), Vector2(2.0, 20.0), Vector2(-24.0, 6.0)]
+	for n in npcs:
+		if bool(n.get("conflict_flee", false)) or n.has("keeper_id") \
+				or str(n.get("dlg_trigger", "")) != "" \
+				or str(n.get("crime_role", "")) != "":
+			continue
+		var rig: Rig = n["rig"]
+		if not rig.visible:
+			continue
+		if rig.position.distance_to(CONFLICT_ARENA) > 12.0:
+			continue
+		if not crime_los_clear(rig.position + Vector3(0, 1.4, 0),
+				CONFLICT_ARENA + Vector3(0, 1.2, 0)):
+			continue
+		var best := Vector3.ZERO
+		var best_score := 1e9
+		for sp in safe_spots:
+			var cand := Vector3(sp.x, 0, sp.y)
+			if cand.distance_to(CONFLICT_ARENA) < 13.0:
+				continue
+			var score := rig.position.distance_to(cand)
+			if score < best_score:
+				best_score = score
+				best = cand
+		if best == Vector3.ZERO:
+			continue
+		n["conflict_flee"] = true
+		n["conflict_flee_dest"] = best
+		n["path"] = []
+		spawn_float(n, "快躲开！", Color(0.98, 0.85, 0.55))
+
+func conflict_civilian_step(n: Dictionary, delta: float) -> bool:
+	# 返回 true=已接管本帧 (避让中), false=恢复正常作息
+	if not bool(n.get("conflict_flee", false)):
+		return false
+	if conflict_phase == "idle" and conflict_civ_resume_t <= 0.0:
+		n.erase("conflict_flee")
+		n.erase("conflict_flee_dest")
+		n["path"] = []
+		if not schedule_frozen():
+			n["sched_state"] = ""
+			evaluate_schedules() # 恢复原作息派单
+		return false
+	var rig: Rig = n["rig"]
+	var dest: Vector3 = n.get("conflict_flee_dest", rig.position)
+	var r := _npc_path_move(n, delta, dest, 2.6, true)
+	if r == 0:
+		n["phase"] = float(n["phase"]) + delta * 8.5
+		if not npc_sim_fast:
+			var wp := pose_walk("npc", float(n["phase"]), true)
+			var sw := sin(float(n["phase"])) * 0.24
+			wp["wr_r"] = Vector3(0.28, 0.95, sw)
+			wp["wr_l"] = Vector3(-0.28, 0.95, -sw)
+			wp.erase("grip")
+			wp.erase("blade_dir")
+			apply_npc_pose(n, wp)
+	elif r == 2:
+		n["path"] = []
+	else:
+		_apply_npc_idle(n)
+		face_toward({"rig": rig, "turn": 5.0}, CONFLICT_ARENA, delta, 5.0)
+	return true
+
+# 玩家介入: 命中某阵营成员 -> 该阵营敌视玩家, 另一阵营关系+
+func conflict_on_hero_hit(victim: Dictionary) -> void:
+	var faction := str(victim.get("faction", ""))
+	var assisted := "gang" if faction == "guard" else "guard"
+	victim["hero_hostile"] = true
+	victim["target"] = hero_e
+	victim["aggro"] = true
+	if str(victim.get("state", "")) == "flee":
+		victim["state"] = "combat"
+	for e in conflict_units:
+		if not conflict_unit_active(e):
+			continue
+		if str(e.get("faction", "")) == faction:
+			e["hero_hostile"] = true # 同阵营共同敌视 (目标保留原对手)
+		elif e.get("target", null) == hero_e:
+			e["target"] = null
+			e["hero_hostile"] = false
+	if bool(victim.get("hero_hit_marked", false)):
+		return
+	victim["hero_hit_marked"] = true
+	if conflict_hero_side == faction or conflict_hero_side == "both":
+		conflict_hero_side = "both" # 两边都打, 两边都敌视
+	else:
+		conflict_hero_side = assisted
+	if faction == "guard":
+		conflict_guard_rel = clampi(conflict_guard_rel - 2, -5, 5)
+		conflict_gang_rel = clampi(conflict_gang_rel + 1, -5, 5)
+		add_event("npc", "你攻击巡查守卫：守卫敌视你，帮派对你改观（守卫关系 %d，帮派关系 %d）"
+			% [conflict_guard_rel, conflict_gang_rel])
+	else:
+		conflict_gang_rel = clampi(conflict_gang_rel - 2, -5, 5)
+		conflict_guard_rel = clampi(conflict_guard_rel + 1, -5, 5)
+		add_event("npc", "你攻击帮派成员：帮派敌视你，巡查守卫对你改观（守卫关系 %d，帮派关系 %d）"
+			% [conflict_guard_rel, conflict_gang_rel])
+	save_dirty = true
+
+func update_conflict(delta: float) -> void:
+	if conflict_units.is_empty():
+		return
+	# 阶段计时 (真实推进, 玩家不在场同样进行)
+	if conflict_phase == "standoff":
+		conflict_t -= delta
+		if conflict_t <= 0.0:
+			conflict_begin_fight()
+	elif conflict_phase == "fight":
+		conflict_t += delta
+	conflict_civ_resume_t = maxf(0.0, conflict_civ_resume_t - delta)
+	conflict_tick -= delta
+	if conflict_tick > 0.0:
+		return
+	conflict_tick = 0.5 # 决策 2Hz 低频, 战斗本身逐帧真实推进
+	var abs_min := conflict_abs_min()
+	# 安全程度 12 游戏小时后向 0 回归
+	if conflict_safety != 0 and conflict_safety_decay_at > 0.0 \
+			and abs_min >= conflict_safety_decay_at:
+		conflict_safety += (-1 if conflict_safety > 0 else 1)
+		conflict_safety_decay_at = abs_min + 720.0 if conflict_safety != 0 else -1.0
+	# 伤亡替补计时: 倒地/离场/清理后 12 游戏小时, 且人已离场或
+	# 尸体已清理才从街口走入 (不立刻补员, 不与尸体同场复制)
+	for idx in range(conflict_units.size()):
+		var e: Dictionary = conflict_units[idx]
+		var slot := str(e.get("conflict_id", ""))
+		var gone: bool = bool(e.get("freed", false)) \
+			or str(e.get("state", "")) in ["gone", "cleaned"] \
+			or (bool(e.get("parked", false)) and not bool(e.get("dead", false)))
+		if bool(e.get("dead", false)) or gone:
+			if not conflict_replace_at.has(slot):
+				conflict_replace_at[slot] = abs_min + CONFLICT_REPLACE_MIN
+		if gone and conflict_phase == "idle" \
+				and conflict_replace_at.has(slot) \
+				and abs_min >= float(conflict_replace_at[slot]):
+			conflict_replace_at.erase(slot)
+			var gen := int(conflict_generation.get(slot, 1)) + 1
+			conflict_generation[slot] = gen
+			# 旧实体节点释放并移出实体表, 活动单位恒 <=4
+			if is_instance_valid(e.get("rig")):
+				for j in range(rigs.size() - 1, -1, -1):
+					if rigs[j]["rig"] == e["rig"]:
+						rigs.remove_at(j)
+				(e["rig"] as Rig).queue_free()
+			if is_instance_valid(e.get("label")):
+				(e["label"] as Label3D).queue_free()
+			if is_instance_valid(e.get("bar")):
+				(e["bar"] as Label3D).queue_free()
+			entities.erase(e)
+			var entry := EXIT_POINTS[1] if str(e.get("faction", "")) == "guard" \
+				else EXIT_POINTS[0]
+			var ne := spawn_conflict_unit(slot, entry, gen)
+			ne["state"] = "move"
+			conflict_units[idx] = ne
+			if conflict_hero_near(36.0):
+				add_event("npc", "「%s」从街口走进街区接替" % ne["name"])
+			save_dirty = true
+	# 关系极差: 该阵营在近处看见玩家即敌视 (介入后果, 非默认攻击)
+	if not hero_e.is_empty() and not bool(hero_e.get("dead", false)):
+		for e2 in conflict_units:
+			if not conflict_unit_active(e2) or bool(e2.get("hero_hostile", false)):
+				continue
+			var rel := conflict_guard_rel if str(e2.get("faction", "")) == "guard" \
+				else conflict_gang_rel
+			if rel <= -3 and (e2["rig"] as Rig).position.distance_to(
+					(hero_e["rig"] as Rig).position) <= 9.0:
+				e2["hero_hostile"] = true
+				spawn_float(e2, "又是你！", Color(1.0, 0.55, 0.40))
+	if conflict_phase == "fight":
+		conflict_assign_civilians()
+		# 撤退判定: 重伤或同伴倒下且自身伤重 -> 逃向街口 (现有 flee)
+		for e3 in conflict_units:
+			if not conflict_unit_active(e3):
+				continue
+			var frac := float(e3["hp"]) / maxf(1.0, float(e3["maxhp"]))
+			var ally_down := false
+			for o in conflict_units:
+				if o != e3 and str(o.get("faction", "")) == str(e3.get("faction", "")) \
+						and not conflict_unit_active(o):
+					ally_down = true
+			if frac < 0.22 or (ally_down and frac < 0.38):
+				e3["state"] = "flee"
+				e3["aggro"] = false
+				e3["target"] = null
+				e3["act"] = {}
+				e3["flee_dest"] = EXIT_POINTS[1] \
+					if str(e3.get("faction", "")) == "guard" else EXIT_POINTS[0]
+				spawn_float(e3, "撤退！", Color(0.98, 0.82, 0.45))
+				if conflict_hero_near():
+					add_event("combat", "「%s」带伤撤退" % e3["name"])
+		var guards := conflict_active_units("guard").size()
+		var gangs := conflict_active_units("gang").size()
+		if guards == 0 and gangs == 0:
+			conflict_end("draw")
+		elif gangs == 0:
+			conflict_end("guard_win")
+		elif guards == 0:
+			conflict_end("gang_win")
+		elif conflict_t > 120.0:
+			conflict_end("draw") # 久战不下: 双方停手 (防无限战斗)
+		return
+	if conflict_phase != "idle":
+		return
+	# 触发: 特定时段 + 冷却结束 + 巡查进入南街西段 + 帮派在场
+	var h := world_hour()
+	var win_start := 21.0 if conflict_safety <= -2 else 22.0
+	var win_end := 0.0 if conflict_safety >= 2 else 1.0
+	var in_window: bool = h >= win_start or h < win_end
+	if not in_window or abs_min < conflict_cooldown_until:
+		return
+	if not quest_battle.is_empty():
+		return # 主线战斗进行中不叠加街区冲突
+	if conflict_active_units("guard").is_empty() \
+			or conflict_active_units("gang").is_empty():
+		return
+	var patrol_near := false
+	for e4 in conflict_active_units("guard"):
+		if (e4["rig"] as Rig).position.distance_to(CONFLICT_ARENA) <= 17.0:
+			patrol_near = true
+	var gang_near := false
+	for e5 in conflict_active_units("gang"):
+		if (e5["rig"] as Rig).position.distance_to(CONFLICT_ARENA) <= 14.0:
+			gang_near = true
+	if patrol_near and gang_near:
+		conflict_start()
+
+func conflict_save() -> Dictionary:
+	var units: Array = []
+	for e in conflict_units:
+		var pos: Vector3 = e.get("clean_pos", Vector3.ZERO) \
+			if bool(e.get("freed", false)) else (e["rig"] as Rig).position
+		var fd: Vector3 = e.get("flee_dest", Vector3.ZERO)
+		units.append({"slot": str(e.get("conflict_id", "")),
+			"name": str(e.get("name", "")), "x": pos.x, "z": pos.z,
+			"rot": 0.0 if bool(e.get("freed", false)) else (e["rig"] as Rig).rotation.y,
+			"hp": float(e.get("hp", 0.0)), "maxhp": float(e.get("maxhp", 1.0)),
+			"dead": bool(e.get("dead", false)),
+			"down_state": str(e.get("down_state", "")),
+			"down_t": float(e.get("down_t", 0.0)),
+			"wake_t": float(e.get("wake_t", DOWN_WAKE_MIN)),
+			"critical_t": float(e.get("critical_t", 30.0)),
+			"corpse_t": float(e.get("corpse_t", 0.0)),
+			"bleed": bool(e.get("bleed", false)),
+			"bleed_down_t": float(e.get("bleed_down_t", 0.0)),
+			"parked": bool(e.get("parked", false)),
+			"state": str(e.get("state", "idle")),
+			"aggro": bool(e.get("aggro", false)),
+			"hero_hostile": bool(e.get("hero_hostile", false)),
+			"route_i": int(e.get("route_i", 0)),
+			"carry": (e.get("carry", {"money": 0, "items": {}}) as Dictionary).duplicate(true),
+			"counted_down": bool(e.get("counted_down", false)),
+			"flee_x": fd.x, "flee_z": fd.z})
+	return {"phase": conflict_phase, "t": conflict_t,
+		"cooldown_until": conflict_cooldown_until,
+		"safety": conflict_safety, "safety_decay_at": conflict_safety_decay_at,
+		"guard_rel": conflict_guard_rel, "gang_rel": conflict_gang_rel,
+		"hero_side": conflict_hero_side, "events": conflict_events,
+		"last_outcome": conflict_last_outcome,
+		"replace_at": conflict_replace_at.duplicate(true),
+		"generation": conflict_generation.duplicate(true), "units": units}
+
+func conflict_load(data: Variant) -> void:
+	if not (data is Dictionary) or (data as Dictionary).is_empty():
+		return
+	conflict_phase = str(data.get("phase", "idle"))
+	if conflict_phase not in ["idle", "standoff", "fight"]:
+		conflict_phase = "idle"
+	conflict_t = float(data.get("t", 0.0))
+	conflict_cooldown_until = float(data.get("cooldown_until", -1.0))
+	conflict_safety = clampi(int(data.get("safety", 0)), -3, 3)
+	conflict_safety_decay_at = float(data.get("safety_decay_at", -1.0))
+	conflict_guard_rel = clampi(int(data.get("guard_rel", 0)), -5, 5)
+	conflict_gang_rel = clampi(int(data.get("gang_rel", 0)), -5, 5)
+	conflict_hero_side = str(data.get("hero_side", ""))
+	conflict_events = maxi(0, int(data.get("events", 0)))
+	conflict_last_outcome = str(data.get("last_outcome", ""))
+	conflict_replace_at = (data.get("replace_at", {}) as Dictionary).duplicate(true)
+	conflict_generation = (data.get("generation", {}) as Dictionary).duplicate(true)
+	for ud_v in data.get("units", []):
+		var ud: Dictionary = ud_v
+		var e := conflict_unit_by_slot(str(ud.get("slot", "")))
+		if e.is_empty() or bool(e.get("freed", false)):
+			continue
+		var rig: Rig = e["rig"]
+		rig.position = Vector3(float(ud.get("x", rig.position.x)), 0,
+			float(ud.get("z", rig.position.z)))
+		rig.rotation.y = float(ud.get("rot", rig.rotation.y))
+		e["name"] = str(ud.get("name", e["name"]))
+		(e["label"] as Label3D).text = str(e["name"])
+		e["maxhp"] = float(ud.get("maxhp", e["maxhp"]))
+		e["hp"] = clampf(float(ud.get("hp", e["maxhp"])), 0.0, float(e["maxhp"]))
+		e["dead"] = bool(ud.get("dead", false))
+		e["down_state"] = str(ud.get("down_state", ""))
+		e["down_t"] = float(ud.get("down_t", 0.0))
+		e["wake_t"] = float(ud.get("wake_t", DOWN_WAKE_MIN))
+		e["critical_t"] = float(ud.get("critical_t", 30.0))
+		e["corpse_t"] = float(ud.get("corpse_t", 0.0))
+		e["bleed"] = bool(ud.get("bleed", false))
+		e["bleed_down_t"] = float(ud.get("bleed_down_t", 0.0))
+		e["parked"] = bool(ud.get("parked", false))
+		e["state"] = str(ud.get("state", "idle"))
+		e["aggro"] = bool(ud.get("aggro", false))
+		e["hero_hostile"] = bool(ud.get("hero_hostile", false))
+		e["route_i"] = int(ud.get("route_i", 0))
+		e["counted_down"] = bool(ud.get("counted_down", false))
+		e["flee_dest"] = Vector3(float(ud.get("flee_x", 0.0)), 0,
+			float(ud.get("flee_z", 0.0)))
+		if ud.has("carry"):
+			var carry: Dictionary = {"money": maxi(0,
+				int((ud["carry"] as Dictionary).get("money", 0))), "items": {}}
+			for id in ((ud["carry"] as Dictionary).get("items", {}) as Dictionary).keys():
+				if ITEM_DEFS.has(str(id)) and int(ud["carry"]["items"][id]) > 0:
+					carry["items"][str(id)] = int(ud["carry"]["items"][id])
+			e["carry"] = carry
+		sync_looted(e)
+		e["act"] = {}
+		e["target"] = null
+		if str(e["state"]) == "cleaned":
+			e["parked"] = true
+			rig.visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+		elif bool(e["parked"]) or str(e["state"]) == "gone":
+			e["parked"] = true
+			rig.visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+		elif bool(e["dead"]):
+			if str(e["down_state"]) == "":
+				e["down_state"] = "dead"
+			e["state"] = "dead"
+			e["aggro"] = false
+			var saved_pos := rig.position
+			start_death(e, saved_pos + Vector3(0.5, 0, 0.5), {"move": "存档"})
+			update_death(e, 10.0)
+			rig.position.x = saved_pos.x
+			rig.position.z = saved_pos.z
+			rig.visible = true
+		else:
+			rig.visible = true
+			(e["label"] as Label3D).visible = true
+			if str(e["state"]) not in ["flee", "move", "combat", "idle"]:
+				e["state"] = "idle"
+			apply_pose(e, pose_guard(str(e["kind"])) \
+				if conflict_phase != "idle" else pose_daily(str(e["kind"])))
+	refresh_hud()
+
+func reset_conflict() -> void:
+	conflict_phase = "idle"
+	conflict_t = 0.0
+	conflict_cooldown_until = -1.0
+	conflict_safety = 0
+	conflict_safety_decay_at = -1.0
+	conflict_guard_rel = 0
+	conflict_gang_rel = 0
+	conflict_hero_side = ""
+	conflict_events = 0
+	conflict_last_outcome = ""
+	conflict_civ_resume_t = 0.0
+	conflict_replace_at = {}
+	for n in npcs:
+		n.erase("conflict_flee")
+		n.erase("conflict_flee_dest")
+	for idx in range(conflict_units.size()):
+		var e: Dictionary = conflict_units[idx]
+		var slot := str(e.get("conflict_id", ""))
+		conflict_generation[slot] = 1
+		if bool(e.get("freed", false)):
+			entities.erase(e)
+			conflict_units[idx] = spawn_conflict_unit(slot)
+			continue
+		var spec := conflict_slot_spec(slot)
+		e["name"] = str((spec["names"] as Array)[0])
+		(e["label"] as Label3D).text = str(e["name"])
+		(e["label"] as Label3D).modulate = conflict_label_color(e)
+		(e["rig"] as Rig).position = spec["pos"]
+		(e["rig"] as Rig).rotation = Vector3(0, float(spec["rot"]), 0)
+		(e["rig"] as Rig).visible = true
+		(e["label"] as Label3D).visible = true
+		e["hp"] = float(spec["hp"])
+		e["maxhp"] = float(spec["hp"])
+		e["dead"] = false
+		e["down_state"] = ""
+		e["death"] = {}
+		e["bleed"] = false
+		e["aggro"] = false
+		e["target"] = null
+		e["act"] = {}
+		e["state"] = "idle"
+		e["parked"] = false
+		e["hero_hostile"] = false
+		e["hero_hit_marked"] = false
+		e["counted_down"] = false
+		e["route_i"] = 0 if slot == "patrol0" else (4 if slot == "patrol1" \
+			else (0 if slot == "gang0" else 2))
+		e["routine_wait"] = 0.0
+		if str(e.get("faction", "")) == "guard":
+			e["carry"] = {"money": 24 if slot == "patrol0" else 18,
+				"items": {"bandage": 1, "part": 1}}
+		else:
+			e["carry"] = {"money": 30 if slot == "gang0" else 22,
+				"items": {"part": 2, "bandage": 1} if slot == "gang0" \
+					else {"part": 1, "food_cake": 1}}
+		sync_looted(e)
+		apply_pose(e, pose_daily(str(e["kind"])))
+
+# ---- P4-C1 验收: 五种情况真实操作 ----
+func _conflict_sim(seconds: float, update_hero := false) -> void:
+	var steps := int(seconds / 0.1)
+	for i in range(steps):
+		game_t += 0.1
+		for e in conflict_units:
+			update_entity(e, 0.1)
+		if update_hero and not hero_e.is_empty():
+			update_entity(hero_e, 0.1)
+		for n in npcs:
+			if (n["rig"] as Rig).visible and (bool(n.get("conflict_flee", false)) \
+					or bool(n.get("wander", false))):
+				update_npc(n, 0.1)
+		update_conflict(0.1)
+		separate_bodies()
+
+func _conflict_reset_scene() -> void:
+	reset_conflict()
+	reset_crime()
+	money = 200
+	medical_debt = 0
+	init_new_game()
+	money = 200
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and str(e.get("story_id", "")) == "":
+			e["parked"] = true
+			e["aggro"] = false
+			(e["rig"] as Rig).visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+	for n in npcs:
+		n.erase("crime_role")
+		n.erase("conflict_flee")
+		(n["rig"] as Rig).position = n["home"]
+		(n["rig"] as Rig).visible = true
+		n["path"] = []
+	hero_e["hp"] = hero_e["maxhp"]
+	hero_e["dead"] = false
+	hero_e["bleed"] = false
+	hero_e["state"] = "idle"
+	hero_e["target"] = null
+	hero_e["manual_target"] = null
+	events = []
+	world_day_offset = 0
+	world_minutes = 20.5 * 60.0
+
+func _conflict_hp_sum() -> float:
+	var s := 0.0
+	for e in conflict_units:
+		s += float(e.get("hp", 0.0))
+	return s
+
+func conflict_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	var log: Array = []
+	# 第二阶段: 伤亡中保存 -> 销毁场景重载 -> 状态恢复/替补进入
+	if FileAccess.file_exists(CONFLICT_RELOAD_MARKER):
+		var mf := FileAccess.open(CONFLICT_RELOAD_MARKER, FileAccess.READ)
+		var exp: Dictionary = JSON.parse_string(mf.get_as_text())
+		mf.close()
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CONFLICT_RELOAD_MARKER))
+		fails = exp.get("fails", [])
+		log = exp.get("log", [])
+		if conflict_units.size() != CONFLICT_MAX_ACTIVE:
+			fails.append("reload_units=%d" % conflict_units.size())
+		var slots := {}
+		for e in conflict_units:
+			slots[str(e.get("conflict_id", ""))] = true
+		if slots.size() != 4:
+			fails.append("reload_slots=%s" % str(slots.keys()))
+		var g0 := conflict_unit_by_slot("gang0")
+		if g0.is_empty() or not bool(g0.get("dead", false)) \
+				or str(g0.get("down_state", "")) == "":
+			fails.append("reload_gang0_down=%s" % str(g0.get("down_state", "?")))
+		if conflict_guard_rel != int(exp.get("guard_rel", 0)) \
+				or conflict_gang_rel != int(exp.get("gang_rel", 0)):
+			fails.append("reload_rel guard=%d gang=%d" % [conflict_guard_rel,
+				conflict_gang_rel])
+		if guard_npcs().size() != 2:
+			fails.append("reload_guard_npcs=%d" % guard_npcs().size())
+		for e2 in conflict_units:
+			if str(e2.get("name", "")) in ["守卫队长", "仓库值守人"]:
+				fails.append("reload_duplicate_story_guard=" + str(e2["name"]))
+		if conflict_active_units().size() > CONFLICT_MAX_ACTIVE:
+			fails.append("reload_active_over_cap")
+		log.append("reload_state phase=%s gang0=%s rel=%d/%d units=%d" % [
+			conflict_phase, str(g0.get("down_state", "")), conflict_guard_rel,
+			conflict_gang_rel, conflict_units.size()])
+		# 继续真实推进至冲突结束; 替补不立刻出现
+		_conflict_sim(150.0)
+		if conflict_phase != "idle":
+			fails.append("reload_conflict_not_ended phase=%s" % conflict_phase)
+		if conflict_last_outcome == "":
+			fails.append("reload_no_outcome")
+		if int(conflict_generation.get("gang0", 1)) != 1:
+			fails.append("replacement_too_early gen=%d" % int(conflict_generation.get("gang0", 1)))
+		log.append("reload_ended outcome=%s safety=%d cooldown=%.0fmin" % [
+			conflict_last_outcome, conflict_safety,
+			conflict_cooldown_until - conflict_abs_min()])
+		# 12 游戏小时后替补从街口走入 (推进到次日上午, 非冲突时段;
+		# 尸体按现有规则保留300秒且玩家远离后清理, 清理后替补才进场)
+		advance_world_minutes(780.0)
+		(hero_e["rig"] as Rig).position = Vector3(25.0, 0, -16.0)
+		for i in range(3000):
+			_conflict_sim(0.1)
+			if int(conflict_generation.get("gang0", 1)) >= 2:
+				break
+		var ng0 := conflict_unit_by_slot("gang0")
+		if int(conflict_generation.get("gang0", 1)) != 2 \
+				or ng0.is_empty() or bool(ng0.get("dead", false)) \
+				or bool(ng0.get("parked", false)):
+			fails.append("replacement_not_arrived gen=%d state=%s" % [
+				int(conflict_generation.get("gang0", 1)),
+				str(ng0.get("state", "?")) if not ng0.is_empty() else "none"])
+		else:
+			var entry_d := (ng0["rig"] as Rig).position.distance_to(EXIT_POINTS[0])
+			if entry_d > 3.0: # 进场瞬间应在西街口
+				fails.append("replacement_not_from_exit d=%.1f" % entry_d)
+			log.append("replacement_arrived name=%s entry_d=%.1f active=%d" % [
+				ng0["name"], entry_d, conflict_active_units().size()])
+		if conflict_active_units().size() > CONFLICT_MAX_ACTIVE:
+			fails.append("active_over_cap_after_replace")
+		print("CONFLICT_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+			" | ", " | ".join(log))
+		get_tree().quit()
+		return
+	# 1) 玩家全程不参与: 时段外不触发, 22:00 后自行对峙交战打完,
+	# 平民避让后恢复, 玩家/中立 NPC/街头敌人不受影响
+	_conflict_reset_scene()
+	(hero_e["rig"] as Rig).position = Vector3(25.0, 0, -16.0) # 远在东街
+	var civ: Dictionary = {}
+	for n in npcs:
+		if bool(n.get("wander", false)):
+			civ = n
+			break
+	(civ["rig"] as Rig).position = Vector3(-8.0, 0, 9.5)
+	(civ["rig"] as Rig).visible = true
+	_conflict_sim(15.0) # 20:30 时段外
+	if conflict_phase != "idle" or conflict_events != 0:
+		fails.append("triggered_outside_window phase=%s" % conflict_phase)
+	advance_world_minutes(95.0) # -> 22:05 冲突时段
+	_conflict_sim(5.0)
+	if conflict_phase not in ["standoff", "fight"]:
+		fails.append("not_triggered_in_window phase=%s" % conflict_phase)
+	_conflict_sim(12.0)
+	if not bool(civ.get("conflict_flee", false)) \
+			and (civ["rig"] as Rig).position.distance_to(CONFLICT_ARENA) < 12.0:
+		fails.append("civilian_not_fleeing d=%.1f" % (civ["rig"] as Rig).position.distance_to(CONFLICT_ARENA))
+	var civ_d := (civ["rig"] as Rig).position.distance_to(CONFLICT_ARENA)
+	var hp_sum0 := _conflict_hp_sum()
+	_conflict_sim(170.0) # NPC 自行打完 (含撤退/倒地/苏醒)
+	if conflict_phase != "idle":
+		fails.append("npc_fight_not_finished phase=%s t=%.0f" % [conflict_phase, conflict_t])
+	if _conflict_hp_sum() >= hp_sum0:
+		fails.append("npc_fight_no_damage hp=%.0f->%.0f" % [hp_sum0, _conflict_hp_sum()])
+	if float(hero_e["hp"]) < float(hero_e["maxhp"]):
+		fails.append("hero_hurt_without_participation hp=%.0f" % float(hero_e["hp"]))
+	var street_aggro := 0
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and bool(e.get("aggro", false)) \
+				and not bool(e.get("parked", false)):
+			street_aggro += 1
+	if street_aggro > 0:
+		fails.append("street_enemies_joined n=%d" % street_aggro)
+	if guard_npcs().size() != 2:
+		fails.append("story_guards_duplicated n=%d" % guard_npcs().size())
+	_conflict_sim(6.0) # 平民恢复作息
+	if bool(civ.get("conflict_flee", false)):
+		fails.append("civilian_not_resumed")
+	if conflict_cooldown_until - conflict_abs_min() < 300.0:
+		fails.append("cooldown_too_short %.0f" % (conflict_cooldown_until - conflict_abs_min()))
+	log.append("npc_only outcome=%s safety=%d civ_d=%.1f hp=%.0f->%.0f" % [
+		conflict_last_outcome, conflict_safety, civ_d, hp_sum0, _conflict_hp_sum()])
+	# 2) 玩家介入: 点击帮派成员攻击, 守卫关系+ 帮派敌视, 守卫不打玩家
+	_conflict_reset_scene()
+	(hero_e["rig"] as Rig).position = Vector3(-5.5, 0, 11.0)
+	cam_target = Vector3(-10.0, 0.6, 11.0)
+	set_camera(cam_target, cam_ortho)
+	advance_world_minutes(95.0)
+	_conflict_sim(10.0) # 对峙->交战
+	if conflict_phase != "fight":
+		fails.append("intervene_no_fight phase=%s" % conflict_phase)
+	var gang0 := conflict_unit_by_slot("gang0")
+	var sp := cam.unproject_position((gang0["rig"] as Rig).position + Vector3(0, 1.0, 0))
+	handle_click(sp)
+	if hero_e.get("target", null) != gang0:
+		fails.append("intervene_click_not_target target=%s" % str(hero_e.get("target", {}).get("name", "none")) if hero_e.get("target", null) != null else "intervene_click_not_target none")
+	var gang_hp0 := float(gang0["hp"])
+	_conflict_sim(40.0, true)
+	if conflict_hero_side != "guard":
+		fails.append("intervene_side=%s" % conflict_hero_side)
+	if conflict_guard_rel < 1 or conflict_gang_rel > -1:
+		fails.append("intervene_rel guard=%d gang=%d" % [conflict_guard_rel, conflict_gang_rel])
+	if not bool(gang0.get("hero_hostile", false)):
+		fails.append("gang_not_hostile_after_hit")
+	for e2 in conflict_active_units("guard"):
+		if bool(e2.get("hero_hostile", false)):
+			fails.append("guard_hostile_to_helper")
+	log.append("intervene side=%s rel=%d/%d gang_hp=%.0f->%.0f hero_hp=%.0f" % [
+		conflict_hero_side, conflict_guard_rel, conflict_gang_rel, gang_hp0,
+		float(gang0["hp"]), float(hero_e["hp"])])
+	# 3) 中途离开回来: 点击地面走远, 冲突继续推进不重置, 走回可见结果
+	_conflict_reset_scene()
+	(hero_e["rig"] as Rig).position = Vector3(-5.5, 0, 11.0)
+	advance_world_minutes(95.0)
+	_conflict_sim(10.0)
+	if conflict_phase != "fight":
+		fails.append("leave_no_fight phase=%s" % conflict_phase)
+	var hp_before_leave := _conflict_hp_sum()
+	cmd_move(Vector3(19.5, 0, 24.8)) # 真实点击地面指令走去东街口
+	_conflict_sim(45.0, true)
+	var hero_far_d := (hero_e["rig"] as Rig).position.distance_to(CONFLICT_ARENA)
+	if hero_far_d < 25.0:
+		fails.append("hero_not_left d=%.1f" % hero_far_d)
+	if conflict_events != 1:
+		fails.append("leave_event_reset events=%d" % conflict_events)
+	if conflict_phase == "fight" and _conflict_hp_sum() >= hp_before_leave:
+		fails.append("fight_paused_while_away hp=%.0f->%.0f" % [hp_before_leave, _conflict_hp_sum()])
+	cmd_move(Vector3(-5.5, 0, 11.0)) # 走回冲突点
+	_conflict_sim(60.0, true)
+	if conflict_events != 1:
+		fails.append("return_event_reset events=%d" % conflict_events)
+	log.append("leave_return far_d=%.1f phase=%s outcome=%s hp=%.0f->%.0f" % [
+		hero_far_d, conflict_phase, conflict_last_outcome, hp_before_leave,
+		_conflict_hp_sum()])
+	# 4) NPC 伤亡 + 搜刮 + 存档销毁重载 (第二阶段继续验收替补)
+	_conflict_reset_scene()
+	(hero_e["rig"] as Rig).position = Vector3(-5.5, 0, 11.0)
+	cam_target = Vector3(-10.0, 0.6, 11.0)
+	set_camera(cam_target, cam_ortho)
+	advance_world_minutes(95.0)
+	_conflict_sim(10.0)
+	var g0 := conflict_unit_by_slot("gang0")
+	g0["hp"] = 18.0 # 已带伤 (此前交战损耗的等价状态), 玩家补刀击倒
+	for e3 in conflict_units:
+		if e3 != g0:
+			e3["hp"] = e3["maxhp"] # 其余人仍能战, 保存时冲突进行中
+	var sp2 := cam.unproject_position((g0["rig"] as Rig).position + Vector3(0, 1.0, 0))
+	handle_click(sp2)
+	for i in range(80):
+		_conflict_sim(0.5, true)
+		if bool(g0.get("dead", false)):
+			break
+	if not bool(g0.get("dead", false)) or str(g0.get("down_state", "")) == "":
+		_conflict_sim(30.0, true)
+	if not bool(g0.get("dead", false)) or str(g0.get("down_state", "")) == "":
+		fails.append("casualty_not_downed state=%s hp=%.0f" % [str(g0.get("state", "")), float(g0["hp"])])
+	else:
+		(hero_e["rig"] as Rig).position = (g0["rig"] as Rig).position + Vector3(1.0, 0, 0)
+		var money_before := money
+		open_loot_panel(g0)
+		loot_take_all()
+		close_loot_panel()
+		if money <= money_before and item_count("part") < 1:
+			fails.append("casualty_loot_empty money=%d->%d" % [money_before, money])
+		log.append("casualty down=%s loot_money=%d->%d" % [str(g0["down_state"]),
+			money_before, money])
+	if conflict_active_units().size() > CONFLICT_MAX_ACTIVE:
+		fails.append("active_over_cap_casualty")
+	save_game()
+	var mf2 := FileAccess.open(CONFLICT_RELOAD_MARKER, FileAccess.WRITE)
+	mf2.store_string(JSON.stringify({"fails": fails, "log": log,
+		"guard_rel": conflict_guard_rel, "gang_rel": conflict_gang_rel}))
+	mf2.close()
+	get_tree().reload_current_scene()
+
+
 ## P2-4 商铺货架: 武器/防具/义体/消耗品标价上架, 与背包同一数据
 func shop_stock(id: String) -> Array:
 	match id:
@@ -5420,6 +6463,13 @@ func try_interact_at(at: Vector2) -> bool:
 			pending_container = str(best_c["id"]) # cmd_move 会清, 恢复
 			log_msg("前往货箱…")
 		return true
+	# P4-C1 精确点冲突单位 (介入攻击/搜刮) 不被对话 NPC/店铺截胡
+	for ce in conflict_units:
+		if bool(ce.get("parked", false)) or bool(ce.get("freed", false)):
+			continue
+		var csp2 := cam.unproject_position((ce["rig"] as Rig).position + Vector3(0, 1.0, 0))
+		if csp2.distance_to(at) < 48.0:
+			return false
 	# P3-2 对话 NPC 实体: 点人物走近交谈, 禁远程对话
 	for n in npcs:
 		var trig := str(n.get("dlg_trigger", ""))
@@ -5719,6 +6769,7 @@ func build_actors() -> void:
 		(pe["rig"] as Rig).visible = false
 		(pe["label"] as Label3D).visible = false
 		(pe["bar"] as Label3D).visible = false
+	spawn_conflict_units() # P4-C1 2巡查守卫+2帮派成员 (独立身份, 上限4)
 
 # ---------- v0.12fix4 摊位营业: 店员 + 串燒青烟/麵館白汽 ----------
 var smoke_bbq: CPUParticles3D
@@ -6029,6 +7080,7 @@ func _ready() -> void:
 	mus_demo = "--musdemo" in args
 	clock_test = "--clocktest" in args
 	crime_test = "--crimetest" in args
+	conflict_test = "--conflicttest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	if amb_demo or mus_demo: # 录像用独立干净存档, 不读正式档
 		save_path = "user://ye_shi_save_test_ambdemo.json"
@@ -6038,7 +7090,8 @@ func _ready() -> void:
 			save_path = "user://ye_shi_save_test_" + a4.trim_prefix("--") + ".json"
 			# clocktest/crimetest 第二阶段(销毁重载场景后)保留保存的存档
 			if not (clock_test and FileAccess.file_exists(CLOCK_RELOAD_MARKER)) \
-					and not (crime_test and FileAccess.file_exists(CRIME_RELOAD_MARKER)):
+					and not (crime_test and FileAccess.file_exists(CRIME_RELOAD_MARKER)) \
+					and not (conflict_test and FileAccess.file_exists(CONFLICT_RELOAD_MARKER)):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
@@ -6510,6 +7563,38 @@ func _ready() -> void:
 						var ge2 := crime_guard_entity()
 						(ge2["rig"] as Rig).position = Vector3(7.4, 0, -0.8)
 						spawn_float(ge2, "拒捕！", Color(1.0, 0.45, 0.38))
+			"conflict_fight", "conflict_patrol":
+				seed_rpg_demo()
+				medical_debt = 0
+				reset_conflict()
+				(hero_e["rig"] as Rig).position = Vector3(-4.5, 0, 14.0)
+				cam_target = Vector3(-10.0, 0.6, 11.0)
+				cam_ortho = 9.0
+				if hud_shot == "conflict_fight":
+					conflict_phase = "fight"
+					conflict_t = 5.0
+					var spots := {"patrol0": Vector3(-12.6, 0, 9.8),
+						"patrol1": Vector3(-12.4, 0, 12.6),
+						"gang0": Vector3(-7.6, 0, 12.4),
+						"gang1": Vector3(-7.8, 0, 9.6)}
+					for ce in conflict_units:
+						(ce["rig"] as Rig).position = spots[str(ce["conflict_id"])]
+						ce["aggro"] = true
+						ce["state"] = "combat"
+						ce["target"] = conflict_nearest_opponent(ce)
+						apply_pose(ce, pose_guard(str(ce["kind"])))
+					conflict_assign_civilians()
+					add_event("combat", "南街西段街区冲突打起来了，平民正在躲避")
+				else:
+					conflict_phase = "idle"
+					var pspots := {"patrol0": Vector3(-13.0, 0, 11.0),
+						"patrol1": Vector3(-16.0, 0, 14.5),
+						"gang0": Vector3(-8.0, 0, 12.5),
+						"gang1": Vector3(-15.0, 0, 16.5)}
+					for ce2 in conflict_units:
+						(ce2["rig"] as Rig).position = pspots[str(ce2["conflict_id"])]
+						apply_pose(ce2, pose_daily(str(ce2["kind"])))
+					add_event("npc", "南街西段巡查守卫与帮派成员对峙（可围观、介入或离开）")
 			"growth_skills", "growth_char", "growth_event":
 				seed_rpg_demo()
 				weapon_skill = {"single": 18.4, "katana": 7.2, "daggers": 3.0}
@@ -6568,6 +7653,8 @@ func _ready() -> void:
 		await mus_audit()
 	if crime_test:
 		await crime_audit()
+	if conflict_test:
+		await conflict_audit()
 	if clock_test:
 		await clock_audit()
 	if shot_mode != "":
@@ -8022,7 +9109,7 @@ func _music_in_combat() -> bool:
 		return false
 	var hp: Vector3 = (hero_e["rig"] as Rig).position
 	for e in entities:
-		if int(e.get("team", 1)) != 1 or e["dead"] or e.get("parked", false) \
+		if int(e.get("team", 1)) == 0 or e["dead"] or e.get("parked", false) \
 				or bool(e.get("freed", false)):
 			continue
 		# 真实交战: 已仇恨锁定主角且近距, 或主角正在攻击该目标
@@ -9942,7 +11029,8 @@ func wake_enemy(e: Dictionary, reason: String) -> void:
 	rig.position.y = 0.0
 	rig.rotation = Vector3(0, rig.rotation.y, 0)
 	(e["label"] as Label3D).text = str(e["name"])
-	(e["label"] as Label3D).modulate = Color(1.0, 0.42, 0.38)
+	(e["label"] as Label3D).modulate = conflict_label_color(e) \
+		if is_conflict_unit(e) else Color(1.0, 0.42, 0.38)
 	apply_pose(e, pose_guard(e["kind"]))
 	record_story_state(e)
 	log_msg("「%s」苏醒撤退（%s），带伤逃向街口" % [e["name"], reason])
@@ -9982,6 +11070,8 @@ func cleanup_body(e: Dictionary) -> void:
 	e["freed"] = true
 	if str(e.get("story_id", "")) != "":
 		story_states[str(e["story_id"])] = "cleaned"
+	if is_conflict_unit(e) and not conflict_replace_at.has(str(e["conflict_id"])):
+		conflict_replace_at[str(e["conflict_id"])] = conflict_abs_min() + CONFLICT_REPLACE_MIN
 	log_msg("街区清理了「%s」的尸体" % e["name"])
 	save_dirty = true
 
@@ -10124,7 +11214,7 @@ func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hi
 		street_last_down_t = game_t
 		if bool(e.get("street", false)):
 			street_next_t = maxf(street_next_t, game_t + STREET_MIN_GAP)
-	if e["kind"] != "hero" and int(e.get("team", 1)) == 1 \
+	if e["kind"] != "hero" and int(e.get("team", 1)) != 0 \
 			and not attacker.is_empty() and int(attacker.get("team", 0)) == 0 \
 			and not bool(e.get("counted_down", false)):
 		e["counted_down"] = true # 同一敌人苏醒再倒不重复刷击倒经验/任务
@@ -10147,6 +11237,9 @@ func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hi
 func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attacker: Dictionary = {}, hit_info: Dictionary = {}) -> void:
 	if e["dead"]:
 		return
+	if is_conflict_unit(e) and not attacker.is_empty() \
+			and str(attacker.get("kind", "")) == "hero":
+		conflict_on_hero_hit(e) # P4-C1 玩家介入: 被打阵营敌视, 另一阵营关系+
 	var raw_hp := float(e["hp"]) - dmg
 	e["hp"] = maxf(0.0, raw_hp)
 	e["flash"] = 0.18
@@ -10464,9 +11557,9 @@ func nearest_hostile(e: Dictionary, max_dist := 14.0) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d := max_dist
 	for o in entities:
-		if o == e or o["dead"] or o.get("parked", false):
+		if o == e or o["dead"] or o.get("parked", false) or bool(o.get("freed", false)):
 			continue
-		if int(o.get("team", 1)) == int(e.get("team", 1)):
+		if not is_hostile_pair(e, o): # P4-C1 阵营敌对判定 (中立不误伤)
 			continue
 		var d := rig.position.distance_to((o["rig"] as Rig).position)
 		if d < best_d:
@@ -10502,9 +11595,7 @@ func combat_foe(e: Dictionary) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d := 1e9
 	for o in entities:
-		if o == e or o["dead"] or o.get("parked", false):
-			continue
-		if int(o.get("team", 1)) == int(e.get("team", 1)):
+		if o == e or o["dead"] or o.get("parked", false) or bool(o.get("freed", false)):
 			continue
 		var engaged := false
 		if bool(e["aggro"]) and e.get("target", null) == o:
@@ -10518,7 +11609,8 @@ func combat_foe(e: Dictionary) -> Dictionary:
 			# 队友: 敌人锁定我方任一成员且在近距 -> 全队戒备 (撤退跟随不放架势)
 			if rig.position.distance_to((o["rig"] as Rig).position) < 11.0:
 				engaged = true
-		if engaged:
+		if engaged and (is_hostile_pair(e, o) or e.get("target", null) == o \
+				or o.get("target", null) == e):
 			var d := rig.position.distance_to((o["rig"] as Rig).position)
 			if d < best_d:
 				best_d = d
@@ -10540,7 +11632,8 @@ func update_entity(e: Dictionary, delta: float) -> void:
 	var frac := clampf(float(e["hp"]) / float(e["maxhp"]), 0, 1)
 	bar.text = "█".repeat(int(round(frac * 8.0))) + "░".repeat(8 - int(round(frac * 8.0)))
 	lab.visible = e["kind"] != "hero" and (not e["dead"] or is_downed(e))
-	bar.visible = not e["dead"] and (e["kind"] == "hero" or e["aggro"])
+	bar.visible = not e["dead"] and (e["kind"] == "hero" or e["aggro"] \
+		or (is_conflict_unit(e) and conflict_phase != "idle"))
 	if e["dead"]:
 		var death_done := update_death(e, delta) # 倒地动画期间不可再被打/不挡路(dead已置位)
 		if e["kind"] == "hero":
@@ -10784,65 +11877,70 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				return
 			moving = walk_toward(e, fd, delta, 3.6)
 			run = true
-		# v0.10 队伍AI: 选最近敌对目标; 队友跟随主角/集火主角目标, 敌人仇恨追击
-		var hero_pos: Vector3 = (hero_e["rig"] as Rig).position
-		var my_team := int(e.get("team", 1))
-		if my_team == 1 and hero_pos.x > 6.5 and hero_pos.x < 10.5 and hero_pos.z > -3.0 and hero_pos.z < 3.0:
-			e["aggro"] = false # 诊所门口安全区
-		var foe: Dictionary = e.get("target", {}) if e.get("target", null) != null else {}
-		if str(e.get("state", "")) == "flee" and not bool(e.get("aggro", false)):
-			foe = {} # 撤退中不选目标(被玩家点攻设aggro后才重新交战)
-		elif foe.is_empty() or foe["dead"] or foe.get("parked", false) or int(foe.get("team", 1)) == my_team:
-			# 目标倒下/失效: 锁定身边最近敌对(14m内)继续战斗, 无则清仇恨待机
-			var had_target := not foe.is_empty()
-			foe = nearest_hostile(e)
-			if not foe.is_empty():
-				e["target"] = foe
-				if had_target and e["aggro"]:
-					print("[retarget] ", e["name"], " -> ", foe["name"])
-			else:
-				e["target"] = null
-				if had_target:
-					e["aggro"] = false
-					if e["state"] == "combat":
-						e["state"] = "idle"
-		var foe_dist := rig.position.distance_to((foe["rig"] as Rig).position) if not foe.is_empty() else 999.0
-		var hero_retreating: bool = my_team == 0 and hero_e["state"] in ["move", "loot"]
-		if str(e["state"]) == "enter" and not e["aggro"]:
-			moving = walk_toward(e, e["home"], delta, 3.1)
-			run = true
-			if not moving:
-				e["state"] = "idle"
-			if foe_dist < 3.2 and not foe.is_empty():
+		if is_conflict_unit(e) and str(e.get("state", "")) != "flee":
+			# P4-C1 巡查/帮派独立行为 (巡查/活动/对峙/交战/敌视玩家)
+			moving = conflict_unit_step(e, delta)
+			run = bool(e.get("conflict_run", false))
+		else:
+			# v0.10 队伍AI: 选最近敌对目标; 队友跟随主角/集火主角目标, 敌人仇恨追击
+			var hero_pos: Vector3 = (hero_e["rig"] as Rig).position
+			var my_team := int(e.get("team", 1))
+			if my_team == 1 and hero_pos.x > 6.5 and hero_pos.x < 10.5 and hero_pos.z > -3.0 and hero_pos.z < 3.0:
+				e["aggro"] = false # 诊所门口安全区
+			var foe: Dictionary = e.get("target", {}) if e.get("target", null) != null else {}
+			if str(e.get("state", "")) == "flee" and not bool(e.get("aggro", false)):
+				foe = {} # 撤退中不选目标(被玩家点攻设aggro后才重新交战)
+			elif foe.is_empty() or foe["dead"] or foe.get("parked", false) or int(foe.get("team", 1)) == my_team:
+				# 目标倒下/失效: 锁定身边最近敌对(14m内)继续战斗, 无则清仇恨待机
+				var had_target := not foe.is_empty()
+				foe = nearest_hostile(e)
+				if not foe.is_empty():
+					e["target"] = foe
+					if had_target and e["aggro"]:
+						print("[retarget] ", e["name"], " -> ", foe["name"])
+				else:
+					e["target"] = null
+					if had_target:
+						e["aggro"] = false
+						if e["state"] == "combat":
+							e["state"] = "idle"
+			var foe_dist := rig.position.distance_to((foe["rig"] as Rig).position) if not foe.is_empty() else 999.0
+			var hero_retreating: bool = my_team == 0 and hero_e["state"] in ["move", "loot"]
+			if str(e["state"]) == "enter" and not e["aggro"]:
+				moving = walk_toward(e, e["home"], delta, 3.1)
+				run = true
+				if not moving:
+					e["state"] = "idle"
+				if foe_dist < 3.2 and not foe.is_empty():
+					e["aggro"] = true
+					e["state"] = "combat"
+			elif not foe.is_empty() and not foe["dead"] and (e["aggro"] or foe_dist < 4.4) and not hero_retreating:
 				e["aggro"] = true
 				e["state"] = "combat"
-		elif not foe.is_empty() and not foe["dead"] and (e["aggro"] or foe_dist < 4.4) and not hero_retreating:
-			e["aggro"] = true
-			e["state"] = "combat"
-			moving = combat_step(e, foe, delta)
-		elif my_team == 0:
-			# 队友跟随: 主角侧后方站位, 撤退点击时全队跟随脱战
-			e["aggro"] = false
-			var slot_off := Vector3(-1.6, 0, -1.8) if e["kind"] == "claw" else Vector3(-1.6, 0, 1.8)
-			var follow_pos: Vector3 = hero_pos + slot_off
-			if rig.position.distance_to(follow_pos) > 1.1:
-				moving = walk_toward(e, follow_pos, delta, 3.6 if hero_retreating else 3.0)
-				run = hero_retreating
-				e["state"] = "follow"
-			else:
-				e["state"] = "idle"
-				if guard_hold(e):
-					var gf := combat_foe(e)
-					if not gf.is_empty():
-						face_toward(e, (gf["rig"] as Rig).position, delta, float(e["turn"]))
-					apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]), clampf(delta * 6.0, 0, 1)))
+				moving = combat_step(e, foe, delta)
+			elif my_team == 0:
+				# 队友跟随: 主角侧后方站位, 撤退点击时全队跟随脱战
+				e["aggro"] = false
+				var slot_off := Vector3(-1.6, 0, -1.8) if e["kind"] == "claw" else Vector3(-1.6, 0, 1.8)
+				var follow_pos: Vector3 = hero_pos + slot_off
+				if rig.position.distance_to(follow_pos) > 1.1:
+					moving = walk_toward(e, follow_pos, delta, 3.6 if hero_retreating else 3.0)
+					run = hero_retreating
+					e["state"] = "follow"
 				else:
-					face_toward(e, hero_pos + Vector3(-4, 0, 0), delta, 5.0)
-					apply_pose(e, blend_pose(e["pose"], pose_daily(e["kind"]), clampf(delta * 4.0, 0, 1)))
-		elif str(e.get("state", "")) != "flee" and rig.position.distance_to(e["home"]) > 0.8:
-			moving = walk_toward(e, e["home"], delta, 2.6)
-		else:
-			apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]) if guard_hold(e) else pose_daily(e["kind"]), clampf(delta * 4.0, 0, 1)))
+					e["state"] = "idle"
+					if guard_hold(e):
+						var gf := combat_foe(e)
+						if not gf.is_empty():
+							face_toward(e, (gf["rig"] as Rig).position, delta, float(e["turn"]))
+						apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]), clampf(delta * 6.0, 0, 1)))
+					else:
+						face_toward(e, hero_pos + Vector3(-4, 0, 0), delta, 5.0)
+						apply_pose(e, blend_pose(e["pose"], pose_daily(e["kind"]), clampf(delta * 4.0, 0, 1)))
+			elif str(e.get("state", "")) != "flee" and rig.position.distance_to(e["home"]) > 0.8:
+				moving = walk_toward(e, e["home"], delta, 2.6)
+			else:
+				apply_pose(e, blend_pose(e["pose"], pose_guard(e["kind"]) if guard_hold(e) else pose_daily(e["kind"]), clampf(delta * 4.0, 0, 1)))
 	if moving:
 		var guard_now := guard_hold(e) # 战斗未脱离: 走位全程架势步法
 		var vel_now: Vector3 = e.get("vel", Vector3.ZERO)
@@ -12142,6 +13240,9 @@ func visible_enemies() -> Array:
 			continue
 		if e["dead"] or e.get("parked", false) or str(e.get("state", "")) == "flee":
 			continue
+		if is_conflict_unit(e) and not bool(e.get("hero_hostile", false)) \
+				and hero_e.get("target", null) != e:
+			continue # P4-C1 中立巡查/帮派不标红点, 敌视玩家才显示
 		var ep: Vector3 = (e["rig"] as Rig).position
 		# 仅近距离(<=14m)或已发现(仇恨中)才显示, 脱离即消失
 		if hp.distance_to(ep) <= MAP_ENEMY_RADIUS or bool(e.get("aggro", false)):
@@ -12258,7 +13359,8 @@ func classify_log(s: String) -> Array:
 			return ["trade", "", 0.0, 0.0]
 	if s.begins_with("拾取："):
 		return ["loot", "", 0.0, 0.0]
-	for w in ["目击", "偷窃", "通缉", "罚金", "守卫", "结案", "追捕", "搜刮货箱", "前往货箱"]:
+	for w in ["目击", "偷窃", "通缉", "罚金", "守卫", "结案", "追捕", "搜刮货箱", "前往货箱",
+			"街区冲突", "巡查", "帮派", "南街"]:
 		if w in s:
 			return ["npc", "", 0.0, 0.0]
 	if s.begins_with("任务完成") or s.begins_with("任务奖励") \
@@ -12566,6 +13668,7 @@ func save_game() -> void:
 		"world_day_offset": world_day_offset, "world_minutes": world_minutes,
 		"sched_states": _sched_states_save(),
 		"containers": containers_save(), "crime": crime_save(),
+		"conflict": conflict_save(),
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -12605,6 +13708,7 @@ func load_save() -> void:
 		dlg.load_state(parsed.get("dialogue", {}))
 	containers_load(parsed.get("containers", {})) # P4-B 容器剩余持久化
 	crime_load(parsed.get("crime", {})) # P4-B 未解决事件读档不消除
+	conflict_load(parsed.get("conflict", {})) # P4-C1 冲突/伤亡/安全/关系读档恢复
 	# P4-A 世界时钟/作息恢复 (测试档同样往返, clocktest 验证)
 	world_day_offset = int(parsed.get("world_day_offset", 0))
 	world_minutes = clampf(float(parsed.get("world_minutes", CLOCK_START_MIN)), 0.0, 1439.99)
@@ -12824,6 +13928,7 @@ func reset_save() -> void:
 	init_new_game()
 	medical_debt = 0
 	reset_crime() # P4-B 新开局治安/货箱复原
+	reset_conflict() # P4-C1 新开局巡查/帮派/安全/关系复原
 	game_t = 0.0
 	world_day_offset = 0 # P4-A 新开局回到开局日期时间
 	world_minutes = CLOCK_START_MIN
@@ -13865,7 +14970,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo or clock_test or crime_test \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo or clock_test or crime_test or conflict_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
@@ -14323,6 +15428,10 @@ func quest_text() -> String:
 		if discovered_shops.get(s2["id"], false):
 			disc.append(s2["name"])
 	lines.append("· 已发现店铺：%s" % ("、".join(disc) if not disc.is_empty() else "无"))
+	lines.append("\n街区状态")
+	lines.append("· 南街暂时安全程度 %d（-3 危险 .. 3 安全；守卫胜巡查更勤帮派避开，帮派胜活动逼近中央）" % conflict_safety)
+	lines.append("· 巡查守卫关系 %d · 帮派关系 %d（介入冲突会改变；关系极差会在近处敌视你）" % [conflict_guard_rel, conflict_gang_rel])
+	lines.append("· 街区冲突：南街西段 22:00-01:00 巡查与帮派可能自行冲突，可围观/介入/离开")
 	lines.append("\n（任务/线索/日志目标均为真实状态；势力与结算链待后续开放）")
 	return "\n".join(lines)
 
@@ -15999,6 +17108,8 @@ func refresh_hud() -> void:
 	if hunger < 25.0: abn.append("饥饿")
 	if fatigue < 25.0: abn.append("疲劳")
 	if bag_weight() > carry_cap(): abn.append("超重")
+	if conflict_phase != "idle" and conflict_hero_near(30.0):
+		abn.append("街区冲突")
 	if crime_guard_informed():
 		abn.append("通缉中·罚金€%d" % int(crime_incident.get("fine", 0)))
 	elif not crime_incident.is_empty():
@@ -17060,6 +18171,8 @@ func _npc_path_move(n: Dictionary, delta: float, target: Vector3,
 func update_npc(n: Dictionary, delta: float) -> void:
 	if crime_npc_move(n, delta):
 		return
+	if conflict_civilian_step(n, delta): # P4-C1 平民避让冲突, 结束后恢复作息
+		return
 	var rig: Rig = n["rig"]
 	var moving := false
 	# P4-A 作息移动: 去岗位/休息点/目的地点, 沿实际道路寻路
@@ -17942,6 +19055,7 @@ func _process(delta: float) -> void:
 		elif hero_e["state"] == "idle":
 			pending_npc_trigger = ""
 	update_crime(delta) # P4-B 治安状态机
+	update_conflict(delta) # P4-C1 独立街区冲突 (不在场也真实推进)
 	update_quest_battle() # P3-3 胜/撤自动判定 + 结果分支自动打开
 	# P3-3 武器店前广场争端提示: 靠近未解决时提醒点人物交谈(不自动打断)
 	alley_hint_cd = maxf(0.0, alley_hint_cd - delta)
