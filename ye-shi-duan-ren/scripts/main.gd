@@ -3811,6 +3811,13 @@ var crime_incident := {} # {state,witness,guard_trigger,owner,container_id,stole
 var crime_escape_t := 0.0
 var crime_approach_t := 0.0
 var crime_wanted_cd := 0.0
+# 介入 NPC 互殴确认 (Hao): 点正在参与 NPC 之间攻防的目标先确认是否攻击
+var atk_confirm_panel: PanelContainer
+var atk_confirm_title: Label
+var atk_confirm_body: Label
+var atk_confirm_yes: Button
+var atk_confirm_no: Button
+var atk_confirm_target := {}
 
 func init_containers() -> void:
 	for old_c in containers: # 重置时清旧提示点, 不叠加
@@ -4121,7 +4128,7 @@ func npc_display_name(n: Dictionary) -> String:
 		"npc:qin": "老秦", "npc:liao": "拾荒者", "npc:wansheng": "失踪者",
 		"npc:gang": "西街口地头蛇", "npc:weapon": "武器店老板",
 		"npc:pawn": "当铺老板", "npc:hotel": "旅馆老板",
-		"npc:bar": "酒吧老板", "region:alley_brawl": "争端者",
+		"npc:bar": "酒吧老板", "npc:sang": "桑榆", "region:alley_brawl": "争端者",
 		"region:cart": "打手", "region:ruin": "废楼来客",
 		"region:assembly": "结算人"}
 	if by_trig.has(trig):
@@ -5165,6 +5172,7 @@ var conflict_replace_at := {} # slot -> 绝对游戏分钟
 var conflict_generation := {} # slot -> 代次
 var conflict_units: Array = [] # 4 个槽位实体 patrol0/patrol1/gang0/gang1
 var conflict_witness_keys := {} # 本场冲突交战期间实际目击者 npc_key 集合
+var conflict_damage_total := 0.0 # 本场冲突真实累计伤害 (hurt 结算, 回血不影响断言)
 const CONFLICT_RELOAD_MARKER := "user://ye_shi_conflict_reload.json"
 
 func conflict_abs_min() -> float:
@@ -5433,6 +5441,7 @@ func conflict_hero_near(r := 30.0) -> bool:
 		.distance_to(CONFLICT_ARENA) <= r
 
 func conflict_start() -> void:
+	conflict_damage_total = 0.0
 	conflict_phase = "standoff"
 	conflict_t = 3.0
 	conflict_events += 1
@@ -5996,6 +6005,325 @@ func _conflict_hp_sum() -> float:
 		s += float(e.get("hp", 0.0))
 	return s
 
+
+# ---------- P5-1 teamtest: 首位队友全流程真实操作验收 ----------
+func _team_sim(seconds: float, foes: Array = []) -> Dictionary:
+	var step := 1.0 / 30.0
+	var min_gap := 999.0
+	var max_step := 0.0
+	var comp_engaged := false
+	var prev := Vector3.ZERO
+	if comp_active():
+		prev = (comp_e["rig"] as Rig).position
+	for i in range(int(seconds / step)):
+		game_t += step
+		update_entity(hero_e, step)
+		if comp_active() and not bool(comp_e.get("parked", false)):
+			update_entity(comp_e, step)
+			var cp: Vector3 = (comp_e["rig"] as Rig).position
+			max_step = maxf(max_step, cp.distance_to(prev))
+			prev = cp
+			min_gap = minf(min_gap, cp.distance_to( \
+				(hero_e["rig"] as Rig).position))
+			if comp_e.get("target", null) != null and not comp_e["act"].is_empty():
+				comp_engaged = true
+		for f in foes:
+			if not f.is_empty() and not bool(f.get("freed", false)):
+				update_entity(f, step)
+		separate_bodies()
+	return {"min_gap": min_gap, "max_step": max_step,
+		"comp_engaged": comp_engaged}
+
+func _team_choose(choice_id: String) -> Dictionary:
+	for c in dlg.current_node().get("choices", []):
+		if str(c.get("id", "")) == choice_id:
+			return dlg.choose(c)
+	return {"ok": false, "error": "choice_missing:" + choice_id}
+
+func _team_comp_count() -> int:
+	var n := 0
+	for e in entities:
+		if bool(e.get("companion", false)) and not bool(e.get("freed", false)):
+			n += 1
+	return n
+
+func team_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	var log: Array = []
+	# 第二/三阶段: 销毁场景重载后验离队/死亡持久化
+	if FileAccess.file_exists(TEAM_RELOAD_MARKER):
+		var mf := FileAccess.open(TEAM_RELOAD_MARKER, FileAccess.READ)
+		var exp: Dictionary = JSON.parse_string(mf.get_as_text())
+		mf.close()
+		DirAccess.remove_absolute( \
+			ProjectSettings.globalize_path(TEAM_RELOAD_MARKER))
+		fails = exp.get("fails", [])
+		log = exp.get("log", [])
+		if str(exp.get("stage", "")) == "left":
+			if comp_status != "left" or comp_mode != "formal":
+				fails.append("reload_left status=%s mode=%s" % [comp_status, comp_mode])
+			if comp_npc.is_empty() or not (comp_npc["rig"] as Rig).visible:
+				fails.append("reload_left_npc_hidden")
+			if money != int(exp.get("money", -1)):
+				fails.append("reload_left_money=%d exp=%d" % [money, int(exp.get("money", -1))])
+			if _team_comp_count() != 1:
+				fails.append("reload_left_comp_count=%d" % _team_comp_count())
+			comp_rejoin() # 正式离队重加入不重复收费
+			if comp_status != "active" or money != int(exp.get("money", -1)):
+				fails.append("rejoin_charge status=%s money=%d" % [comp_status, money])
+			log.append("reload_left_ok rejoin_no_charge money=%d" % money)
+			# 死亡永久: 真实 hurt 过量伤害致死 -> 存档重载不复活
+			comp_e["hp"] = 10.0
+			comp_e["bleed"] = false
+			hurt(comp_e, 80.0, (hero_e["rig"] as Rig).position, 0.48, hero_e, {"name": "验收"})
+			if comp_status != "dead" or str(comp_e.get("down_state", "")) != "dead":
+				fails.append("comp_not_dead status=%s down=%s" % [
+					comp_status, str(comp_e.get("down_state", ""))])
+			save_game()
+			var mf2 := FileAccess.open(TEAM_RELOAD_MARKER, FileAccess.WRITE)
+			mf2.store_string(JSON.stringify({"stage": "dead", "fails": fails,
+				"log": log, "money": money}))
+			mf2.close()
+			get_tree().reload_current_scene()
+			return
+		# stage dead
+		if comp_status != "dead":
+			fails.append("reload_dead status=%s" % comp_status)
+		if not comp_npc.is_empty() and (comp_npc["rig"] as Rig).visible:
+			fails.append("reload_dead_npc_back")
+		if _team_comp_count() != 1:
+			fails.append("reload_dead_comp_count=%d" % _team_comp_count())
+		if money != int(exp.get("money", -1)):
+			fails.append("reload_dead_money=%d" % money)
+		if "已死亡" not in team_text():
+			fails.append("reload_dead_team_text")
+		var money_before := money
+		if comp_join("formal") or money != money_before:
+			fails.append("dead_revive_or_charge")
+		log.append("reload_dead_ok no_revive money=%d" % money)
+		print("TEAM_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails))
+		for line in log:
+			print("TEAM ", line)
+		get_tree().quit()
+		return
+	# ---- 第一阶段: 独自开局 ----
+	reset_save()
+	await get_tree().process_frame
+	if comp_status != "none" or _team_comp_count() != 0:
+		fails.append("solo_start status=%s n=%d" % [comp_status, _team_comp_count()])
+	if comp_npc.is_empty() or not (comp_npc["rig"] as Rig).visible:
+		fails.append("solo_npc_missing")
+	if "单人" not in team_text():
+		fails.append("solo_team_text")
+	if dlg.connected_count() != 243:
+		fails.append("connected=%d" % dlg.connected_count())
+	if dlg.node_connected("zhong_join") or dlg.node_connected("escort_brief") \
+			or dlg.node_connected("musician_join"):
+		fails.append("second_or_escort_open")
+	log.append("solo_start money=%d connected=243" % money)
+	# ---- 拒绝/暂不招募: 游戏照常 ----
+	(hero_e["rig"] as Rig).position = Vector3(13.4, 0, -17.2)
+	open_dialogue("npc:sang")
+	if not dlg_open or str(dlg.current_node().get("id", "")) != "sang_hub":
+		fails.append("sang_entry node=%s open=%s" % [
+			str(dlg.current_node().get("id", "")), str(dlg_open)])
+	var refuse := _team_choose("sang_hub.04")
+	close_dialogue()
+	if not bool(refuse.get("ok", false)) or comp_status != "none":
+		fails.append("refuse status=%s res=%s" % [comp_status, str(refuse)])
+	cmd_move(Vector3(10.0, 0, -14.0))
+	_team_sim(4.0)
+	if (hero_e["rig"] as Rig).position.distance_to(Vector3(10.0, 0, -14.0)) > 2.5:
+		fails.append("refuse_game_blocked")
+	log.append("refuse_ok game_continues")
+	# ---- 试用招募 (免费, 对话条件) ----
+	(hero_e["rig"] as Rig).position = Vector3(13.4, 0, -17.2)
+	hero_e["state"] = "idle"
+	hero_e["has_dest"] = false
+	var money0 := money
+	open_dialogue("npc:sang")
+	_team_choose("sang_hub.01") # -> sang_trial
+	var trial := _team_choose("sang_trial.01")
+	close_dialogue()
+	if not bool(trial.get("ok", false)) or comp_status != "active" \
+			or comp_mode != "trial" or money != money0:
+		fails.append("trial_join status=%s mode=%s money=%d res=%s" % [
+			comp_status, comp_mode, money, str(trial)])
+	if _team_comp_count() != 1 or (comp_npc["rig"] as Rig).visible:
+		fails.append("trial_duplicate n=%d npc_vis=%s" % [_team_comp_count(),
+			str((comp_npc["rig"] as Rig).visible)])
+	if int(comp_e["maxhp"]) != 195 or str(comp_e["kind"]) != "claw":
+		fails.append("comp_stats hp=%d kind=%s" % [int(comp_e["maxhp"]), str(comp_e["kind"])])
+	# 独立熟练度: 主角档位变化不影响队友
+	hero_prof = 2
+	if prof_of(comp_e) != 0 or absf(comp_skill - 18.0) > 0.01:
+		fails.append("comp_skill_shared prof=%d skill=%.1f" % [prof_of(comp_e), comp_skill])
+	hero_prof = 0
+	log.append("trial_join hp=195 claw skill=18 money=%d" % money)
+	# ---- 绕街跟随: 酒吧 -> 中央广场 (寻路绕建筑, 间距, 不瞬移) ----
+	cmd_move(Vector3(0.0, 0, 5.0))
+	var follow := _team_sim(55.0)
+	var hero_d := (hero_e["rig"] as Rig).position.distance_to(Vector3(0.0, 0, 5.0))
+	var comp_gap := (comp_e["rig"] as Rig).position.distance_to( \
+		(hero_e["rig"] as Rig).position)
+	if hero_d > 2.0:
+		fails.append("follow_hero_not_arrived d=%.1f" % hero_d)
+	if comp_gap > 4.5:
+		fails.append("follow_comp_left gap=%.1f" % comp_gap)
+	if float(follow["max_step"]) > 0.85: # 含分离推挤修正, 非瞬移
+		fails.append("follow_teleport step=%.2f" % float(follow["max_step"]))
+	if float(follow["min_gap"]) < 0.55:
+		fails.append("follow_spacing min_gap=%.2f" % float(follow["min_gap"]))
+	log.append("follow_ok hero_d=%.1f comp_gap=%.1f min_gap=%.2f max_step=%.2f" % [
+		hero_d, comp_gap, float(follow["min_gap"]), float(follow["max_step"])])
+	# ---- 共同战斗: 真实街头敌人, 队友自主交战+独立受伤 ----
+	var foe: Dictionary = {}
+	for e in entities:
+		if int(e.get("team", 1)) == 1 and str(e.get("story_id", "")) == "" \
+				and str(e["kind"]) == "claw":
+			foe = e
+			break
+	if foe.is_empty():
+		fails.append("no_street_foe")
+	else:
+		foe["parked"] = false
+		foe["dead"] = false
+		foe["down_state"] = ""
+		foe["hp"] = float(foe["maxhp"])
+		foe["bleed"] = false
+		(foe["rig"] as Rig).visible = true
+		(foe["label"] as Label3D).visible = true
+		(foe["bar"] as Label3D).visible = true
+		(foe["rig"] as Rig).position = (hero_e["rig"] as Rig).position \
+			+ Vector3(3.2, 0, 0.5)
+		foe["aggro"] = true
+		foe["target"] = comp_e # 敌人打队友: 验独立生命/伤势
+		var foe_hp0 := float(foe["hp"])
+		var comp_hp0 := float(comp_e["hp"])
+		cmd_attack(foe)
+		var fight := {"comp_engaged": false}
+		for chunk in range(12): # 分段打到判定点即停, 不打到队友濒死
+			var part := _team_sim(2.0, [foe])
+			fight["comp_engaged"] = bool(fight["comp_engaged"]) \
+				or bool(part["comp_engaged"])
+			if float(foe["hp"]) < foe_hp0 * 0.55 \
+					or float(comp_e["hp"]) < comp_hp0 - 45.0 or foe["dead"]:
+				break
+		if float(foe["hp"]) >= foe_hp0:
+			fails.append("fight_foe_no_damage hp=%.0f" % float(foe["hp"]))
+		if not bool(fight["comp_engaged"]) and float(comp_e["hp"]) >= comp_hp0:
+			fails.append("comp_not_engaged")
+		var wound_sum := 0.0
+		for k in comp_wounds.keys():
+			wound_sum += float(comp_wounds[k])
+		log.append("fight_ok foe_hp=%.0f->%.0f comp_hp=%.0f->%.0f wounds=%.0f engaged=%s" % [
+			foe_hp0, float(foe["hp"]), comp_hp0, float(comp_e["hp"]),
+			wound_sum, str(fight["comp_engaged"])])
+		# ---- 撤离指令: 脱战跟随主角 (敌人复活再战, 保证测到) ----
+		comp_e["hp"] = maxf(float(comp_e["hp"]), 150.0)
+		if foe["dead"]:
+			foe["dead"] = false
+			foe["down_state"] = ""
+			foe["death"] = {}
+			foe["hp"] = float(foe["maxhp"])
+			foe["bleed"] = false
+			(foe["rig"] as Rig).position = (comp_e["rig"] as Rig).position \
+				+ Vector3(2.5, 0, 0)
+			(foe["rig"] as Rig).rotation = Vector3(0, 0, 0)
+			apply_pose(foe, pose_daily(str(foe["kind"])))
+		foe["aggro"] = true
+		foe["target"] = comp_e
+		comp_e["aggro"] = true
+		comp_e["target"] = foe
+		if true:
+			comp_set_order("retreat")
+			cmd_move(Vector3(-8.0, 0, 6.0))
+			_team_sim(10.0, [foe])
+			if comp_e.get("target", null) != null and bool(comp_e.get("aggro", false)):
+				fails.append("retreat_still_aggro")
+			var gap2 := (comp_e["rig"] as Rig).position.distance_to( \
+				(hero_e["rig"] as Rig).position)
+			if gap2 > 6.0:
+				fails.append("retreat_left_behind gap=%.1f" % gap2)
+			log.append("retreat_ok gap=%.1f" % gap2)
+			foe["aggro"] = false
+			foe["target"] = null
+			foe["parked"] = true
+			(foe["rig"] as Rig).visible = false
+	# ---- 待命/跟随切换 ----
+	hero_e["target"] = null
+	hero_e["state"] = "idle"
+	comp_e["aggro"] = false
+	comp_e["target"] = null
+	comp_set_order("stay")
+	var stay_pos: Vector3 = (comp_e["rig"] as Rig).position
+	cmd_move(Vector3(2.0, 0, 10.0))
+	_team_sim(8.0)
+	var stay_d := (comp_e["rig"] as Rig).position.distance_to(stay_pos)
+	if stay_d > 2.2:
+		fails.append("stay_moved d=%.1f" % stay_d)
+	comp_set_order("follow")
+	_team_sim(22.0)
+	var gap3 := (comp_e["rig"] as Rig).position.distance_to( \
+		(hero_e["rig"] as Rig).position)
+	if gap3 > 4.5:
+		fails.append("follow_resume gap=%.1f" % gap3)
+	log.append("stay_follow_ok stay_d=%.1f gap=%.1f hero=%s comp=%s" % [
+		stay_d, gap3, str((hero_e["rig"] as Rig).position),
+		str((comp_e["rig"] as Rig).position)])
+	# ---- 倒地救治: 出血倒地 -> 包扎耗绷带止血救起 ----
+	comp_e["hp"] = 30.0
+	comp_e["bleed"] = true
+	hurt(comp_e, 40.0, (hero_e["rig"] as Rig).position, 0.48, hero_e, {"name": "验收"})
+	if not bool(comp_e.get("dead", false)) \
+			or str(comp_e.get("down_state", "")) == "dead":
+		fails.append("comp_down down=%s hp=%.0f" % [
+			str(comp_e.get("down_state", "")), float(comp_e["hp"])])
+	(hero_e["rig"] as Rig).position = (comp_e["rig"] as Rig).position \
+		+ Vector3(0.9, 0, 0)
+	hero_e["state"] = "idle"
+	var band0 := item_count("bandage")
+	if band0 <= 0:
+		add_item("bandage", 1)
+		band0 = item_count("bandage")
+	cmd_rescue_companion()
+	if bool(comp_e.get("dead", false)) or bool(comp_e.get("bleed", false)) \
+			or item_count("bandage") != band0 - 1:
+		fails.append("rescue dead=%s bleed=%s band=%d->%d" % [
+			str(comp_e.get("dead", false)), str(comp_e.get("bleed", false)),
+			band0, item_count("bandage")])
+	log.append("rescue_ok hp=%.0f band=%d" % [float(comp_e["hp"]), item_count("bandage")])
+	# ---- 正式招募 €45 只扣一次 ----
+	money = 100
+	dlg.start("sang_hub", "npc:sang")
+	_team_choose("sang_hub.02") # -> sang_join
+	var formal := _team_choose("sang_join.01")
+	dlg.end_session()
+	if not bool(formal.get("ok", false)) or comp_mode != "formal" or money != 55:
+		fails.append("formal_join mode=%s money=%d res=%s" % [
+			comp_mode, money, str(formal)])
+	dlg.start("sang_join", "npc:sang")
+	var again := _team_choose("sang_join.01")
+	dlg.end_session()
+	if bool(again.get("ok", false)) or money != 55 or _team_comp_count() != 1:
+		fails.append("formal_double_charge money=%d n=%d" % [money, _team_comp_count()])
+	var tt := team_text()
+	if "YH" not in tt or "桑榆" not in tt or "双爪刃" not in tt:
+		fails.append("team_text_both")
+	log.append("formal_ok money=55 team_text_both")
+	# ---- 离队 -> 存档重载 (第二阶段) ----
+	comp_leave()
+	if comp_status != "left" or not (comp_npc["rig"] as Rig).visible:
+		fails.append("leave status=%s" % comp_status)
+	save_game()
+	var mf3 := FileAccess.open(TEAM_RELOAD_MARKER, FileAccess.WRITE)
+	mf3.store_string(JSON.stringify({"stage": "left", "fails": fails,
+		"log": log, "money": money}))
+	mf3.close()
+	get_tree().reload_current_scene()
+
 func conflict_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -6055,8 +6383,9 @@ func conflict_audit() -> void:
 					and str(g0.get("state", "")) == "gone":
 				break
 		if not saw_wake_flee or str(g0.get("state", "")) != "gone":
-			fails.append("coma_not_woke_fled state=%s down=%s" % [
-				str(g0.get("state", "?")), str(g0.get("down_state", ""))])
+			fails.append("coma_not_woke_fled state=%s down=%s pos=%s phase=%s" % [
+				str(g0.get("state", "?")), str(g0.get("down_state", "")),
+				str((g0["rig"] as Rig).position), conflict_phase])
 		if conflict_phase != "idle":
 			fails.append("coma_conflict_not_ended phase=%s" % conflict_phase)
 		if int(conflict_generation.get("gang0", 1)) != 1:
@@ -6190,8 +6519,10 @@ func conflict_audit() -> void:
 	_conflict_sim(170.0) # NPC 自行打完 (含撤退/倒地/苏醒)
 	if conflict_phase != "idle":
 		fails.append("npc_fight_not_finished phase=%s t=%.0f" % [conflict_phase, conflict_t])
-	if _conflict_hp_sum() >= hp_sum0:
-		fails.append("npc_fight_no_damage hp=%.0f->%.0f" % [hp_sum0, _conflict_hp_sum()])
+	# 真实累计伤害断言: 战后血量会被回血掩盖, 以 hurt 结算累计为准
+	if conflict_damage_total < 50.0:
+		fails.append("npc_fight_no_damage cum=%.0f hp=%.0f->%.0f" % [
+			conflict_damage_total, hp_sum0, _conflict_hp_sum()])
 	if float(hero_e["hp"]) < float(hero_e["maxhp"]):
 		fails.append("hero_hurt_without_participation hp=%.0f" % float(hero_e["hp"]))
 	var street_aggro := 0
@@ -6208,8 +6539,9 @@ func conflict_audit() -> void:
 		fails.append("civilian_not_resumed")
 	if conflict_cooldown_until - conflict_abs_min() < 300.0:
 		fails.append("cooldown_too_short %.0f" % (conflict_cooldown_until - conflict_abs_min()))
-	log.append("npc_only outcome=%s safety=%d civ_d=%.1f hp=%.0f->%.0f" % [
-		conflict_last_outcome, conflict_safety, civ_d, hp_sum0, _conflict_hp_sum()])
+	log.append("npc_only outcome=%s safety=%d civ_d=%.1f cum_dmg=%.0f hp=%.0f->%.0f" % [
+		conflict_last_outcome, conflict_safety, civ_d, conflict_damage_total,
+		hp_sum0, _conflict_hp_sum()])
 	# 2) 玩家介入: 点击帮派成员攻击, 守卫关系+ 帮派敌视, 守卫不打玩家
 	_conflict_reset_scene()
 	(hero_e["rig"] as Rig).position = Vector3(-5.5, 0, 11.0)
@@ -6221,7 +6553,26 @@ func conflict_audit() -> void:
 		fails.append("intervene_no_fight phase=%s" % conflict_phase)
 	var gang0 := conflict_unit_by_slot("gang0")
 	var sp := cam.unproject_position((gang0["rig"] as Rig).position + Vector3(0, 1.0, 0))
+	# 介入 NPC 互殴先确认: 点击只弹确认框, 不直接攻击
+	var rel_before := [conflict_guard_rel, conflict_gang_rel]
 	handle_click(sp)
+	if atk_confirm_panel == null or not atk_confirm_panel.visible:
+		fails.append("intervene_no_confirm_panel")
+	if hero_e.get("target", null) == gang0:
+		fails.append("intervene_attacked_before_confirm")
+	# 取消: 不攻击、不改变关系
+	if atk_confirm_no != null:
+		atk_confirm_no.pressed.emit()
+	if atk_confirm_panel != null and atk_confirm_panel.visible:
+		fails.append("intervene_cancel_panel_still_open")
+	if hero_e.get("target", null) == gang0 or conflict_guard_rel != rel_before[0] \
+			or conflict_gang_rel != rel_before[1]:
+		fails.append("intervene_cancel_changed_state")
+	# 再点并确认: 才介入攻击
+	sp = cam.unproject_position((gang0["rig"] as Rig).position + Vector3(0, 1.0, 0))
+	handle_click(sp)
+	if atk_confirm_yes != null:
+		atk_confirm_yes.pressed.emit()
 	if hero_e.get("target", null) != gang0:
 		fails.append("intervene_click_not_target target=%s" % str(hero_e.get("target", {}).get("name", "none")) if hero_e.get("target", null) != null else "intervene_click_not_target none")
 	var gang_hp0 := float(gang0["hp"])
@@ -6279,6 +6630,7 @@ func conflict_audit() -> void:
 	if conflict_phase != "fight":
 		fails.append("leave_no_fight phase=%s" % conflict_phase)
 	var hp_before_leave := _conflict_hp_sum()
+	var cum_before_leave := conflict_damage_total
 	cmd_move(Vector3(19.5, 0, 24.8)) # 真实点击地面指令走去东街口
 	_conflict_sim(45.0, true)
 	var hero_far_d := (hero_e["rig"] as Rig).position.distance_to(CONFLICT_ARENA)
@@ -6286,8 +6638,10 @@ func conflict_audit() -> void:
 		fails.append("hero_not_left d=%.1f" % hero_far_d)
 	if conflict_events != 1:
 		fails.append("leave_event_reset events=%d" % conflict_events)
-	if conflict_phase == "fight" and _conflict_hp_sum() >= hp_before_leave:
-		fails.append("fight_paused_while_away hp=%.0f->%.0f" % [hp_before_leave, _conflict_hp_sum()])
+	if conflict_phase == "fight" and conflict_damage_total <= cum_before_leave:
+		fails.append("fight_paused_while_away cum=%.0f->%.0f hp=%.0f->%.0f" % [
+			cum_before_leave, conflict_damage_total, hp_before_leave,
+			_conflict_hp_sum()])
 	cmd_move(Vector3(-5.5, 0, 11.0)) # 走回冲突点
 	_conflict_sim(60.0, true)
 	if conflict_events != 1:
@@ -6308,7 +6662,9 @@ func conflict_audit() -> void:
 		if e3 != g0:
 			e3["hp"] = e3["maxhp"] # 其余人仍能战, 保存时冲突进行中
 	var sp2 := cam.unproject_position((g0["rig"] as Rig).position + Vector3(0, 1.0, 0))
-	handle_click(sp2)
+	handle_click(sp2) # 介入互殴先弹确认
+	if atk_confirm_yes != null and atk_confirm_panel != null and atk_confirm_panel.visible:
+		atk_confirm_yes.pressed.emit()
 	for i in range(80):
 		_conflict_sim(0.5, true)
 		if bool(g0.get("dead", false)):
@@ -7188,6 +7544,73 @@ func rumor_shot_setup(path: String) -> void:
 	print("RUMOR_SHOT_SAVED ", path, " ", img.get_size(),
 		" hong_knows=", rumor_mem_of("npc:hong").size())
 
+
+# P5-1 截图: 跟随/队伍菜单/共同战斗/救治/招募对话(打码)
+func team_shot_setup(kind: String) -> void:
+	reset_save()
+	await get_tree().process_frame
+	for e in entities: # 截图停掉无关街头敌人, 画面干净
+		if int(e.get("team", 1)) == 1:
+			e["parked"] = true
+			e["aggro"] = false
+			(e["rig"] as Rig).visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+	(hero_e["rig"] as Rig).position = Vector3(0.0, 0, 5.0)
+	hero_e["state"] = "idle"
+	if kind == "dialogue":
+		(hero_e["rig"] as Rig).position = Vector3(13.4, 0, -17.0)
+		cam_target = Vector3(13.4, 0.6, -17.6)
+		cam_ortho = 11.0
+		set_camera(cam_target, cam_ortho)
+		dlg_mask_text = true # 剧情对话打码
+		open_dialogue("npc:sang")
+		dlg_mask_text = false
+	else:
+		comp_join("formal")
+		(comp_e["rig"] as Rig).position = Vector3(-1.6, 0, 3.2)
+		comp_e["hp"] = 150.0
+		comp_wounds["torso"] = 22.0
+		cam_target = Vector3(0.0, 0.6, 4.2)
+		cam_ortho = 9.0
+		set_camera(cam_target, cam_ortho)
+		if kind == "team":
+			open_rpg_page("team")
+		elif kind == "combat":
+			var foe: Dictionary = {}
+			for e in entities:
+				if int(e.get("team", 1)) == 1 and str(e.get("story_id", "")) == "" \
+						and str(e["kind"]) == "claw":
+					foe = e
+					break
+			foe["parked"] = false
+			(foe["rig"] as Rig).visible = true
+			(foe["label"] as Label3D).visible = true
+			(foe["bar"] as Label3D).visible = true
+			(foe["rig"] as Rig).position = Vector3(2.2, 0, 4.6)
+			foe["aggro"] = true
+			foe["target"] = comp_e
+			cmd_attack(foe)
+			_team_sim(3.5, [foe])
+			cam_target = (hero_e["rig"] as Rig).position + Vector3(0, 0.6, 0)
+			set_camera(cam_target, cam_ortho)
+		elif kind == "rescue":
+			comp_e["hp"] = 30.0
+			comp_e["bleed"] = true
+			hurt(comp_e, 40.0, (hero_e["rig"] as Rig).position, 0.48,
+				hero_e, {"name": "截图"})
+			_team_sim(1.2)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var path := "export/shots-p5-1/team_" + kind + ".png"
+	DirAccess.make_dir_recursive_absolute( \
+		ProjectSettings.globalize_path("export/shots-p5-1"))
+	img.save_png(path)
+	print("TEAM_SHOT_SAVED ", path, " ", img.get_size(),
+		" status=", comp_status, " mode=", comp_mode)
+
 ## P2-4 商铺货架: 武器/防具/义体/消耗品标价上架, 与背包同一数据
 func shop_stock(id: String) -> Array:
 	match id:
@@ -7759,6 +8182,16 @@ func build_actors() -> void:
 		"dark": Color("#22262c"), "accent": Color("#8ad8ff"), "bulk": 0.9,
 		"skin": Color("#d8b090"), "hair": Color("#16141c"), "style": "vendor"}, "vendor")
 	npcs[-1]["dlg_trigger"] = "npc:musician"
+	# P5-1 首位可招募队友桑榆: 酒吧角落独立人物 (点人物交谈招募;
+	# 加入后隐藏 NPC 由队友实体接替, 离队回此处, 死亡永不回来)
+	spawn_npc(COMP_HOME, 2.4, {
+		"armor": Color("#4e5e52"), "edge": Color("#9ad8b0"), "cloth": Color("#33403a"),
+		"dark": Color("#222a26"), "accent": Color("#7ae0a8"), "bulk": 0.94,
+		"skin": Color("#d8b090"), "hair": Color("#1c1a16"), "style": "civilian_m2",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "npc:sang"
+	npcs[-1]["sang"] = true
+	comp_npc = npcs[-1]
 	# P3-3 武器店前广场争端两人 (真实地点引出冲突, 点人物走近交谈;
 	# 开战后隐藏由唯一任务敌人接替, 解决/绕行后离场不再出现)
 	spawn_npc(Vector3(-22.1, 0, -9.4), 2.36, {
@@ -8075,6 +8508,253 @@ func spawn_entity(kind: String, ename: String, pos: Vector3, rot_y: float,
 	return e
 
 
+# ---------- P5-1 首位队友 (桑榆) ----------
+# 独立实体: 生命195/双爪刃/熟练度18(新手)/护甲5%/自有伤势与出血;
+# 与主角属性完全分离。试用免费加入, 正式招募€45 (剧本条件);
+# 拒绝/暂不招募游戏照常。死亡永久, 离队回酒吧角落可再加入
+# (正式已付费不重复扣钱), 全状态跨存档, 实体唯一不复制。
+func comp_active() -> bool:
+	return comp_status == "active" and not comp_e.is_empty() \
+		and not bool(comp_e.get("freed", false))
+
+func comp_spawn_entity(pos: Vector3) -> Dictionary:
+	if not comp_e.is_empty() and not bool(comp_e.get("freed", false)):
+		return comp_e # 唯一实体, 不复制
+	var e := spawn_entity("claw", COMP_NAME, pos, 2.4, {
+		"armor": Color("#4e5e52"), "edge": Color("#9ad8b0"),
+		"cloth": Color("#33403a"), "dark": Color("#222a26"),
+		"accent": Color("#7ae0a8"), "bulk": 0.94,
+		"skin": Color("#d8b090"), "hair": Color("#1c1a16"),
+		"style": "civilian_m2", "pouch": true}, "claw", 195.0)
+	e["team"] = 0
+	e["companion"] = true
+	e["story_id"] = "companion_sang"
+	e["armor"] = 0.05
+	e["carry"] = {"money": 0, "items": {}}
+	e["home"] = COMP_HOME
+	e["spawn_home"] = COMP_HOME
+	(e["label"] as Label3D).modulate = Color(0.55, 0.98, 0.80)
+	(e["bar"] as Label3D).modulate = Color(0.35, 0.92, 0.72)
+	comp_e = e
+	return e
+
+func comp_sync_npc() -> void:
+	# NPC 与队友实体同一人: 在队/死亡时 NPC 隐藏, 未招募/离队时在角落
+	if comp_npc.is_empty():
+		return
+	var show_npc: bool = comp_status in ["none", "left"]
+	(comp_npc["rig"] as Rig).visible = show_npc
+	if show_npc:
+		(comp_npc["rig"] as Rig).position = COMP_HOME
+	update_npc_name_labels()
+
+func comp_join(mode: String) -> bool:
+	if comp_status == "dead":
+		log_msg("桑榆已经不在了")
+		return false
+	if comp_status == "active":
+		if mode == "formal" and comp_mode == "trial":
+			comp_mode = "formal" # 试用转正式: 费用由剧本 money:-45 结算
+			log_msg("桑榆正式加入队伍")
+			add_event("npc", "桑榆正式加入队伍", "comp_join_formal")
+			save_dirty = true
+			refresh_hud()
+		return true # 已在队不重复生成/不重复扣钱 (剧本 flag 幂等)
+	var pos := COMP_HOME
+	if not comp_npc.is_empty():
+		pos = (comp_npc["rig"] as Rig).position
+	var e := comp_spawn_entity(pos)
+	e["parked"] = false
+	(e["rig"] as Rig).visible = true
+	(e["rig"] as Rig).position = pos
+	e["dead"] = false
+	e["down_state"] = ""
+	e["aggro"] = false
+	e["target"] = null
+	e["state"] = "follow"
+	comp_status = "active"
+	comp_mode = mode
+	comp_order = "follow"
+	comp_sync_npc()
+	log_msg("桑榆%s加入队伍（队伍菜单可切换跟随/待命/撤离）" % \
+		("试用" if mode == "trial" else "正式"))
+	add_event("npc", "桑榆加入队伍", "comp_join_" + mode)
+	save_dirty = true
+	refresh_hud()
+	return true
+
+func comp_leave() -> void:
+	if comp_status != "active" or comp_e.is_empty():
+		return
+	if bool(comp_e.get("dead", false)):
+		log_msg("桑榆倒地中，不能离队（先救治）")
+		return
+	comp_status = "left"
+	comp_e["parked"] = true
+	comp_e["aggro"] = false
+	comp_e["target"] = null
+	(comp_e["rig"] as Rig).visible = false
+	(comp_e["label"] as Label3D).visible = false
+	(comp_e["bar"] as Label3D).visible = false
+	comp_sync_npc()
+	log_msg("桑榆离队，回酒吧角落（%s）" % \
+		("正式队员，队伍菜单可重新加入不重复收费" if comp_mode == "formal" \
+		else "试用结束，可正式招募"))
+	add_event("npc", "桑榆离队", "comp_leave")
+	save_dirty = true
+	refresh_hud()
+
+func comp_rejoin() -> void:
+	# 离队后重新加入: 正式已付费不重复扣; 试用离队后走对话正式招募
+	if comp_status != "left" or comp_mode != "formal":
+		return
+	comp_join("formal")
+
+func comp_set_order(order: String) -> void:
+	if comp_status != "active" or comp_e.is_empty():
+		return
+	comp_order = order
+	if order == "stay":
+		comp_stay_pos = (comp_e["rig"] as Rig).position
+		comp_e["target"] = null
+		comp_e["aggro"] = false
+	elif order == "retreat":
+		comp_e["target"] = null
+		comp_e["aggro"] = false
+		comp_e["act"] = {}
+	log_msg("桑榆指令：%s" % {"follow": "跟随", "stay": "原地待命",
+		"retreat": "撤离（脱战跟随主角）"}[order])
+	save_dirty = true
+	refresh_hud()
+
+func comp_order_text() -> String:
+	return {"follow": "跟随", "stay": "原地待命",
+		"retreat": "撤离"}.get(comp_order, comp_order)
+
+## 队友倒地救治: 点击倒地队友或队伍菜单救治 -> 主角走近包扎
+## (耗绷带1, 止血, 生命恢复至至少18%/+35, 伤势-18; 打断不扣)
+func cmd_rescue_companion() -> void:
+	if not comp_active() or not bool(comp_e.get("dead", false)) \
+			or str(comp_e.get("down_state", "")) == "dead":
+		return
+	if item_count("bandage") <= 0:
+		log_msg("没有绷带，救不了桑榆（先去买绷带）")
+		return
+	var cp: Vector3 = (comp_e["rig"] as Rig).position
+	if (hero_e["rig"] as Rig).position.distance_to(cp) > 1.25:
+		comp_rescue_pending = true
+		cmd_move(cp)
+		comp_rescue_pending = true # cmd_move 会清, 恢复
+		log_msg("前往救治桑榆…")
+	else:
+		comp_rescue_now()
+
+func comp_rescue_now() -> void:
+	if not comp_active() or not bool(comp_e.get("dead", false)) \
+			or str(comp_e.get("down_state", "")) == "dead":
+		return
+	if item_count("bandage") <= 0:
+		log_msg("没有绷带，救不了桑榆")
+		return
+	consume_item("bandage", 1)
+	var e := comp_e
+	e["dead"] = false
+	e["down_state"] = ""
+	e["death"] = {}
+	e["bleed"] = false
+	e["bleed_down_t"] = 0.0
+	e["hp"] = clampf(maxf(float(e["maxhp"]) * 0.18, float(e["hp"]) + 35.0),
+		1.0, float(e["maxhp"]))
+	e["aggro"] = false
+	e["target"] = null
+	e["act"] = {}
+	e["state"] = "follow"
+	(e["rig"] as Rig).position.y = 0.0
+	(e["rig"] as Rig).rotation = Vector3(0, (e["rig"] as Rig).rotation.y, 0)
+	(e["label"] as Label3D).text = COMP_NAME
+	(e["label"] as Label3D).modulate = Color(0.55, 0.98, 0.80)
+	for k in comp_wounds.keys():
+		comp_wounds[k] = maxf(0.0, float(comp_wounds[k]) - 18.0)
+	apply_pose(e, pose_daily("claw"))
+	comp_rescue_pending = false
+	log_msg("包扎救起桑榆（绷带-1，生命 %d/%d，止血）" % \
+		[int(e["hp"]), int(e["maxhp"])])
+	add_event("npc", "救治桑榆", "comp_rescue")
+	save_dirty = true
+	refresh_hud()
+
+func comp_save() -> Dictionary:
+	var d := {"status": comp_status, "mode": comp_mode,
+		"order": comp_order, "skill": comp_skill,
+		"wounds": comp_wounds.duplicate(true)}
+	if not comp_e.is_empty() and not bool(comp_e.get("freed", false)):
+		var ep: Vector3 = (comp_e["rig"] as Rig).position
+		d["x"] = ep.x
+		d["z"] = ep.z
+		d["rot_y"] = (comp_e["rig"] as Rig).rotation.y
+		d["hp"] = float(comp_e["hp"])
+		d["maxhp"] = float(comp_e["maxhp"])
+		d["bleed"] = bool(comp_e["bleed"])
+		d["dead"] = bool(comp_e["dead"])
+		d["down_state"] = str(comp_e.get("down_state", ""))
+		d["wake_t"] = float(comp_e.get("wake_t", 0.0))
+		d["critical_t"] = float(comp_e.get("critical_t", 0.0))
+		d["corpse_t"] = float(comp_e.get("corpse_t", 0.0))
+		d["bleed_down_t"] = float(comp_e.get("bleed_down_t", 0.0))
+	return d
+
+func comp_load(d: Dictionary) -> void:
+	if d.is_empty():
+		comp_sync_npc()
+		return
+	comp_status = str(d.get("status", "none"))
+	comp_mode = str(d.get("mode", ""))
+	comp_order = str(d.get("order", "follow"))
+	comp_skill = clampf(float(d.get("skill", 18.0)), 0.0, 100.0)
+	for k in comp_wounds.keys():
+		comp_wounds[k] = clampf(float((d.get("wounds", {}) as Dictionary) \
+			.get(k, 0.0)), 0.0, 100.0)
+	if comp_status in ["active", "left", "dead"] and d.has("x"):
+		var pos := Vector3(float(d["x"]), 0, float(d["z"]))
+		var e := comp_spawn_entity(pos)
+		(e["rig"] as Rig).position = pos
+		(e["rig"] as Rig).rotation.y = float(d.get("rot_y", 2.4))
+		e["maxhp"] = float(d.get("maxhp", 195.0))
+		e["hp"] = clampf(float(d.get("hp", e["maxhp"])), 0.0, float(e["maxhp"]))
+		e["bleed"] = bool(d.get("bleed", false))
+		e["dead"] = bool(d.get("dead", false)) or comp_status == "dead"
+		e["down_state"] = str(d.get("down_state", ""))
+		e["wake_t"] = float(d.get("wake_t", DOWN_WAKE_MIN))
+		e["critical_t"] = float(d.get("critical_t", 30.0))
+		e["corpse_t"] = float(d.get("corpse_t", 0.0))
+		e["bleed_down_t"] = float(d.get("bleed_down_t", 0.0))
+		e["aggro"] = false
+		e["target"] = null
+		e["act"] = {}
+		if comp_status == "left":
+			e["parked"] = true
+			(e["rig"] as Rig).visible = false
+			(e["label"] as Label3D).visible = false
+			(e["bar"] as Label3D).visible = false
+		elif bool(e["dead"]):
+			if e["down_state"] == "":
+				e["down_state"] = "dead"
+			e["state"] = "dead"
+			e["parked"] = false
+			(e["rig"] as Rig).visible = true
+			var saved_pos := (e["rig"] as Rig).position
+			start_death(e, (hero_e["rig"] as Rig).position, {"move": "存档"})
+			update_death(e, 10.0)
+			(e["rig"] as Rig).position.x = saved_pos.x
+			(e["rig"] as Rig).position.z = saved_pos.z
+		else:
+			e["parked"] = false
+			e["state"] = "follow"
+			(e["rig"] as Rig).visible = true
+			apply_pose(e, pose_daily("claw"))
+	comp_sync_npc()
+
+
 # ---------- HUD (扁平科技, 不遮挡) ----------
 
 func _panel(parent: Control, rect: Rect2, anchor := Vector2.ZERO) -> Panel:
@@ -8197,6 +8877,7 @@ func _ready() -> void:
 	crime_test = "--crimetest" in args
 	conflict_test = "--conflicttest" in args
 	rumor_test = "--rumortest" in args
+	team_test = "--teamtest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	if amb_demo or mus_demo: # 录像用独立干净存档, 不读正式档
 		save_path = "user://ye_shi_save_test_ambdemo.json"
@@ -8208,7 +8889,8 @@ func _ready() -> void:
 			if not (clock_test and FileAccess.file_exists(CLOCK_RELOAD_MARKER)) \
 					and not (crime_test and FileAccess.file_exists(CRIME_RELOAD_MARKER)) \
 					and not (conflict_test and FileAccess.file_exists(CONFLICT_RELOAD_MARKER)) \
-				and not (rumor_test and FileAccess.file_exists(RUMOR_RELOAD_MARKER)):
+				and not (rumor_test and FileAccess.file_exists(RUMOR_RELOAD_MARKER)) \
+					and not (team_test and FileAccess.file_exists(TEAM_RELOAD_MARKER)):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
@@ -8901,12 +9583,22 @@ func _ready() -> void:
 		await conflict_audit()
 	if rumor_test:
 		await rumor_audit()
+	if team_test:
+		await team_audit()
 	var rumor_shot := ""
 	for a5 in OS.get_cmdline_user_args():
 		if a5.begins_with("--rumorshot="):
 			rumor_shot = a5.trim_prefix("--rumorshot=")
 	if rumor_shot != "":
 		await rumor_shot_setup(rumor_shot)
+		get_tree().quit()
+		return
+	var team_shot := ""
+	for a6 in OS.get_cmdline_user_args():
+		if a6.begins_with("--teamshot="):
+			team_shot = a6.trim_prefix("--teamshot=")
+	if team_shot != "":
+		await team_shot_setup(team_shot)
 		get_tree().quit()
 		return
 	if clock_test:
@@ -8926,6 +9618,23 @@ func _ready() -> void:
 var entities: Array = []
 var npcs: Array = []
 var hero_e: Dictionary = {}
+# P5-1 首位可招募队友 (桑榆, 酒吧角落): 独立实体/属性/伤势/出血,
+# 不共享主角属性, 不无限复活。status: none/active/left/dead;
+# mode: trial(试用, 未付费)/formal(正式€45已付, 离队重加入不重复扣);
+# order: follow/stay/retreat (队伍菜单切换)。
+var team_test := false
+const TEAM_RELOAD_MARKER := "user://ye_shi_team_reload.json"
+const COMP_NAME := "桑榆"
+const COMP_HOME := Vector3(13.4, 0, -19.6) # 酒吧门前露天区角落
+var comp_status := "none"
+var comp_mode := ""
+var comp_order := "follow"
+var comp_e: Dictionary = {}
+var comp_npc: Dictionary = {}
+var comp_skill := 18.0 # 独立基础熟练度 (新手档, 接近熟练20)
+var comp_wounds := {"head": 0.0, "torso": 0.0, "arm": 0.0, "leg": 0.0}
+var comp_stay_pos := Vector3.ZERO
+var comp_rescue_pending := false
 var hero_ring: MeshInstance3D
 var stance := "防反"
 # 六武器: 太刀/电弧长矛/双匕/双手重刃(慢重破防)/单手直刃(均衡精准)/剑盾(格挡最强)
@@ -9100,7 +9809,7 @@ var press_pos := Vector2.ZERO
 var press_time := 0.0
 var dragging := false
 var pinch_dist := 0.0
-var touch_mode := "none" # none/maybe_tap/pan/pinch/wait_release
+var touch_mode := "none" # none/maybe_tap/drag(忽略)/pinch/wait_release
 var pinch_center := Vector2.ZERO
 var pinch_start_dist := 0.0
 var pinch_start_zoom := 1.0
@@ -9790,7 +10499,7 @@ func shield_moves() -> Array:
 				"grip2": Vector3(0.02, 1.34, 1.02), "blade_dir2": Vector3(0.0, 0.08, 1.0)})},
 	]
 
-func enemy_moves(kind: String) -> Array:
+func enemy_moves(kind: String, skill_override := -1.0) -> Array:
 	if kind == "claw":
 		return _filter_moves([
 			{"name": "爪击", "dmg": 17.0, "dur": 0.40, "hit_k": 0.54, "lunge": 2.7, "reach": 1.70, "heavy": false, "stab": false,
@@ -9811,7 +10520,7 @@ func enemy_moves(kind: String) -> Array:
 					"el_l": Vector3(-0.34, 1.06, 0.36), "wr_l": Vector3(-0.10, 0.96, 0.78),
 					"grip": Vector3(0.10, 0.96, 0.78), "blade_dir": Vector3(0.1, -0.4, 0.9),
 					"grip2": Vector3(-0.10, 0.96, 0.78), "blade_dir2": Vector3(-0.1, -0.4, 0.9)})},
-		], TIER_SKILL[enemy_prof])
+		], skill_override if skill_override >= 0.0 else TIER_SKILL[enemy_prof])
 	return _filter_moves([
 		{"name": "电弧突刺", "dmg": 22.0, "dur": 0.56, "hit_k": 0.52, "lunge": 1.7, "reach": 3.35, "heavy": false, "stab": true,
 			"wind": P({"torso_rot": Vector3(0.10, -0.62, 0.04), "el_r": Vector3(0.46, 1.18, -0.30),
@@ -9827,7 +10536,7 @@ func enemy_moves(kind: String) -> Array:
 			"strike": P({"torso_rot": Vector3(0.18, 0.65, -0.10), "wr_r": Vector3(-0.30, 1.12, 0.55),
 				"wr_l": Vector3(-0.48, 1.26, 0.30), "el_l": Vector3(-0.50, 1.20, 0.05),
 				"grip": Vector3(-0.30, 1.12, 0.55), "blade_dir": Vector3(-0.85, 0.05, 0.52)})},
-	], TIER_SKILL[enemy_prof])
+	], skill_override if skill_override >= 0.0 else TIER_SKILL[enemy_prof])
 
 ## v0.8 格挡姿态(按实体/武器分流, 旧版不分实体一律按主角武器):
 ## 沉髋前倾、双腕收身前中线、武器横在身前挡线, 躯干/头/肩关节
@@ -10752,6 +11461,8 @@ func hitstop(sec: float) -> void:
 
 # ---------- 熟练度 ----------
 func prof_of(e: Dictionary) -> int:
+	if bool(e.get("companion", false)):
+		return skill_tier(comp_skill) # P5-1 队友独立熟练度, 不共享主角
 	return hero_prof if int(e.get("team", 1)) == 0 else enemy_prof
 func prof_dur_mult(prof: int) -> float:
 	return [1.28, 1.0, 0.88][prof]
@@ -10804,18 +11515,10 @@ func ground_at_screen(at: Vector2) -> Vector3:
 	var t := -from.y / dir.y
 	return from + dir * t if t > 0.0 else cam_target
 
-## 以屏幕锚点缩放: 锚点下地面点缩放前后保持不动 (双指中心/滚轮位置)
-func zoom_at(at: Vector2, new_zoom: float) -> void:
-	set_camera(cam_target, cam_ortho)
-	var before := ground_at_screen(at)
+## 只缩放不平移 (Hao: 取消可拖动视角, 仅保留双指缩放, 不然太卡)
+## 缩放中心即跟随主角的镜头中心, 锚点参数保留兼容调用方但不再产生平移
+func zoom_at(_at: Vector2, new_zoom: float) -> void:
 	set_zoom(new_zoom)
-	set_camera(cam_target, cam_ortho)
-	var after := ground_at_screen(at)
-	var delta := before - after
-	delta.y = 0.0
-	cam_pan += delta
-	cam_target += delta
-	_clamp_pan()
 
 func _clamp_pan() -> void:
 	# 限幅修正同步到 cam_target, 否则拖过界后跟随lerp把视角弹回(跳变)
@@ -10837,20 +11540,10 @@ func set_game_speed(sp: float) -> void:
 	play_sfx("ui", -12.0, 1.0)
 	log_msg("倍速：%s" % ("暂停" if sp == 0.0 else str(sp) + "x"))
 	refresh_hud()
-func pan_by_screen(dxy: Vector2) -> void:
-	# 根修: 旧硬编码屏幕右/上是西南相机方位, v0.12 相机翻到东南后
-	# 未同步, 拖动方向整体转90°(右拖场景往右下斜移)=视角bug。
-	# 改为地面锚点法: 手指下地面点拖动前后保持不动, 与当前相机
-	# 角度/缩放严格一致, 只平移不旋转不倾斜。
-	set_camera(cam_target, cam_ortho)
-	var center := get_viewport().get_visible_rect().size * 0.5
-	var before := ground_at_screen(center)
-	var after := ground_at_screen(center + dxy)
-	var delta := before - after
-	delta.y = 0.0
-	cam_pan += delta
-	cam_target += delta # 立即跟手, 不等跟随lerp
-	_clamp_pan()
+func pan_by_screen(_dxy: Vector2) -> void:
+	# Hao: 取消可拖动视角 (太卡), 镜头只跟随主角+双指/滚轮缩放。
+	# 保留空函数兼容旧演示/测试调用, 拖动一律不平移相机。
+	pass
 
 func setup_shot_kind() -> void:
 	if shot_kind == "closeup":
@@ -11624,6 +12317,107 @@ func cmd_attack(e: Dictionary) -> void:
 	log_msg("锁定「%s」" % e["name"])
 
 
+## 目标是否正在参与 NPC 之间攻防 (街区冲突双方/剧情战斗外 NPC 互殴):
+## 正在打别人 (目标非主角) 或冲突对峙/交战中的冲突单位。
+## 普通敌对敌人 (打主角/已敌视主角/剧情战斗/已在打的目标) 不弹确认。
+func npc_vs_npc_combat(e: Dictionary) -> bool:
+	if e.is_empty() or bool(e.get("dead", false)) or bool(e.get("parked", false)) \
+			or bool(e.get("freed", false)):
+		return false
+	if str(e.get("story_id", "")) != "" or str(e.get("quest_encounter", "")) != "":
+		return false # 剧情战斗照常直接攻击
+	if bool(e.get("hero_hostile", false)):
+		return false # 已敌视主角 = 普通敌对
+	if hero_e.get("manual_target", null) == e:
+		return false # 已在打他, 再次点击不重复确认
+	var hero_t: Variant = hero_e.get("manual_target", null)
+	if hero_t == null:
+		hero_t = hero_e.get("target", null)
+	if hero_t is Dictionary and not bool((hero_t as Dictionary).get("dead", false)) \
+			and str(hero_e.get("state", "")) == "combat":
+		return false # 主角已在战斗中切换目标, 照常直接攻击不弹确认
+	if conflict_phase != "idle" and e in conflict_units and conflict_unit_active(e):
+		return true # 街区冲突对峙/交战双方
+	var t: Variant = e.get("target", null)
+	if t == null or not (t is Dictionary) or t == hero_e \
+			or bool((t as Dictionary).get("dead", false)):
+		return false
+	return str(e.get("state", "")) in ["combat", "flee"] and bool(e.get("aggro", false))
+
+func build_atk_confirm_panel(root: Control) -> void:
+	atk_confirm_panel = PanelContainer.new()
+	atk_confirm_panel.anchor_left = 0.5; atk_confirm_panel.anchor_right = 0.5
+	atk_confirm_panel.anchor_top = 0.5; atk_confirm_panel.anchor_bottom = 0.5
+	atk_confirm_panel.position = Vector2(-260, -130)
+	atk_confirm_panel.size = Vector2(520, 260)
+	atk_confirm_panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.05, 0.08, 0.96)
+	sb.border_color = Color(0.45, 0.98, 0.92, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(20)
+	atk_confirm_panel.add_theme_stylebox_override("panel", sb)
+	root.add_child(atk_confirm_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	atk_confirm_panel.add_child(vb)
+	atk_confirm_title = Label.new()
+	atk_confirm_title.add_theme_font_override("font", font)
+	atk_confirm_title.add_theme_font_size_override("font_size", 28)
+	atk_confirm_title.add_theme_color_override("font_color", Color(0.92, 0.97, 0.97))
+	vb.add_child(atk_confirm_title)
+	atk_confirm_body = Label.new()
+	atk_confirm_body.add_theme_font_override("font", font)
+	atk_confirm_body.add_theme_font_size_override("font_size", 17)
+	atk_confirm_body.add_theme_color_override("font_color", Color(0.90, 0.92, 0.94))
+	atk_confirm_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(atk_confirm_body)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	vb.add_child(hb)
+	atk_confirm_yes = Button.new()
+	atk_confirm_yes.text = "确认攻击"
+	atk_confirm_yes.custom_minimum_size = Vector2(232, 52)
+	atk_confirm_yes.add_theme_font_override("font", font)
+	atk_confirm_yes.add_theme_font_size_override("font_size", 20)
+	atk_confirm_yes.focus_mode = Control.FOCUS_NONE
+	atk_confirm_yes.pressed.connect(func() -> void: atk_confirm_pressed(true))
+	hb.add_child(atk_confirm_yes)
+	atk_confirm_no = Button.new()
+	atk_confirm_no.text = "取消"
+	atk_confirm_no.custom_minimum_size = Vector2(232, 52)
+	atk_confirm_no.add_theme_font_override("font", font)
+	atk_confirm_no.add_theme_font_size_override("font_size", 20)
+	atk_confirm_no.focus_mode = Control.FOCUS_NONE
+	atk_confirm_no.pressed.connect(func() -> void: atk_confirm_pressed(false))
+	hb.add_child(atk_confirm_no)
+
+func open_atk_confirm(e: Dictionary) -> void:
+	atk_confirm_target = e
+	if atk_confirm_panel == null:
+		cmd_attack(e) # HUD 未建 (极早期) 不吞指令
+		return
+	var foe_name := ""
+	var t: Variant = e.get("target", null)
+	if t is Dictionary and t != hero_e:
+		foe_name = str((t as Dictionary).get("name", ""))
+	atk_confirm_title.text = "介入攻防？"
+	atk_confirm_body.text = "「%s」正在与%s交手。确认攻击他，就会介入这场攻防；取消则不攻击、不改变关系。" % [
+		str(e.get("name", "")), "「%s」" % foe_name if foe_name != "" else "对方"]
+	atk_confirm_panel.visible = true
+	unlock_audio()
+
+func atk_confirm_pressed(yes: bool) -> void:
+	var e := atk_confirm_target
+	atk_confirm_target = {}
+	if atk_confirm_panel:
+		atk_confirm_panel.visible = false
+	unlock_audio()
+	if yes and not e.is_empty() and not bool(e.get("dead", false)):
+		cmd_attack(e) # 确认才介入; 取消不攻击不改变关系
+
+
 func cmd_loot(e: Dictionary) -> void:
 	if e.is_empty() or not bool(e.get("dead", false)) or str(e.get("down_state", "")) == "":
 		return
@@ -12300,6 +13094,9 @@ func transition_to_dead(e: Dictionary, reason: String) -> void:
 	if str(e.get("down_state", "")) == "dead":
 		return
 	e["down_state"] = "dead"
+	if bool(e.get("companion", false)):
+		comp_status = "dead"
+		comp_sync_npc()
 	e["corpse_t"] = 0.0
 	e["bleed"] = false
 	e["aggro"] = false
@@ -12313,6 +13110,28 @@ func transition_to_dead(e: Dictionary, reason: String) -> void:
 
 func wake_enemy(e: Dictionary, reason: String) -> void:
 	if not is_downed(e) or str(e.get("down_state", "")) != "unconscious":
+		return
+	if bool(e.get("companion", false)):
+		# 队友昏迷苏醒: 带伤留在队伍 (18%生命), 不逃离街区
+		e["dead"] = false
+		e["down_state"] = ""
+		e["death"] = {}
+		e["hp"] = maxf(12.0, float(e["maxhp"]) * 0.18)
+		e["bleed"] = false
+		e["aggro"] = false
+		e["target"] = null
+		e["act"] = {}
+		e["vel"] = Vector3.ZERO
+		e["knock_vel"] = Vector3.ZERO
+		e["state"] = "follow"
+		(e["rig"] as Rig).position.y = 0.0
+		(e["rig"] as Rig).rotation = Vector3(0, (e["rig"] as Rig).rotation.y, 0)
+		(e["label"] as Label3D).text = COMP_NAME
+		(e["label"] as Label3D).modulate = Color(0.55, 0.98, 0.80)
+		apply_pose(e, pose_daily("claw"))
+		log_msg("桑榆苏醒（%s），带伤跟上队伍" % reason)
+		spawn_float(e, "苏醒", Color(0.75, 1.0, 0.88))
+		save_dirty = true
 		return
 	var rig: Rig = e["rig"]
 	if loot_open_target == e:
@@ -12521,7 +13340,11 @@ func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hi
 		e["target"] = null
 		sync_looted(e)
 		record_story_state(e)
-		street_heat = minf(4.0, street_heat + 1.0)
+		if bool(e.get("companion", false)) and ds == "dead":
+			comp_status = "dead" # 队友死亡永久, 不无限复活, NPC 不回来
+			comp_sync_npc()
+		if not bool(e.get("companion", false)):
+			street_heat = minf(4.0, street_heat + 1.0)
 		street_last_down_t = game_t
 		if bool(e.get("street", false)):
 			street_next_t = maxf(street_next_t, game_t + STREET_MIN_GAP)
@@ -12535,6 +13358,13 @@ func kill_entity(e: Dictionary, from_pos: Vector3, attacker: Dictionary = {}, hi
 	start_death(e, from_pos, hit_info) # 按最后一击方向瘫软倒地, 不瞬发平躺(Hao)
 	if e["kind"] == "hero":
 		log_msg("你倒在了夜市街上…")
+	elif bool(e.get("companion", false)):
+		if str(e["down_state"]) == "dead":
+			log_msg("桑榆确认死亡……队伍失去了一名队友")
+			add_event("npc", "桑榆死亡", "comp_dead")
+		else:
+			log_msg("桑榆%s倒地！点她包扎救治（出血会恶化）" % down_label(e))
+			add_event("npc", "桑榆倒地", "comp_down")
 	elif str(e["down_state"]) == "unconscious":
 		log_msg("「%s」昏迷倒地，点他搜刮（可能苏醒撤退）" % e["name"])
 	elif str(e["down_state"]) == "critical":
@@ -12552,6 +13382,11 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 			and str(attacker.get("kind", "")) == "hero":
 		conflict_on_hero_hit(e) # P4-C1 玩家介入: 被打阵营敌视, 另一阵营关系+
 	var raw_hp := float(e["hp"]) - dmg
+	if is_conflict_unit(e):
+		conflict_damage_total += minf(dmg, float(e["hp"]))
+	if bool(e.get("companion", false)):
+		var part: String = ["head", "torso", "torso", "arm", "leg"][rng.randi() % 5]
+		comp_wounds[part] = clampf(float(comp_wounds[part]) + dmg * 0.5, 0.0, 100.0)
 	e["hp"] = maxf(0.0, raw_hp)
 	e["flash"] = 0.18
 	e["aggro"] = true
@@ -12597,7 +13432,7 @@ func hurt(e: Dictionary, dmg: float, from_pos: Vector3, react_dur := 0.48, attac
 func start_attack(e: Dictionary, foe: Dictionary) -> void:
 	if foe.is_empty() or foe["dead"] or e["dead"]:
 		return # 绝不对已倒下目标出招 (自动锁敌验收)
-	var moves: Array = hero_moves() if e["kind"] == "hero" else enemy_moves(e["kind"])
+	var moves: Array = hero_moves() if e["kind"] == "hero" else enemy_moves(e["kind"], comp_skill if bool(e.get("companion", false)) else -1.0)
 	var mv: Dictionary = moves[rng.randi() % moves.size()]
 	if e["kind"] == "hero" and force_move_name != "":
 		for m3 in moves:
@@ -13215,8 +14050,20 @@ func update_entity(e: Dictionary, delta: float) -> void:
 						e["aggro"] = false
 						if e["state"] == "combat":
 							e["state"] = "idle"
+			if bool(e.get("companion", false)) and comp_order == "follow" \
+					and hero_e.get("target", null) != null:
+				var ht: Dictionary = hero_e["target"]
+				if not ht.is_empty() and not ht["dead"] \
+						and not ht.get("parked", false) \
+						and is_hostile_pair(e, ht) \
+						and rig.position.distance_to((ht["rig"] as Rig).position) < 14.0:
+					foe = ht # 队友集火主角目标自主交战
+					e["target"] = ht
 			var foe_dist := rig.position.distance_to((foe["rig"] as Rig).position) if not foe.is_empty() else 999.0
 			var hero_retreating: bool = my_team == 0 and hero_e["state"] in ["move", "loot"]
+			var comp_retreat: bool = bool(e.get("companion", false)) and comp_order == "retreat"
+			var comp_stay_far: bool = bool(e.get("companion", false)) \
+				and comp_order == "stay" and foe_dist > 6.5
 			if str(e["state"]) == "enter" and not e["aggro"]:
 				moving = walk_toward(e, e["home"], delta, 3.1)
 				run = true
@@ -13225,18 +14072,24 @@ func update_entity(e: Dictionary, delta: float) -> void:
 				if foe_dist < 3.2 and not foe.is_empty():
 					e["aggro"] = true
 					e["state"] = "combat"
-			elif not foe.is_empty() and not foe["dead"] and (e["aggro"] or foe_dist < 4.4) and not hero_retreating:
+			elif not foe.is_empty() and not foe["dead"] and (e["aggro"] or foe_dist < 4.4) and not hero_retreating and not comp_retreat and not comp_stay_far:
 				e["aggro"] = true
 				e["state"] = "combat"
 				moving = combat_step(e, foe, delta)
 			elif my_team == 0:
-				# 队友跟随: 主角侧后方站位, 撤退点击时全队跟随脱战
+				# 队友跟随: 主角侧后方站位, 撤退点击时全队跟随脱战;
+				# P5-1 指令: stay 原地待命(近敌才打)/retreat 脱战跑回主角
 				e["aggro"] = false
+				if comp_retreat or hero_retreating:
+					e["target"] = null
 				var slot_off := Vector3(-1.6, 0, -1.8) if e["kind"] == "claw" else Vector3(-1.6, 0, 1.8)
 				var follow_pos: Vector3 = hero_pos + slot_off
+				if bool(e.get("companion", false)) and comp_order == "stay":
+					follow_pos = comp_stay_pos
+				var follow_speed := 3.9 if comp_retreat else (3.6 if hero_retreating else 3.0)
 				if rig.position.distance_to(follow_pos) > 1.1:
-					moving = walk_toward(e, follow_pos, delta, 3.6 if hero_retreating else 3.0)
-					run = hero_retreating
+					moving = walk_toward(e, follow_pos, delta, follow_speed)
+					run = hero_retreating or comp_retreat
 					e["state"] = "follow"
 				else:
 					e["state"] = "idle"
@@ -13873,7 +14726,9 @@ func walk_toward(e: Dictionary, dest: Vector3, delta: float, speed: float) -> bo
 	var vel: Vector3 = e.get("vel", Vector3.ZERO)
 	vel = vel.lerp(want_vel, 1.0 - exp(-11.0 * delta)) # 旷野 gait 加速平滑
 	e["vel"] = vel
-	var step := vel * delta
+	# 单步位移封顶: 粗步长模拟(delta=0.5)时整步撞墙被推回原地卡死;
+	# 真实帧率 delta~1/60 不受影响
+	var step := vel * minf(delta, 0.12)
 	if step.length() > d.length() and i == path.size() - 1:
 		step = step.normalized() * d.length()
 	rig.position = collide(rig.position + step)
@@ -14095,8 +14950,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var f := 1.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1
 		zoom_at(event.position, cam_zoom * pow(f, maxf(event.factor, 1.0)))
 		return
-	# 触摸状态机 v0.10: 短点=指令 / 单指拖动=平移跟手 / 双指捏合=中心锚缩放
-	# 捏合松开一指进入 wait_release, 剩余手指拖动/抬起一律忽略防跳变误触。
+	# 触摸状态机: 短点=指令 / 单指拖动=忽略(取消拖动视角, 防误触不发指令)
+	# 双指捏合=只缩放不平移。捏合松开一指进入 wait_release 防跳变误触。
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			touch_points[event.index] = event.position
@@ -14132,30 +14987,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		if touch_mode == "pinch" and touch_points.size() == 2:
 			var pts2: Array = touch_points.values()
 			var d: float = maxf(pts2[0].distance_to(pts2[1]), 1.0)
-			var center: Vector2 = (pts2[0] + pts2[1]) * 0.5
-			# 以双指中心为锚: 中心移动=平移, 间距变化=缩放, 一次zoom_at同时完成
-			set_camera(cam_target, cam_ortho)
-			var anchor_world := ground_at_screen(pinch_center)
+			# 双指只缩放: 间距变化=缩放, 双指中心移动不平移镜头
 			set_zoom(pinch_start_zoom * d / pinch_start_dist)
-			set_camera(cam_target, cam_ortho)
-			var now_world := ground_at_screen(center)
-			var delta := anchor_world - now_world
-			delta.y = 0.0
-			cam_pan += delta
-			cam_target += delta
-			_clamp_pan()
-			pinch_center = center
+			pinch_center = (pts2[0] + pts2[1]) * 0.5
 			pinch_dist = d
-		elif touch_mode == "maybe_tap" or touch_mode == "pan":
-			if touch_mode == "maybe_tap" and event.position.distance_to(press_pos) > 10.0:
-				touch_mode = "pan"
+		elif touch_mode == "maybe_tap":
+			if event.position.distance_to(press_pos) > 10.0:
+				touch_mode = "drag" # 拖动忽略: 不平移镜头, 松手也不发点击指令
 				dragging = true
-				last_drag_pos = press_pos # 阈值段一并补上, 不丢跟手量
-			if touch_mode == "pan":
-				pan_by_screen(event.position - last_drag_pos)
 				last_drag_pos = event.position
 		return
-	# 鼠标: 短点=点击, 按住拖动=平移
+	# 鼠标: 短点=点击, 按住拖动=忽略(不平移镜头, 松手不发指令防误触)
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			press_pos = event.position
@@ -14169,17 +15011,33 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 		if not dragging and event.position.distance_to(press_pos) > 10.0:
 			dragging = true
-			last_drag_pos = press_pos
-		if dragging:
-			pan_by_screen(event.position - last_drag_pos)
 			last_drag_pos = event.position
 
 func handle_click(at: Vector2) -> void:
 	if shop_open_id != "" or menu_open_id != "" or dlg_open or not loot_open_target.is_empty() \
-			or crime_panel_mode != "":
-		return
+			or crime_panel_mode != "" \
+			or (atk_confirm_panel != null and atk_confirm_panel.visible):
+		return # 攻击确认框开着时地图不接收点击, 防误触
 	if try_interact_at(at):
 		return
+	# P5-1 点队友: 倒地 -> 走近包扎救治; 站着 -> 交谈
+	# (试用期可正式招募/查看状态, 指令在队伍菜单)
+	if comp_active() and not bool(comp_e.get("parked", false)):
+		var csp := cam.unproject_position( \
+			(comp_e["rig"] as Rig).position + Vector3(0, 1.0, 0))
+		if at.distance_to(csp) < 85.0:
+			if bool(comp_e.get("dead", false)) \
+					and str(comp_e.get("down_state", "")) != "dead":
+				cmd_rescue_companion()
+			elif not bool(comp_e.get("dead", false)):
+				var cp2: Vector3 = (comp_e["rig"] as Rig).position
+				if (hero_e["rig"] as Rig).position.distance_to(cp2) < 3.6:
+					open_dialogue("npc:sang")
+				else:
+					cmd_move(cp2)
+					pending_npc_trigger = "npc:sang"
+					pending_npc_pos = cp2
+			return
 	# 先点敌人/尸体: 取屏幕距离最近者(战斗中点另一敌人不被先列者截胡)
 	var best_e: Dictionary = {}
 	var best_d := 85.0
@@ -14194,8 +15052,10 @@ func handle_click(at: Vector2) -> void:
 	if not best_e.is_empty():
 		if best_e["dead"]:
 			cmd_loot(best_e)
+		elif npc_vs_npc_combat(best_e):
+			open_atk_confirm(best_e) # 介入 NPC 互殴先确认, 取消不攻击不改变关系
 		else:
-			cmd_attack(best_e)
+			cmd_attack(best_e) # 普通敌对敌人照常直接攻击
 		return
 	# 点地面
 	var from := cam.project_ray_origin(at)
@@ -14987,6 +15847,7 @@ func save_game() -> void:
 		"sched_states": _sched_states_save(),
 		"containers": containers_save(), "crime": crime_save(),
 		"conflict": conflict_save(), "rumor": rumor_save(),
+		"companion": comp_save(),
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -15031,6 +15892,7 @@ func load_save() -> void:
 	crime_load(parsed.get("crime", {})) # P4-B 未解决事件读档不消除
 	conflict_load(parsed.get("conflict", {})) # P4-C1 冲突/伤亡/安全/关系读档恢复
 	rumor_load(parsed.get("rumor", {})) # P4-C2 传闻记忆/传播/结算读档恢复
+	comp_load(parsed.get("companion", {})) # P5-1 队友招募/死亡/离队读档恢复
 	# P4-A 世界时钟/作息恢复 (测试档同样往返, clocktest 验证)
 	world_day_offset = int(parsed.get("world_day_offset", 0))
 	world_minutes = clampf(float(parsed.get("world_minutes", CLOCK_START_MIN)), 0.0, 1439.99)
@@ -15043,7 +15905,8 @@ func load_save() -> void:
 			snap_schedules() # 旧档/无作息档: 与读档时刻一致
 			evaluate_schedules() # 旧档 go_* 缺目标在此安全重派, 禁空目标寻路
 	# 测试/截图运行不读 RPG 进度, 保证回归确定性 (bagtest 内手动往返验证)
-	if (is_test_run() and not (crime_test and FileAccess.file_exists(CRIME_RELOAD_MARKER))) \
+	if (is_test_run() and not (crime_test and FileAccess.file_exists(CRIME_RELOAD_MARKER)) \
+			and not (team_test and FileAccess.file_exists(TEAM_RELOAD_MARKER))) \
 			or int(parsed.get("version", 1)) < 2:
 		return
 	money = int(parsed.get("money", 60))
@@ -15242,6 +16105,29 @@ func load_save() -> void:
 	update_hero_prof()
 
 func reset_save() -> void:
+	comp_status = "none"
+	comp_mode = ""
+	comp_order = "follow"
+	comp_skill = 18.0
+	comp_wounds = {"head": 0.0, "torso": 0.0, "arm": 0.0, "leg": 0.0}
+	comp_rescue_pending = false
+	if not comp_e.is_empty():
+		if bool(comp_e.get("freed", false)):
+			comp_e = {}
+		else:
+			comp_e["parked"] = true
+			comp_e["dead"] = false
+			comp_e["down_state"] = ""
+			comp_e["bleed"] = false
+			comp_e["hp"] = float(comp_e["maxhp"])
+			comp_e["aggro"] = false
+			comp_e["target"] = null
+			comp_e["act"] = {}
+			(comp_e["rig"] as Rig).visible = false
+			(comp_e["rig"] as Rig).position = COMP_HOME
+			(comp_e["label"] as Label3D).visible = false
+			(comp_e["bar"] as Label3D).visible = false
+	comp_sync_npc()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	dlg = DialogueManager.new(self)
 	objectives = []
@@ -16375,7 +17261,7 @@ func wound_label(v: float) -> String:
 
 func is_test_run() -> bool:
 	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo or clock_test or crime_test or conflict_test \
-		or v08_test or exit_test or retarget_test or switch_test \
+		or v08_test or exit_test or retarget_test or switch_test or team_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
 
@@ -16583,6 +17469,34 @@ func rebuild_rpg_page() -> void:
 		"team":
 			rpg_title.text = "队伍"
 			_build_text_page(team_text())
+			if comp_status == "active":
+				var orow := HBoxContainer.new()
+				orow.add_theme_constant_override("separation", 8)
+				rpg_content.add_child(orow)
+				for od in [["follow", "跟随"], ["stay", "原地待命"],
+						["retreat", "撤离"]]:
+					var ob := _rpg_btn(orow, \
+						("● " if comp_order == od[0] else "○ ") + od[1], 42, 16)
+					var ov: String = od[0]
+					ob.pressed.connect(func() -> void:
+						comp_set_order(ov)
+						rebuild_rpg_page())
+				if comp_active() and bool(comp_e.get("dead", false)) \
+						and str(comp_e.get("down_state", "")) != "dead":
+					var rb := _rpg_btn(rpg_content, "救治桑榆（包扎，绷带×1）", 44, 17)
+					rb.pressed.connect(func() -> void:
+						close_menu()
+						cmd_rescue_companion())
+				elif comp_active() and not bool(comp_e.get("dead", false)):
+					var lb := _rpg_btn(rpg_content, "让桑榆离队（回酒吧角落）", 42, 16)
+					lb.pressed.connect(func() -> void:
+						comp_leave()
+						rebuild_rpg_page())
+			elif comp_status == "left" and comp_mode == "formal":
+				var jb := _rpg_btn(rpg_content, "桑榆重新加入（已付费，不重复收费）", 44, 17)
+				jb.pressed.connect(func() -> void:
+					comp_rejoin()
+					rebuild_rpg_page())
 
 func _build_text_page(text: String) -> void:
 	var scroll := ScrollContainer.new()
@@ -16841,16 +17755,11 @@ func quest_text() -> String:
 	return "\n".join(lines)
 
 func team_text() -> String:
-	return """队伍（未招募队友，只显示主角）
-
-YH · Lv%d
+	var hero_part := """YH · Lv%d（主角）
 状态 生命 %d/%d%s · 打法 %s
 伤势 头%s/躯干%s/臂%s/腿%s
 装备 主手%s · 副手%s · 头部%s
-     身体%s · 腿部%s · 义体%s
-战术 %s（底部图标切换：进攻/防反/死守）
-
-招募系统待开发（3对3 仅为开发模式测试编成）。""" % [
+     身体%s · 腿部%s · 义体%s""" % [
 		hero_level, int(hero_e["hp"]), int(hero_e["maxhp"]),
 		" · 出血" if hero_e["bleed"] else "", stance,
 		wound_label(float(wounds["head"])), wound_label(float(wounds["torso"])),
@@ -16860,7 +17769,34 @@ YH · Lv%d
 		item_def(str(equip.get("head", ""))).get("name", "无"),
 		item_def(str(equip.get("body", ""))).get("name", "无"),
 		item_def(str(equip.get("legs", ""))).get("name", "无"),
-		item_def(str(equip.get("cyber", ""))).get("name", "无"), stance]
+		item_def(str(equip.get("cyber", ""))).get("name", "无")]
+	if comp_status == "none":
+		return "队伍（单人）\n\n" + hero_part + \
+			"\n\n酒吧角落有人可招募：点她交谈，试用免费，正式加入 €45。拒绝或暂不招募不影响主线。"
+	if comp_status == "dead":
+		return "队伍\n\n" + hero_part + \
+			"\n\n桑榆 · 已死亡（永久失去，不会复活）"
+	var comp_part := "桑榆 · %s队友 · 指令：%s" % [
+		"试用" if comp_mode == "trial" else "正式", comp_order_text()]
+	if comp_status == "left":
+		comp_part += "（已离队，在酒吧角落）"
+	if not comp_e.is_empty() and not bool(comp_e.get("freed", false)):
+		var state_txt := "正常"
+		if bool(comp_e.get("dead", false)):
+			state_txt = down_label(comp_e) + "倒地"
+		comp_part += "\n状态 生命 %d/%d%s · %s" % [int(comp_e["hp"]),
+			int(comp_e["maxhp"]),
+			" · 出血" if bool(comp_e.get("bleed", false)) else "", state_txt]
+	comp_part += "\n武器 双爪刃 · 熟练度 %.1f/100（%s）" % [comp_skill,
+		["新手", "熟练", "高手"][skill_tier(comp_skill)]]
+	comp_part += "\n伤势 头%s/躯干%s/臂%s/腿%s" % [
+		wound_label(float(comp_wounds["head"])),
+		wound_label(float(comp_wounds["torso"])),
+		wound_label(float(comp_wounds["arm"])),
+		wound_label(float(comp_wounds["leg"]))]
+	if comp_mode == "trial" and comp_status == "active":
+		comp_part += "\n试用中：点她交谈可正式招募（€45）。"
+	return "队伍（2人）\n\n" + hero_part + "\n\n" + comp_part
 
 ## 截图演示数据: 经真实 add_item/equip_item 路径注入, 非伪造界面
 func seed_rpg_demo() -> void:
@@ -18493,6 +19429,7 @@ func build_game_hud() -> void:
 	build_shop_menu(root)
 	build_loot_panel(root)
 	build_crime_panel(root)
+	build_atk_confirm_panel(root)
 	build_dialogue_ui(root)
 	refresh_map_data(minimap_view) # 首帧即有轮廓, 不等10Hz节流
 	refresh_event_bar()
@@ -20498,6 +21435,13 @@ func _process(delta: float) -> void:
 	if light_cull_t <= 0.0:
 		light_cull_t = 0.4
 		update_light_culling()
+	if comp_rescue_pending and comp_active() and bool(comp_e.get("dead", false)):
+		if (hero_e["rig"] as Rig).position.distance_to( \
+				(comp_e["rig"] as Rig).position) < 1.25:
+			comp_rescue_pending = false
+			comp_rescue_now()
+		elif hero_e["state"] == "idle":
+			comp_rescue_pending = false
 	if pending_container != "" and crime_panel_mode == "":
 		var pc := container_by_id(pending_container)
 		if not pc.is_empty() and (hero_e["rig"] as Rig).position.distance_to(pc["pos"]) < 2.3:
@@ -20563,9 +21507,13 @@ func _process(delta: float) -> void:
 	if bandage_ring and hero_e["state"] != "bandage":
 		bandage_ring.visible = false
 		bandage_lab.visible = false
-	# 光圈+镜头跟随
+	# 光圈+镜头跟随 (取消拖动视角: 正式游玩镜头只跟随主角, 无平移偏移;
+	# 测试/演示/截图的内部镜头定位不受影响)
 	var hp3: Vector3 = (hero_e["rig"] as Rig).position
 	hero_ring.position = hp3 + Vector3(0, 0.10, 0)
+	if not is_test_run() and shot_mode == "" and not demo09 and not demo10 \
+			and not demodeath and not democourt and not demofix5:
+		cam_pan = Vector3.ZERO
 	var want := Vector3(clampf(hp3.x, -64.0, 36.0), 0.6, clampf(hp3.z, -46.0, 28.0)) + cam_pan
 	if shot_mode == "":
 		cam_target = cam_target.lerp(want, clampf(delta * 3.2, 0, 1))
@@ -20890,7 +21838,7 @@ func _drag_event(idx: int, pos: Vector2, rel: Vector2) -> void:
 	ev.relative = rel
 	get_viewport().push_input(ev, true)
 
-## 触摸验收: 单指拖动平移量/方向、双指捏合缩放比+锚点、松一指不跳、误触0
+## 触摸验收: 取消拖动视角后 单指/鼠标拖动不平移不误触、双指捏合只缩放、松一指不跳
 func _v10_touch_test() -> Array:
 	var out: Array = []
 	reset_camera()
@@ -20898,66 +21846,68 @@ func _v10_touch_test() -> Array:
 	set_camera(cam_target, cam_ortho)
 	var hero_dest_before: Vector3 = hero_e.get("dest", Vector3.ZERO)
 	var hero_state_before: String = hero_e["state"]
-	# 单指拖动: (640,360)->(760,430) 右下拖, 场景应跟手右下 = 镜头向左上
+	# 单指拖动: (640,360)->(760,432) 右下拖, 镜头不平移 (取消拖动视角)
 	var pan0 := cam_pan
+	var target0 := cam_target
 	_touch_event(0, Vector2(640, 360), true)
 	for i in range(1, 7):
 		_drag_event(0, Vector2(640 + i * 20, 360 + i * 12), Vector2(20, 12))
 	var pan1 := cam_pan
 	_touch_event(0, Vector2(760, 432), false)
 	var pan_delta := pan1 - pan0
-	# 东南相机: 屏幕右地面方向=东北(0.707,0,-0.707), 屏幕上=西北
-	# (-0.707,0,-0.707)。右下拖: cam_pan 沿 -右 +上(场景跟手右下)。
-	# 旧测试用西南相机向量, 与旧bug同错故未发现方向转90°。
-	var right := Vector3(0.707, 0, -0.707)
-	var up_g := Vector3(-0.707, 0, -0.707)
-	var pan_ok: bool = pan_delta.dot(-right) > 0.3 and pan_delta.dot(up_g) > 0.15 \
-		and absf(pan_delta.dot(right)) < absf(pan_delta.dot(up_g)) + 1.2
-	out.append("touch_pan delta=(%.2f,%.2f) follow=%s" % [pan_delta.x, pan_delta.z, "PASS" if pan_ok else "FAIL"])
-	# 拖动后相机角度不变: basis 与固定45°等距一致, 只平移
+	out.append("touch_drag_no_pan delta=(%.2f,%.2f) target_move=%.3f %s" % [pan_delta.x, pan_delta.z,
+		cam_target.distance_to(target0),
+		"PASS" if pan_delta.length() < 0.001 and cam_target.distance_to(target0) < 0.001 else "FAIL"])
+	# 鼠标拖动同样不平移
+	var mb := InputEventMouseButton.new()
+	mb.button_index = MOUSE_BUTTON_LEFT; mb.pressed = true; mb.position = Vector2(640, 360)
+	get_viewport().push_input(mb, true)
+	var mm := InputEventMouseMotion.new()
+	mm.button_mask = MOUSE_BUTTON_MASK_LEFT; mm.position = Vector2(800, 460)
+	get_viewport().push_input(mm, true)
+	var mb2 := InputEventMouseButton.new()
+	mb2.button_index = MOUSE_BUTTON_LEFT; mb2.pressed = false; mb2.position = Vector2(800, 460)
+	get_viewport().push_input(mb2, true)
+	out.append("mouse_drag_no_pan pan=%.3f %s" % [cam_pan.length(),
+		"PASS" if cam_pan.length() < 0.001 else "FAIL"])
+	# 拖动后相机角度不变: basis 与固定45°等距一致
 	set_camera(cam_target, cam_ortho)
 	var basis_z := cam.global_transform.basis.z
 	var angle_ok: bool = absf(basis_z.x - 0.569) < 0.02 \
 		and absf(basis_z.y - 0.593) < 0.02 and absf(basis_z.z - 0.569) < 0.02
-	out.append("touch_pan_angle z=(%.3f,%.3f,%.3f) %s" % [basis_z.x, basis_z.y,
+	out.append("touch_cam_angle z=(%.3f,%.3f,%.3f) %s" % [basis_z.x, basis_z.y,
 		basis_z.z, "PASS" if angle_ok else "FAIL"])
-	# 拖过限幅不跳变: cam_target 与 cam_pan 同步限幅
-	cam_pan = Vector3(31.9, 0, 0)
-	cam_target = Vector3(31.9, 0.6, 0)
-	pan_by_screen(Vector2(-4000, 0))
-	var clamp_ok: bool = cam_pan.x <= 32.01 and absf(cam_target.x - cam_pan.x) < 0.01
-	out.append("touch_pan_clamp pan_x=%.2f target_x=%.2f %s" % [cam_pan.x,
-		cam_target.x, "PASS" if clamp_ok else "FAIL"])
-	# 松手不回弹 (pan1 为松手前量, 上面限幅检查已重置故只查状态机复位)
-	out.append("touch_release mode=%s pan_kept=%s" % [touch_mode, "PASS" if touch_mode == "none" else "FAIL"])
-	reset_camera()
-	cam_target = Vector3(0, 0.6, 0)
-	# 双指捏合放大: 两指 (560,360)(720,360) -> (480,360)(800,360), 间距160->320 期望zoom x2(封顶1.8)
+	out.append("touch_release mode=%s %s" % [touch_mode, "PASS" if touch_mode == "none" else "FAIL"])
+	# 双指捏合放大: 间距160->320 期望zoom x2(封顶1.8), 且中心移动不平移
 	reset_camera()
 	cam_target = Vector3(0, 0.6, 0)
 	set_camera(cam_target, cam_ortho)
-	var anchor_before := ground_at_screen(Vector2(640, 360))
 	_touch_event(0, Vector2(560, 360), true)
 	_touch_event(1, Vector2(720, 360), true)
 	for i in range(1, 6):
 		var spread := i * 16.0
-		_drag_event(0, Vector2(560 - spread, 360), Vector2(-16, 0))
-		_drag_event(1, Vector2(720 + spread, 360), Vector2(16, 0))
+		_drag_event(0, Vector2(560 - spread + i * 10, 360 + i * 8), Vector2(-6, 8))
+		_drag_event(1, Vector2(720 + spread + i * 10, 360 + i * 8), Vector2(26, 8))
 	var zoom_after := cam_zoom
-	set_camera(cam_target, cam_ortho)
-	var anchor_after := ground_at_screen(Vector2(640, 360))
-	var anchor_err := anchor_before.distance_to(anchor_after)
-	out.append("touch_pinch zoom=%.2f anchor_err=%.2fm %s" % [zoom_after, anchor_err,
-		"PASS" if zoom_after > 1.65 and anchor_err < 0.6 else "FAIL"])
-	# 松开一指后剩余手指拖动不跳变
+	out.append("touch_pinch zoom=%.2f pan=%.3f %s" % [zoom_after, cam_pan.length(),
+		"PASS" if zoom_after > 1.65 and cam_pan.length() < 0.001 else "FAIL"])
+	# 松开一指后剩余手指拖动不跳变不平移
 	var pan_before_release := cam_pan
 	var zoom_before_release := cam_zoom
-	_touch_event(1, Vector2(800, 360), false)
+	_touch_event(1, Vector2(850, 400), false)
 	_drag_event(0, Vector2(420, 420), Vector2(-60, 60))
 	_touch_event(0, Vector2(420, 420), false)
 	var jump := cam_pan.distance_to(pan_before_release) + absf(cam_zoom - zoom_before_release)
 	out.append("touch_pinch_release jump=%.3f %s" % [jump, "PASS" if jump < 0.05 else "FAIL"])
-	# 误触: 平移/捏合全程主角指令不变
+	# 滚轮缩放只缩放不平移
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP; wheel.pressed = true
+	wheel.position = Vector2(300, 200); wheel.factor = 1.0
+	var zoom_before_wheel := cam_zoom
+	get_viewport().push_input(wheel, true)
+	out.append("wheel_zoom_only zoom=%.2f->%.2f pan=%.3f %s" % [zoom_before_wheel, cam_zoom,
+		cam_pan.length(), "PASS" if cam_zoom >= zoom_before_wheel and cam_pan.length() < 0.001 else "FAIL"])
+	# 误触: 拖动/捏合全程主角指令不变 (松手不发点击)
 	var mis: bool = hero_e["state"] == hero_state_before and (hero_e.get("dest", Vector3.ZERO) as Vector3).distance_to(hero_dest_before) < 0.01
 	out.append("touch_misinput=%s" % ("0 PASS" if mis else "FAIL"))
 	reset_camera()
@@ -21023,7 +21973,10 @@ func v10_test_update(delta: float) -> void:
 		4:
 			if v10_t > 25.0:
 				var moved_min := 999.0
-				for e in entities:
+				# 只测 3v3 参战 6 人 (entities 前6); 其余 parked 实体
+				# 本就不动, 计入会恒为 0 误判
+				for ei in range(mini(entities.size(), 6)):
+					var e: Dictionary = entities[ei]
 					var d0: Vector3 = v10_mark.get(e["name"], Vector3.ZERO)
 					moved_min = minf(moved_min, (e["rig"] as Rig).position.distance_to(d0))
 				var attacks := int(stats["hero_attacks"]) + int(stats["enemy_attacks"]) - int(v10_mark["attacks0"])
@@ -21254,12 +22207,15 @@ const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
 	"npc:gang": "西街口", "region:cart": "西支路", "npc:qin": "西支路",
 	"region:ruin": "西南废楼", "npc:liao": "西南废楼",
 	"npc:wansheng": "西南废楼", "npc:warehouse_guard": "东北仓库",
-	"npc:guard": "东街口", "region:assembly": "中央广场"}
+	"npc:guard": "东街口", "region:assembly": "中央广场",
+	"npc:sang": "酒吧角落"}
 const TRIGGER_SHOP := {"npc:doctor": "clinic", "npc:pawn": "pawn",
 	"npc:weapon": "weapon", "npc:hotel": "hotel", "npc:bar": "bar",
 	"npc:repair": "cyber", "npc:grocery": "grocery"}
 
 func trigger_pos(trigger: String) -> Vector3:
+	if trigger == "npc:sang" and comp_active():
+		return (comp_e["rig"] as Rig).position
 	for n in npcs:
 		if str(n.get("dlg_trigger", "")) == trigger:
 			return (n["rig"] as Rig).position
@@ -21474,6 +22430,10 @@ func dlg_action(act: String) -> bool:
 			save_dirty = true
 			refresh_hud()
 			return true
+		"recruit_sang_trial":
+			return comp_join("trial") # P5-1 试用加入 (免费)
+		"recruit_sang":
+			return comp_join("formal") # P5-1 正式加入 (€45 剧本结算)
 		"resolve_joint", "resolve_gang", "resolve_guard", \
 				"resolve_sale", "resolve_burn", "resolve_delay":
 			# P3-4C 结算一次性动作: 关系/金钱/flag 由剧本效果结算
@@ -21564,6 +22524,12 @@ const TRIGGER_STALL := {"npc:bbq": "bbq", "npc:hong": "noodle",
 	"npc:supply": "supply", "npc:liquor": "liquor", "npc:drinks": "drinks"}
 func open_dialogue(trigger: String) -> void:
 	if dlg == null:
+		return
+	if trigger == "npc:sang" and comp_status == "dead":
+		log_msg("桑榆已经不在了")
+		return
+	if trigger == "npc:sang" and comp_status == "left" and comp_mode == "formal":
+		log_msg("桑榆在酒吧角落（队伍菜单可让她重新加入，不重复收费）")
 		return
 	# P4-A 关门门控: 商铺/摊位关门不能交易对话; 豁免=未完成对话续接
 	# 或日志目标指向该人物(剧情必要, 防作息卡死任务)
@@ -21930,10 +22896,13 @@ func quest_audit() -> void:
 	if dlg.connected_count() < 110:
 		fails.append("connected=%d" % dlg.connected_count())
 	# 未开放依赖禁用: 招募/护送选项不可选不模拟
-	dlg.start("bar_hub", "npc:bar")
+	# P5-1 首位招募已开放; 第二位 (zhong) 与护送仍禁用
+	dlg.start("bar_recruit", "npc:bar")
 	for row in dlg.visible_choices(dlg.current_node()):
-		if str(row["choice"]["id"]) == "bar_hub.02" and row["enabled"]:
-			fails.append("recruit_enabled")
+		if str(row["choice"]["id"]) == "bar_recruit.01" and not row["enabled"]:
+			fails.append("recruit_sang_disabled")
+		if str(row["choice"]["id"]) == "bar_recruit.02" and row["enabled"]:
+			fails.append("recruit_second_enabled")
 	dlg.start("bar_board", "npc:bar")
 	for row in dlg.visible_choices(dlg.current_node()):
 		if str(row["choice"]["id"]) in ["bar_board.01", "bar_board.02"] \
@@ -22402,7 +23371,7 @@ func p34_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fails: Array = []
-	if dlg.connected_count() != 238:
+	if dlg.connected_count() != 243:
 		fails.append("connected=%d" % dlg.connected_count())
 	# ---- 路线1: 拒绝/检定失败后继续 + 非战斗全链 ----
 	_quest_reset()
@@ -22651,7 +23620,7 @@ func p34b_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fails: Array = []
-	if dlg.connected_count() != 238:
+	if dlg.connected_count() != 243:
 		fails.append("connected=%d" % dlg.connected_count())
 	# ---- 路线1: 守卫接差事 -> 仓库交涉核查 -> 证件交回 -> 回报 ----
 	_quest_reset()
@@ -22880,13 +23849,16 @@ func p34c_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fails: Array = []
-	if dlg.connected_count() != 238:
+	if dlg.connected_count() != 243:
 		fails.append("connected=%d" % dlg.connected_count())
 	# 未接依赖仍禁用不模拟: 招募/护送
-	dlg.start("bar_hub", "npc:bar")
+	# P5-1 首位招募已开放; 第二位 (zhong) 与护送仍禁用
+	dlg.start("bar_recruit", "npc:bar")
 	for row in dlg.visible_choices(dlg.current_node()):
-		if str(row["choice"]["id"]) == "bar_hub.02" and row["enabled"]:
-			fails.append("recruit_enabled")
+		if str(row["choice"]["id"]) == "bar_recruit.01" and not row["enabled"]:
+			fails.append("recruit_sang_disabled")
+		if str(row["choice"]["id"]) == "bar_recruit.02" and row["enabled"]:
+			fails.append("recruit_second_enabled")
 	dlg.end_session()
 	# ---- 路线1: 全证据+证人跨地点+听证战斗真实打赢 -> 结算 ----
 	_battle_reset()
