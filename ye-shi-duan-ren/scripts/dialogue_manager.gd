@@ -15,19 +15,24 @@ const FILES := ["01_clinic", "02_market", "03_shops", "04_hotel", "05_bar",
 # P3-4A 追加跨地点链: cart_/qin_ (西支路) + gang_ (西街) +
 # ruin_/wansheng_ (西南废楼探索), 共47新节点 (125->172)。
 # P3-4B 追加仓库/守卫链: warehouse_ (21) + guard_ (11) = 32新节点
-# (172->204)。未接: 结算/护送/招募/其余街头事件 (选项禁用不泄露);
-# gang_ledger/gang_witness/guard_ledger/guard_witness 属结算前置,
-# 本轮不接不重写结局。
+# (172->204)。
+# P3-4C 第一章结算: gang/guard 结算前置 (4) + assembly_ (18) +
+# end_ (6) + after_ (6) = 34新节点 (204->238), 原文结局不改写。
+# 未接: 护送 escort_ (10)/招募 (3)/salvage/start_gate/sang_/zhong_/
+# street_/night_ 等依赖未实现系统节点 (选项禁用不泄露不模拟)。
 const CONNECTED_PREFIXES := ["clinic_", "market_", "stall_", "pawn_", "repair_",
 	"weapon_", "hotel_", "bar_", "ling_", "musician_", "alley_", "defeat_",
 	"cart_", "qin_", "gang_", "ruin_", "wansheng_",
-	"warehouse_", "guard_"]
+	"warehouse_", "guard_", "assembly_", "end_", "after_"]
 # 已接入的战斗模板 (其余 encounter 选项仍禁用未开放, 不伪造结果)
 const CONNECTED_ENCOUNTERS := ["alley_brawl", "cart_thugs",
-	"ruin_scavengers", "ruin_cleanup", "warehouse_guards"]
+	"ruin_scavengers", "ruin_cleanup", "warehouse_guards",
+	"assembly_intruders"]
+# P3-4C 结算动作 (一次性, host 记录结算状态/事件/目标清理)
+const CONNECTED_ACTIONS := ["resolve_joint", "resolve_gang",
+	"resolve_guard", "resolve_sale", "resolve_burn", "resolve_delay"]
 const CONNECTED_EXCLUDE := ["bar_recruit", "musician_recruit", "musician_join",
-	"escort_brief", "salvage_brief", "gang_ledger", "gang_witness",
-	"guard_ledger", "guard_witness"]
+	"escort_brief", "salvage_brief"]
 # 节点归属 NPC trigger (跨地点判定: 目标归属 != 当前会话 NPC 即跨地点)
 const OWNER_RULES := [
 	["clinic_", "npc:doctor"], ["market_", "npc:hong"],
@@ -42,7 +47,14 @@ const OWNER_RULES := [
 	["ruin_scavs", "npc:liao"], ["ruin_liao", "npc:liao"],
 	["ruin_missing", "npc:liao"], ["ruin_deal", "npc:liao"],
 	["wansheng_", "npc:wansheng"], ["ruin_", "region:ruin"],
-	["warehouse_", "npc:warehouse_guard"], ["guard_", "npc:guard"],
+	["warehouse_", "npc:warehouse_guard"],
+	["gang_ledger", "npc:gang"], ["gang_witness", "npc:gang"],
+	["guard_ledger", "npc:guard"], ["guard_witness", "npc:guard"],
+	["guard_", "npc:guard"],
+	["after_joint", "npc:doctor"], ["after_gang", "npc:hong"],
+	["after_guard", "npc:hotel"], ["after_sale", "npc:pawn"],
+	["after_burn", "npc:bar"], ["after_delay", "region:assembly"],
+	["assembly_", "region:assembly"], # end_ 无归属: 在触发结算的会话内收束
 	["bar_", "npc:bar"]]
 # 可重复执行的白名单动作 (交易/治疗/饮食类, README: 显式可重做)
 const REPEATABLE_ACTIONS := ["clinic_heal", "clinic_credit", "pay_clinic_debt",
@@ -178,7 +190,7 @@ func choice_state(choice: Dictionary) -> Dictionary:
 		var es := str(e)
 		if es.begins_with("action:"):
 			var act := es.trim_prefix("action:")
-			if not (act in REPEATABLE_ACTIONS):
+			if not (act in REPEATABLE_ACTIONS or act in CONNECTED_ACTIONS):
 				return {"visible": true, "enabled": false, "reason": "（未开放）"}
 		if es.begins_with("encounter:"):
 			if not (es.trim_prefix("encounter:") in CONNECTED_ENCOUNTERS):

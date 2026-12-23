@@ -4350,6 +4350,16 @@ func build_actors() -> void:
 		"skin": Color("#d8b090"), "hair": Color("#241c16"), "style": "civilian_m2",
 		"pouch": true}, "vendor")
 	npcs[-1]["dlg_trigger"] = "npc:guard"
+	# P3-4C 结算场所 NPC 实体 (中央广场, 不改地图美术): 持有关键物品
+	# 且未结算时在场主持结算, 结算后离场 (delay 路线留待收束交谈)
+	spawn_npc(Vector3(0.0, 0, 1.6), 3.14, {
+		"armor": Color("#5a5e52"), "edge": Color("#c8cbb8"), "cloth": Color("#3a3e36"),
+		"dark": Color("#24261f"), "accent": Color("#e8d88a"), "bulk": 0.94,
+		"skin": Color("#d8b090"), "hair": Color("#3a342c"), "style": "civilian_m2",
+		"pouch": true}, "vendor")
+	npcs[-1]["dlg_trigger"] = "region:assembly"
+	npcs[-1]["assembly"] = true
+	npcs[-1]["click_r"] = 52.0
 	# v0.10 3对3测试编成: 队友x2 + 第三敌人, 默认停放隐藏, HUD按钮/录像启用
 	var ally1 := spawn_entity("claw", "队友·阿爪", Vector3(6.8, 0, -1.6), -1.57, {
 		"armor": Color("#3e5a52"), "edge": Color("#59e6dc"), "cloth": Color("#2c3a36"),
@@ -4680,6 +4690,7 @@ func _ready() -> void:
 	amb_demo = "--ambdemo" in args
 	p34_test = "--p34atest" in args
 	p34b_test = "--p34btest" in args
+	p34c_test = "--p34ctest" in args
 	retry_test = "--retrytest" in args
 	npc_test = "--npctest" in args
 	mus_test = "--mustest" in args
@@ -4950,17 +4961,22 @@ func _ready() -> void:
 					_dlg_pick("clinic_hub.02")
 				if hud_shot == "dlg_clinic":
 					close_dialogue()
-			"chain_gang", "chain_cart", "chain_ruin", "chain_warehouse", "chain_guard":
+			"chain_gang", "chain_cart", "chain_ruin", "chain_warehouse", "chain_guard", "chain_assembly":
 				dlg_mask_text = true # 截图打码不泄露剧情
 				var cspec: Array = {"chain_gang": [Vector3(-15.5, 0, 20.5), "npc:gang"],
 					"chain_cart": [Vector3(-18.0, 0, 0.5), "region:cart"],
 					"chain_ruin": [Vector3(-28.5, 0, 20.0), "region:ruin"],
 					"chain_warehouse": [Vector3(27.5, 0, -19.2), "npc:warehouse_guard"],
-					"chain_guard": [Vector3(17.0, 0, 18.0), "npc:guard"]}[hud_shot]
+					"chain_guard": [Vector3(17.0, 0, 18.0), "npc:guard"],
+					"chain_assembly": [Vector3(0.0, 0, -1.6), "region:assembly"]}[hud_shot]
 				(hero_e["rig"] as Rig).position = cspec[0]
 				cam_target = Vector3(cspec[0].x, 0.6, cspec[0].z)
 				if hud_shot == "chain_cart":
 					dlg.flags["cart_job"] = true
+				if hud_shot == "chain_assembly":
+					dlg.flags["ledger_copy"] = true
+					dlg.quest_items["ledger_copy"] = 1
+					sync_chain_npcs()
 				open_dialogue(cspec[1])
 			"npc_crate": # 截图NPC复查: 诊所门口青袖NPC+箱堆近景
 				cam_target = Vector3(4.6, 0.6, -3.6)
@@ -5156,6 +5172,8 @@ func _ready() -> void:
 		await p34_audit()
 	if p34b_test:
 		await p34b_audit()
+	if p34c_test:
+		await p34c_audit()
 	if retry_test:
 		await retry_audit()
 	if npc_test:
@@ -5283,6 +5301,7 @@ var mus_demo_step := 0
 var mus_demo_t := 0.0
 var p34_test := false
 var p34b_test := false
+var p34c_test := false
 var retry_test := false
 var npc_test := false
 var npc_sim_fast := false # npctest加速模拟跳过姿势求解(只验移动/卡位)
@@ -9626,6 +9645,11 @@ const QUEST_BATTLES := {
 		"label": "仓库冲突", "foes": [
 			["a", "spear", "仓库守卫甲", Vector3(24.5, 0, -19.5), 2.6, 170.0, 0.10],
 			["b", "claw", "仓库守卫乙", Vector3(30.5, 0, -19.5), -2.6, 150.0, 0.06]]},
+	"assembly_intruders": {"arena": Vector3(0.0, 0, 0.0), "retreat_r": 18.0,
+		"label": "中央广场冲突", "foes": [
+			["a", "spear", "闯入者领队", Vector3(-3.2, 0, -2.2), 2.2, 210.0, 0.12],
+			["b", "claw", "闯入者", Vector3(3.2, 0, -2.2), -2.2, 180.0, 0.10],
+			["c", "spear", "闯入者", Vector3(0.0, 0, 4.2), 3.14, 190.0, 0.10]]},
 	"ruin_cleanup": {"arena": Vector3(-31.0, 0, 21.5), "retreat_r": 18.0,
 		"label": "废楼清障冲突", "foes": [
 			["a", "spear", "清障队安保", Vector3(-32.5, 0, 19.5), 1.4, 190.0, 0.08],
@@ -9672,6 +9696,22 @@ func sync_chain_npcs() -> void:
 	for n in npcs:
 		if bool(n.get("warehouse_guard", false)):
 			(n["rig"] as Rig).visible = show_wh
+	# P3-4C 结算 NPC: 持关键物品未结算时在场; 战斗中疏散隐藏;
+	# delay 结算后留待收束交谈, 其余结算后离场
+	var show_asm := false
+	if dlg != null:
+		if dlg.flags.has("ledger_copy") and not dlg.flags.has("resolution"):
+			show_asm = true
+		if dlg.flags.has("ending_delay") \
+				and not dlg.flags.has("seen_after_delay_street"):
+			show_asm = true
+	if not quest_battle.is_empty() \
+			and str(quest_battle.get("encounter", "")) == "assembly_intruders" \
+			and str(quest_battle.get("pending_result", "")) == "":
+		show_asm = false
+	for n in npcs:
+		if bool(n.get("assembly", false)):
+			(n["rig"] as Rig).visible = show_asm
 
 func sync_alley_npcs() -> void:
 	# 争端 NPC 显隐: 未解决且未开战时在场; 解决/绕行/开战后离场;
@@ -11984,7 +12024,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or retry_test or npc_test or mus_test or mus_demo \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
@@ -16337,7 +16377,7 @@ const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
 	"npc:gang": "西街口", "region:cart": "西支路", "npc:qin": "西支路",
 	"region:ruin": "西南废楼", "npc:liao": "西南废楼",
 	"npc:wansheng": "西南废楼", "npc:warehouse_guard": "东北仓库",
-	"npc:guard": "东街口"}
+	"npc:guard": "东街口", "region:assembly": "中央广场"}
 const TRIGGER_SHOP := {"npc:doctor": "clinic", "npc:pawn": "pawn",
 	"npc:weapon": "weapon", "npc:hotel": "hotel", "npc:bar": "bar",
 	"npc:repair": "cyber", "npc:grocery": "grocery"}
@@ -16423,6 +16463,22 @@ func sync_chain_objectives() -> void:
 	if f.has("warehouse_hint") and not f.has("guard_job") \
 			and not f.has("warehouse_list"):
 		add_objective("chain_warehouse_hint", "东北仓库也许值得一探", "npc:warehouse_guard")
+	# P3-4C 结算: 拿到关键物品后才出现目标 (不提前暴露路线);
+	# 结算后目标清理, 只留已知地点的收束走访
+	if f.has("ledger_copy") and not f.has("resolution"):
+		add_objective("chain_assembly", "带着关键物品前往中央广场处理结算", "region:assembly")
+	if f.has("resolution"):
+		objectives = objectives.filter(func(ob: Dictionary) -> bool:
+			return str(ob.get("id", "")) != "chain_assembly")
+		var after_map := {"ending_joint": ["npc:doctor", "seen_after_joint_clinic"],
+			"ending_gang": ["npc:hong", "seen_after_gang_market"],
+			"ending_guard": ["npc:hotel", "seen_after_guard_hotel"],
+			"ending_sale": ["npc:pawn", "seen_after_sale_pawn"],
+			"ending_burn": ["npc:bar", "seen_after_burn_bar"],
+			"ending_delay": ["region:assembly", "seen_after_delay_street"]}
+		for ek in after_map.keys():
+			if f.has(ek) and not f.has(str(after_map[ek][1])):
+				add_objective("chain_after", "结算之后去街区看看", str(after_map[ek][0]))
 
 func dlg_result(encounter: String, outcome: String) -> bool:
 	# P3-3: 只认实际战斗记录的结果, 无记录/不匹配一律 false
@@ -16538,6 +16594,17 @@ func dlg_action(act: String) -> bool:
 			save_dirty = true
 			refresh_hud()
 			return true
+		"resolve_joint", "resolve_gang", "resolve_guard", \
+				"resolve_sale", "resolve_burn", "resolve_delay":
+			# P3-4C 结算一次性动作: 关系/金钱/flag 由剧本效果结算
+			# (收入抵医疗债务照旧), 这里记录事件/线索并同步世界状态;
+			# 结算后街区自由探索交易休息, 不强制结束
+			add_event("quest", "第一章主线已结算", act, 1.0)
+			add_clue("第一章主线已结算，街区仍可自由探索、交易与休息。")
+			log_msg("第一章主线已结算（街区仍可自由探索）")
+			save_dirty = true
+			refresh_hud()
+			return true
 	return false
 
 func build_dialogue_ui(root: Control) -> void:
@@ -16611,6 +16678,11 @@ func open_dialogue(trigger: String) -> void:
 	var node_id: String = dlg.entry_node(trigger)
 	if node_id == "" and trigger == "npc:warehouse_guard":
 		node_id = "warehouse_entry" # manifest region:warehouse 入口, 值守人实体触发
+	if node_id == "" and trigger == "region:assembly" and dlg != null \
+			and dlg.flags.has("ending_delay") \
+			and not dlg.flags.has("seen_after_delay_street"):
+		node_id = "after_delay_street" # manifest event:delay_after 收束
+		dlg.flags["seen_after_delay_street"] = true
 	if node_id == "":
 		var fallback := str(TRIGGER_SHOP.get(trigger, ""))
 		if fallback != "":
@@ -17405,7 +17477,7 @@ func p34_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fails: Array = []
-	if dlg.connected_count() != 204:
+	if dlg.connected_count() != 238:
 		fails.append("connected=%d" % dlg.connected_count())
 	# ---- 路线1: 拒绝/检定失败后继续 + 非战斗全链 ----
 	_quest_reset()
@@ -17654,7 +17726,7 @@ func p34b_audit() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var fails: Array = []
-	if dlg.connected_count() != 204:
+	if dlg.connected_count() != 238:
 		fails.append("connected=%d" % dlg.connected_count())
 	# ---- 路线1: 守卫接差事 -> 仓库交涉核查 -> 证件交回 -> 回报 ----
 	_quest_reset()
@@ -17852,6 +17924,219 @@ func p34b_audit() -> void:
 		fails.append("r3_continue_node=" + dlg.current_id)
 	_dlg_pick("warehouse_entry.05") # 战败后仍可交涉/离开, 不卡死
 	print("P34B_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" connected=", dlg.connected_count(), " money=", money,
+		" debt=", medical_debt)
+	get_tree().quit()
+
+## P3-4C 验收: 三条实质不同结算路线 (全证据+战斗胜/部分证据/
+## 证据不足+拒绝+债务), 真实走路交谈跨地点, 存档往返不重复不复活
+func _p34c_seed(items: Array) -> void:
+	_quest_reset()
+	hero_e["hp"] = 240.0
+	hero_e["maxhp"] = 240.0
+	for it in items:
+		dlg.flags[it] = true
+		dlg.quest_items[it] = 1
+	sync_chain_npcs()
+	sync_story_objectives()
+
+func _p34c_reload() -> void:
+	save_game()
+	dlg = DialogueManager.new(self)
+	objectives = []
+	var keep: bool = p34c_test
+	p34c_test = false
+	load_save()
+	p34c_test = keep
+	sync_chain_npcs()
+	sync_story_objectives()
+
+func p34c_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	if dlg.connected_count() != 238:
+		fails.append("connected=%d" % dlg.connected_count())
+	# 未接依赖仍禁用不模拟: 招募/护送
+	dlg.start("bar_hub", "npc:bar")
+	for row in dlg.visible_choices(dlg.current_node()):
+		if str(row["choice"]["id"]) == "bar_hub.02" and row["enabled"]:
+			fails.append("recruit_enabled")
+	dlg.end_session()
+	# ---- 路线1: 全证据+证人跨地点+听证战斗真实打赢 -> 结算 ----
+	_battle_reset()
+	bag["w_katana"] = 1
+	equip["main"] = "w_katana"
+	switch_weapon("katana", true)
+	weapon_skill["katana"] = 60.0
+	update_hero_prof()
+	hero_e["maxhp"] = 400.0
+	hero_e["hp"] = 400.0
+	for it in ["ledger_copy", "heart_serial", "original_form", "warehouse_list"]:
+		dlg.flags[it] = true
+		dlg.quest_items[it] = 1
+	money = 60
+	sync_chain_npcs()
+	sync_story_objectives()
+	if not objectives.any(func(ob: Dictionary) -> bool:
+			return str(ob.get("id", "")) == "chain_assembly"):
+		fails.append("r1_objective_missing")
+	if not await _quest_walk_talk(Vector3(0.0, 0, 1.6)):
+		fails.append("r1_assembly_no_open")
+	if dlg.current_id != "assembly_hub":
+		fails.append("r1_entry=" + dlg.current_id)
+	_dlg_pick("assembly_hub.01")
+	_dlg_pick("assembly_evidence.01")
+	_dlg_pick("assembly_readings.01") # 技术证据 flag
+	_dlg_pick("assembly_evidence.02")
+	_dlg_pick("assembly_forms.01") # 文书证据 flag
+	_dlg_pick("assembly_evidence.04")
+	_dlg_pick("assembly_hub.02")
+	_dlg_pick("assembly_people.01") # 跨地点找证人, 自己走过去
+	if dlg_open or dlg.pending_node != "clinic_witness":
+		fails.append("r1_cross pending=" + dlg.pending_node)
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("r1_witness_no_open")
+	_dlg_pick("clinic_witness.01")
+	if not dlg.flags.has("doctor_witness"):
+		fails.append("r1_witness_flag")
+	if not await _quest_walk_talk(Vector3(0.0, 0, 1.6)):
+		fails.append("r1_return_no_open")
+	_dlg_pick("assembly_hub.03")
+	if "assembly_moratorium.01" not in _quest_ids():
+		fails.append("r1_hearing_locked " + ",".join(_quest_ids()))
+	_dlg_pick("assembly_moratorium.01")
+	_dlg_pick("assembly_hearing.03") # 开战: 关对话生成唯一任务敌人
+	if dlg_open or quest_enemies("assembly_intruders").size() != 3:
+		fails.append("r1_foes=%d" % quest_enemies("assembly_intruders").size())
+	var won: bool = await _battle_wait(func() -> bool:
+		return str(encounter_results.get("assembly_intruders", "")) == "win", 24000)
+	if not won:
+		fails.append("r1_win_not_triggered hp=%s" % str(hero_e["hp"]))
+	var wbranch: bool = await _battle_wait(func() -> bool:
+		return dlg_open and dlg.current_id == "assembly_fight", 900)
+	if not wbranch or _quest_ids() != ["assembly_fight.01"]:
+		fails.append("r1_win_branch " + ",".join(_quest_ids()))
+	_dlg_pick("assembly_fight.01")
+	_dlg_pick("assembly_standdown.01") # 结算 (一次性)
+	if not dlg.flags.has("resolution") or not dlg.flags.has("ending_joint"):
+		fails.append("r1_resolution")
+	_dlg_pick("end_joint.01")
+	if dlg_open:
+		fails.append("r1_end_not_closed")
+	for n in npcs:
+		if bool(n.get("assembly", false)) and (n["rig"] as Rig).visible:
+			fails.append("r1_assembly_npc_still_there")
+	# 结算后收束走访 + 自由休息 (旅馆真实扣费)
+	if not await _quest_walk_talk(Vector3(4.4, 0, -3.1)):
+		fails.append("r1_after_no_open")
+	if dlg.current_id != "after_joint_clinic":
+		fails.append("r1_after_entry=" + dlg.current_id)
+	_dlg_pick("after_joint_clinic.03")
+	var money_before := money
+	if not await _quest_walk_talk(Vector3(-25.4, 0, 2.5)):
+		fails.append("r1_hotel_no_open")
+	_dlg_pick("hotel_hub.01")
+	_dlg_pick("hotel_bed.01") # 结算后仍可休息 €18
+	if money != money_before - 18:
+		fails.append("r1_rest money=%d" % money)
+	var foe_n := quest_enemies("assembly_intruders").size()
+	var down_n := quest_enemies("assembly_intruders").filter(
+		func(e: Dictionary) -> bool:
+			return e["dead"] or str(e.get("down_state", "")) != "").size()
+	_p34c_reload()
+	if not dlg.flags.has("resolution") or money != money_before - 18:
+		fails.append("r1_save_roundtrip money=%d" % money)
+	if quest_enemies("assembly_intruders").size() != foe_n \
+			or quest_enemies("assembly_intruders").filter(
+				func(e: Dictionary) -> bool:
+					return e["dead"] or str(e.get("down_state", "")) != "").size() < down_n:
+		fails.append("r1_load_revived")
+	# ---- 路线2: 部分证据 -> 有效收束路线 (不强迫补齐支线) ----
+	_p34c_seed(["ledger_copy", "heart_serial"])
+	money = 60
+	if not await _quest_walk_talk(Vector3(0.0, 0, 1.6)):
+		fails.append("r2_assembly_no_open")
+	_dlg_pick("assembly_hub.01")
+	_dlg_pick("assembly_evidence.01")
+	_dlg_pick("assembly_readings.01")
+	_dlg_pick("assembly_evidence.04")
+	_dlg_pick("assembly_hub.03")
+	if "assembly_moratorium.01" in _quest_ids():
+		fails.append("r2_hearing_should_lock")
+	if "assembly_moratorium.02" not in _quest_ids():
+		fails.append("r2_partial_missing " + ",".join(_quest_ids()))
+	_dlg_pick("assembly_moratorium.02")
+	_dlg_pick("assembly_partial.01") # 部分证据结算
+	if not dlg.flags.has("resolution") or not dlg.flags.has("ending_delay"):
+		fails.append("r2_resolution")
+	_dlg_pick("end_delay.01")
+	# delay 收束: 中央广场 NPC 留待交谈, 一次性
+	if not await _quest_walk_talk(Vector3(0.0, 0, 1.6)):
+		fails.append("r2_after_no_open")
+	if dlg.current_id != "after_delay_street":
+		fails.append("r2_after_entry=" + dlg.current_id)
+	_dlg_pick("after_delay_street.01")
+	_p34c_reload()
+	if not dlg.flags.has("ending_delay") or money != 60:
+		fails.append("r2_save_roundtrip money=%d" % money)
+	for n in npcs:
+		if bool(n.get("assembly", false)) and (n["rig"] as Rig).visible:
+			fails.append("r2_assembly_npc_still_there")
+	# ---- 路线3: 证据不足+拒绝合作+债务 -> 另一结算分支 ----
+	_p34c_seed(["ledger_copy"])
+	money = 60
+	medical_debt = 80
+	if not await _quest_walk_talk(Vector3(0.0, 0, 1.6)):
+		fails.append("r3_assembly_no_open")
+	_dlg_pick("assembly_hub.03")
+	if "assembly_moratorium.01" in _quest_ids() \
+			or "assembly_moratorium.02" in _quest_ids():
+		fails.append("r3_insufficient_should_lock")
+	_dlg_pick("assembly_moratorium.03") # 回证据页看缺什么
+	_dlg_pick("assembly_evidence.03")
+	_dlg_pick("assembly_missing.04")
+	_dlg_pick("assembly_hub.04") # 交换页: 出售/销毁选项真实可选后返回
+	_dlg_pick("assembly_exchange.03")
+	if "assembly_sell.01" not in _quest_ids():
+		fails.append("r3_sell_missing")
+	_dlg_pick("assembly_sell.02")
+	_dlg_pick("assembly_hub.05")
+	if "assembly_burn.01" not in _quest_ids():
+		fails.append("r3_burn_missing")
+	_dlg_pick("assembly_burn.03")
+	_dlg_pick("assembly_hub.04")
+	_dlg_pick("assembly_exchange.01") # 跨地点去西街口
+	if dlg_open or dlg.pending_node != "gang_ledger":
+		fails.append("r3_cross pending=" + dlg.pending_node)
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r3_gang_no_open")
+	if dlg.current_id != "gang_ledger":
+		fails.append("r3_gang_entry=" + dlg.current_id)
+	_dlg_pick("gang_ledger.03") # 先拒绝, 回 hub 不卡死
+	_dlg_pick("gang_hub.05") # 再谈
+	_dlg_pick("gang_ledger.02") # 结算 +100, 一半抵医疗债务
+	if not dlg.flags.has("ending_gang") or money != 110 or medical_debt != 30:
+		fails.append("r3_resolution money=%d debt=%d" % [money, medical_debt])
+	if int(dlg.relationships.get("gang", 0)) != 3 \
+			or int(dlg.relationships.get("guard", 0)) != -2:
+		fails.append("r3_relations")
+	_dlg_pick("end_gang.01")
+	# 结算后收束走访 (集市) + 不重复奖励
+	if not await _quest_walk_talk(Vector3(1.99, 0, -5.87)):
+		fails.append("r3_after_no_open")
+	if dlg.current_id != "after_gang_market":
+		fails.append("r3_after_entry=" + dlg.current_id)
+	_dlg_pick("after_gang_market.02")
+	if not await _quest_walk_talk(Vector3(-17.0, 0, 22.0)):
+		fails.append("r3_gang_again")
+	if "gang_hub.05" in _quest_ids():
+		fails.append("r3_resolution_repeatable")
+	close_dialogue()
+	_p34c_reload()
+	if not dlg.flags.has("ending_gang") or money != 110 or medical_debt != 30:
+		fails.append("r3_save_roundtrip money=%d debt=%d" % [money, medical_debt])
+	print("P34C_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
 		" connected=", dlg.connected_count(), " money=", money,
 		" debt=", medical_debt)
 	get_tree().quit()

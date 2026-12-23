@@ -598,8 +598,48 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   分片 (window.__PCK_B64_PARTS=window.__PCK_B64_PARTS||[])[N]="…"
   带数组初始化包装 [7415910,7415910,7415910,7415922],
   node模拟加载器执行分片 parts完整解码逐字节一致, 本地HTTP200。
-  未托管未推仓库, 等 Hao 验收并选仓库传不传图片/音频。
+  Hao 验收通过, 已托管; 仓库文本+音频: 文本 main.gd/
+  dialogue_manager.gd/README 本次同步, 音频环境音9 OGG+音乐3 OGG
+  浏览器直传对应目录; narrative 不重复传。
   真机帧率/触屏/听感未测, 仍26招子集非48全量。
 - 仓库同步 (Hao 验收通过 P3-4B, 托管, 只传文本): main.gd/
   dialogue_manager.gd/README。音频不传: 环境音9 OGG+音乐3 OGG
   仍未上传, clone 缺音频需另行同步; narrative 不重复传。
+
+## P3-4C 第一章主线结算 (2026-12-23, Hao 验收通过托管)
+- 在204节点上再接34新节点=238/269: gang/guard结算前置4 +
+  assembly_ 18 + end_ 6 + after_ 6, 原文不改写结局。分支条件
+  读真实证据/证人/关系/选择/战斗结果/债务 (结算收入抵医疗
+  债务照旧); 证据不足/拒绝/部分证据均有原文有效路线, 不强迫
+  补齐支线。冻结美术/地图/音乐/战斗数值。
+- 真实场所: 中央广场结算NPC (持关键物品未结算时在场, 战斗中
+  疏散, 结算后离场; delay路线留待收束交谈), 酒吧入口跨地点
+  日志目标自己走过去, 证人跨地点往返, 不传送不远程对话。
+  日志只显示已知信息 (拿到关键物品后才出现结算目标)。
+- assembly_intruders 战斗模板接入: 3名闯入者唯一ID剧情持久,
+  spawn_home原位重试, 已死亡/清理不复活; 胜/撤/败由实战结果
+  自动触发原文分支。结算一次性持久化, 读档不重复奖励;
+  结算后相关NPC/关系/事件/任务状态改变, 街区自由探索交易休息,
+  不强制结束游戏或进入下一街区。
+- 验收 --p34ctest PASS 三条实质不同路线: 路线1全证据+证人
+  跨地点+听证战斗真实打赢->结算->收束走访->旅馆休息->存档
+  往返不复活; 路线2部分证据->有效收束->收束交谈->存档往返;
+  路线3证据不足(听证/部分路线锁定)+拒绝后改选+债务抵扣->
+  另一结算分支->收束走访->不重复->存档往返。全套回归 PASS
+  (font/bag/menu/hud/event/survival/dialogue/quest/trade/growth/
+  loot/battle/amb/p34a/p34b/p34c/retry/npc/death/retarget/exit/
+  map/v08/switch/weapon/mus; p34a/v08首轮偶发失败单独复跑PASS)。
+  字体 font_check PASS missing=0。
+- 未接入清单 (依赖未实现系统, 选项禁用不模拟): escort_ 10
+  (护送), 招募3 (bar_recruit/musician_recruit/musician_join),
+  salvage_brief, start_gate, sang_ 4, zhong_ 3, street_ 4,
+  night_ 5, 共31节点未接。
+- 包 export/hosting-p3-4c/ PCK 22256572 字节 SHA256
+  ab2d74e193152040c3d621ab227d38c5cd1cd98aafdd6c4625c8a38799634093;
+  分片 (window.__PCK_B64_PARTS=window.__PCK_B64_PARTS||[])[N]="…"
+  带数组初始化包装 [7418918,7418918,7418918,7418910],
+  node模拟加载器执行分片 parts完整解码逐字节一致, 本地HTTP200。
+  Hao 验收通过, 已托管; 仓库文本+音频: 文本 main.gd/
+  dialogue_manager.gd/README 本次同步, 音频环境音9 OGG+音乐3 OGG
+  浏览器直传对应目录; narrative 不重复传。
+  真机帧率/触屏/听感未测, 仍26招子集非48全量。
