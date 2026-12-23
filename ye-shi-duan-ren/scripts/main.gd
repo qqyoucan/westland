@@ -4211,6 +4211,7 @@ func register_theft(c: Dictionary, gain_money: int, taken: Dictionary, value: in
 		return
 	var wname := npc_display_name(witness)
 	crime_offenses += 1
+	var rumor_eid := rumor_on_theft(c, witness, value) # P4-C2 目击者记忆
 	spawn_float(witness, "抓小偷！", Color(1.0, 0.45, 0.38))
 	play_sfx("ui", -6.0, 0.75, (witness["rig"] as Rig).position + Vector3(0, 1.4, 0))
 	if not crime_incident.is_empty():
@@ -4222,6 +4223,7 @@ func register_theft(c: Dictionary, gain_money: int, taken: Dictionary, value: in
 		crime_incident["stolen_items"] = si
 		crime_incident["value"] = int(crime_incident.get("value", 0)) + value
 		crime_incident["fine"] = crime_fine_calc(int(crime_incident["value"]))
+		crime_incident["rumor_eid"] = rumor_eid
 		add_event("npc", "目击者%s又发现你偷窃%s的财物，罚金增至 €%d" % [wname,
 			c["owner"], int(crime_incident["fine"])])
 		if str(crime_incident.get("state", "")) != "reported":
@@ -4236,7 +4238,8 @@ func register_theft(c: Dictionary, gain_money: int, taken: Dictionary, value: in
 			"witness_key": npc_key(witness), "guard_trigger": "",
 			"owner": str(c["owner"]), "container_id": str(c["id"]),
 			"stolen_money": gain_money, "stolen_items": taken.duplicate(),
-			"value": value, "fine": crime_fine_calc(value)}
+			"value": value, "fine": crime_fine_calc(value),
+			"rumor_eid": rumor_eid}
 	var guard := nearest_guard_npc((witness["rig"] as Rig).position)
 	if guard.is_empty():
 		add_event("npc", "目击者%s发现你偷窃，但附近没有守卫" % wname)
@@ -4262,6 +4265,7 @@ func dispatch_guard(guard: Dictionary, witness_name: String) -> void:
 		return
 	crime_incident["state"] = "approach"
 	crime_incident["guard_trigger"] = str(guard["dlg_trigger"])
+	rumor_on_guard_report(guard) # P4-C2 接报才知情
 	crime_approach_t = 0.0
 	guard["crime_role"] = "approach"
 	guard["path"] = []
@@ -5406,6 +5410,7 @@ func conflict_end(outcome: String) -> void:
 			msg = "街区冲突结束：帮派占上风，南街暂时更危险（帮派活动逼近中央）"
 		_:
 			msg = "街区冲突结束：双方停手散开，南街暂时平静"
+	rumor_on_conflict_end(outcome) # P4-C2 胜负伤亡成传闻
 	if conflict_hero_near(36.0):
 		add_event("npc", msg + "（安全程度 %d）" % conflict_safety)
 	save_dirty = true
@@ -5507,6 +5512,7 @@ func conflict_on_hero_hit(victim: Dictionary) -> void:
 	if bool(victim.get("hero_hit_marked", false)):
 		return
 	victim["hero_hit_marked"] = true
+	rumor_on_hero_hit(faction) # P4-C2 介入成传闻 (每人只记一次)
 	if conflict_hero_side == faction or conflict_hero_side == "both":
 		conflict_hero_side = "both" # 两边都打, 两边都敌视
 	else:
@@ -6246,6 +6252,722 @@ func conflict_audit() -> void:
 	get_tree().reload_current_scene()
 
 
+
+## ================= P4-C2 街区传闻与阵营声望 =================
+## 真实事件 (偷窃被目击/街区冲突胜负伤亡/玩家介入) 变成 NPC 记忆:
+## 只有实际目击者 (距离+遮挡视线) 或接报者当场知情, 没目击没听说
+## 的 NPC 不凭空知情; 无人目击的偷窃不产生传闻事件、不结算惩罚。
+## 传播者为少量现有路人/店员/守卫/酒吧人物, 碰面 (<=3.5m) 低频
+## 交换: 事件满 30 游戏分钟才可传播 (延迟), 同一对 60 游戏分钟只
+## 交换一次, 最多传 4 跳; 听闻版本比目击版本模糊 (来源差异)。
+## 淡忘: 听闻记忆 2 游戏日过期, 目击/回报记忆 5 游戏日过期。
+## 每条消息带事件 ID 去重: 同一 NPC 不重复记、商户听闻偷窃的
+## 买价 +5% 只结算一次不叠加、玩家打听只记一次事件栏, 读档不刷。
+## 声望复用现有数值 (巡查守卫/帮派关系 -5..5, 街区声望 -10..10):
+## 影响对话称呼态度、守卫/帮派近处警告、商铺买价 (声望>=3 熟客
+## -5%, 声望差/通缉 +10% 沿用 P4-B, 商户听闻偷窃 +5% 上限 +10%)。
+## 玩家在现有对话界面点「打听消息」获知, 不改主线剧本。
+const RUMOR_SPREAD_DELAY_MIN := 30.0 # 事件发生后至少30游戏分钟才传播
+const RUMOR_PAIR_CD_MIN := 60.0 # 同一对传播者60游戏分钟交换一次
+const RUMOR_MEET_R := 3.5 # 碰面距离(m)
+const RUMOR_HEARD_EXPIRE_MIN := 2880.0 # 听闻记忆2游戏日淡忘
+const RUMOR_SEEN_EXPIRE_MIN := 7200.0 # 目击/回报记忆5游戏日淡忘
+const RUMOR_MAX_HOPS := 4 # 最多传4跳, 再远没人当真
+const RUMOR_SPREADERS := ["npc:doctor", "npc:bbq", "npc:hong",
+	"npc:supply", "npc:liquor", "npc:drinks", "npc:grocery", "npc:ling",
+	"npc:guard", "npc:warehouse_guard", "npc:gang",
+	"sched:wander0", "sched:wander2", "sched:wander4"]
+const RUMOR_MERCHANTS := ["npc:bbq", "npc:hong", "npc:supply",
+	"npc:liquor", "npc:drinks", "npc:grocery"]
+var rumor_test := false
+var rumor_events := {} # eid -> {kind,at_min,witness_text,heard_text,...}
+var rumor_mem := {} # npc_key -> {eid -> {source,from,learn_min,hops}}
+var rumor_settled := {} # eid -> true 商户听闻偷窃买价已结算(只一次)
+var rumor_player_known := {} # eid -> true 玩家已打听获知(事件栏只记一次)
+var rumor_pending := [] # {eid,to,at} 阵营回报延迟送达 (守卫/帮派手下回报)
+var rumor_pair_cd := {} # "keyA|keyB" -> 下次可交换的绝对游戏分钟
+var rumor_seq := 0
+var rumor_tick := 0.0
+var rumor_warn_cd := 0.0
+const RUMOR_RELOAD_MARKER := "user://ye_shi_rumor_reload.json"
+
+func rumor_abs_min() -> float:
+	return conflict_abs_min()
+
+func rumor_is_spreader(key: String) -> bool:
+	return key in RUMOR_SPREADERS
+
+func rumor_new_event(kind: String, witness_text: String,
+		heard_text: String, extra := {}) -> String:
+	rumor_seq += 1
+	var eid := "%s:%d" % [kind, rumor_seq]
+	var ev := {"kind": kind, "at_min": rumor_abs_min(),
+		"witness_text": witness_text, "heard_text": heard_text}
+	for k in extra.keys():
+		ev[k] = extra[k]
+	rumor_events[eid] = ev
+	save_dirty = true
+	return eid
+
+func rumor_knows(key: String, eid: String) -> bool:
+	return (rumor_mem.get(key, {}) as Dictionary).has(eid)
+
+func rumor_mem_of(key: String) -> Dictionary:
+	return rumor_mem.get(key, {})
+
+# 学到一条传闻: 事件ID去重, 已知不重复记不重复结算
+func rumor_learn(key: String, eid: String, source: String,
+		from_name := "", hops := 0) -> bool:
+	if key == "" or not rumor_events.has(eid) or rumor_knows(key, eid):
+		return false
+	if not rumor_mem.has(key):
+		rumor_mem[key] = {}
+	rumor_mem[key][eid] = {"source": source, "from": from_name,
+		"learn_min": rumor_abs_min(), "hops": hops}
+	# 商户首次听闻/目击偷窃: 买价+5%只结算一次 (事件ID账本防刷)
+	var ev: Dictionary = rumor_events[eid]
+	if str(ev.get("kind", "")) == "theft" and key in RUMOR_MERCHANTS \
+			and not rumor_settled.has(eid):
+		rumor_settled[eid] = true
+		add_event("npc", "商户听闻偷窃传闻，对你防备起来（买价+5%）",
+			"rumor_settle:" + eid)
+	save_dirty = true
+	return true
+
+# 实际目击扫描: 距离 + 建筑遮挡视线 (冲突动静大, 不要求朝向)
+func rumor_witness_scan(pos: Vector3, radius: float) -> Array:
+	var out: Array = []
+	for n in npcs:
+		var rig: Rig = n["rig"]
+		if not rig.visible:
+			continue
+		if rig.position.distance_to(pos) > radius:
+			continue
+		if not crime_los_clear(rig.position + Vector3(0, 1.4, 0),
+				pos + Vector3(0, 1.2, 0)):
+			continue
+		out.append(n)
+	return out
+
+# 偷窃被目击才产生传闻; 无人目击 register_theft 根本不调用这里
+func rumor_on_theft(c: Dictionary, witness: Dictionary, value: int) -> String:
+	var owner := str(c.get("owner", "商户"))
+	var eid := rumor_new_event("theft",
+		"有人在%s货箱前偷走了财物（价值约€%d），目击者当场喊了出来" % [owner, value],
+		"听说%s那边丢了东西，好像是被人顺走的，丢多少说法不一" % owner,
+		{"owner": owner})
+	rumor_learn(npc_key(witness), eid, "witnessed")
+	return eid
+
+# 守卫接报: 实际报告送达才知情 (举报途中不凭空知情)
+func rumor_on_guard_report(guard: Dictionary) -> void:
+	var eid := str(crime_incident.get("rumor_eid", ""))
+	if eid != "":
+		rumor_learn(npc_key(guard), eid, "report",
+			str(crime_incident.get("witness", "")))
+
+# 玩家介入冲突: 近处目击者记住, 受助阵营头目延迟收到手下回报
+func rumor_on_hero_hit(faction: String) -> void:
+	var victim_name := "巡查守卫" if faction == "guard" else "帮派成员"
+	var eid := rumor_new_event("hero_hit",
+		"南街冲突里，那个带刀的外来者出手打了%s" % victim_name,
+		"听说南街打架时有人插手，帮的哪边说法不一",
+		{"faction": faction})
+	for n in rumor_witness_scan(CONFLICT_ARENA, 18.0):
+		rumor_learn(npc_key(n), eid, "witnessed")
+	var leader := "npc:gang" if faction == "guard" else "npc:guard"
+	rumor_pending.append({"eid": eid, "to": leader,
+		"at": rumor_abs_min() + 90.0})
+
+# 冲突结束: 胜负+伤亡成传闻, 目击者当场记, 两边头目延迟回报
+func rumor_on_conflict_end(outcome: String) -> void:
+	var down_n := 0
+	var dead_n := 0
+	for e in conflict_units:
+		if bool(e.get("dead", false)):
+			if str(e.get("down_state", "")) == "dead":
+				dead_n += 1
+			else:
+				down_n += 1
+	var outcome_text := "巡查守卫占了上风" if outcome == "guard_win" \
+		else ("帮派占了上风" if outcome == "gang_win" else "双方停手散开")
+	var casualty := ""
+	if dead_n > 0 or down_n > 0:
+		casualty = "，有人倒地不起（倒地%d，死亡%d）" % [down_n, dead_n]
+	var side_text := ""
+	if conflict_hero_side == "guard":
+		side_text = "，带刀的外来者帮了守卫"
+	elif conflict_hero_side == "gang":
+		side_text = "，带刀的外来者帮了帮派"
+	elif conflict_hero_side == "both":
+		side_text = "，带刀的外来者两边都打了"
+	var eid := rumor_new_event("conflict",
+		"南街西段巡查守卫和帮派打了一场，%s%s%s" % [outcome_text, casualty, side_text],
+		"听说南街又打起来了，谁赢谁输、伤了几个说法不一",
+		{"outcome": outcome, "hero_side": conflict_hero_side})
+	for n in rumor_witness_scan(CONFLICT_ARENA, 18.0):
+		rumor_learn(npc_key(n), eid, "witnessed")
+	rumor_pending.append({"eid": eid, "to": "npc:guard",
+		"at": rumor_abs_min() + 120.0})
+	rumor_pending.append({"eid": eid, "to": "npc:gang",
+		"at": rumor_abs_min() + 180.0})
+
+func rumor_merchant_knows_theft() -> bool:
+	for key in RUMOR_MERCHANTS:
+		for eid in rumor_mem_of(key).keys():
+			if str((rumor_events.get(eid, {}) as Dictionary)
+					.get("kind", "")) == "theft":
+				return true
+	return false
+
+# 商铺买价倍率: 复用声望/通缉, 商户听闻偷窃+5%(不叠加, 上限+10%),
+# 声望好熟客-5%; 无目击犯罪不产生传闻也就不会涨价
+func rumor_price_mult() -> float:
+	var mult := 1.0
+	if crime_shop_surcharge():
+		mult = 1.10
+	elif crime_rep >= 3:
+		mult = 0.95
+	if rumor_merchant_knows_theft():
+		mult = minf(1.10, mult * 1.05)
+	return mult
+
+func rumor_price_note() -> String:
+	var notes: Array = []
+	if crime_shop_surcharge():
+		notes.append("声望差/通缉，买价+10%")
+	elif crime_rep >= 3:
+		notes.append("声望好，熟客买价-5%")
+	if rumor_merchant_knows_theft():
+		notes.append("商户听闻偷窃传闻，买价+5%")
+	return " · " + " · ".join(notes) if not notes.is_empty() else ""
+
+# 对话称呼态度: 复用阵营关系/声望 + 本人是否听闻偷窃
+func rumor_attitude_tag(trigger: String) -> String:
+	if trigger in ["npc:guard", "npc:warehouse_guard"]:
+		if crime_guard_informed() and rumor_knows(trigger,
+				str(crime_incident.get("rumor_eid", ""))):
+			return "（盯着你）"
+		if conflict_guard_rel >= 2:
+			return "（认可你）"
+		if conflict_guard_rel <= -3:
+			return "（对你戒备）"
+	elif trigger == "npc:gang":
+		if conflict_gang_rel >= 2:
+			return "（把你当自己人）"
+		if conflict_gang_rel <= -3:
+			return "（对你敌视）"
+	elif trigger in RUMOR_MERCHANTS:
+		for eid in rumor_mem_of(trigger).keys():
+			if str((rumor_events.get(eid, {}) as Dictionary)
+					.get("kind", "")) == "theft":
+				return "（防着你）"
+		if crime_rep >= 3:
+			return "（熟客）"
+		if crime_rep <= -3:
+			return "（不欢迎你）"
+	return ""
+
+func rumor_flavor_prefix(trigger: String) -> String:
+	match trigger:
+		"npc:doctor": return "诊所里人来人往，听到的版本是这样——"
+		"npc:bbq", "npc:hong", "npc:supply", "npc:liquor", \
+				"npc:drinks", "npc:grocery":
+			return "摊子前消息最灵通，我跟你说——"
+		"npc:guard", "npc:warehouse_guard":
+			return "巡查记录和街面消息对得上——"
+		"npc:gang": return "西街口的事瞒不过我——"
+		"npc:ling": return "酒吧里这几天都在传——"
+	return "最近街上都在说——"
+
+# 玩家打听: 现有对话界面追加职业短对白, 来源差异明说, 事件栏只记一次
+func rumor_talk_lines(trigger: String) -> Array:
+	var lines: Array = []
+	var mem := rumor_mem_of(trigger)
+	if mem.is_empty():
+		lines.append("最近没什么新鲜事，街上还算太平。")
+		return lines
+	lines.append(rumor_flavor_prefix(trigger))
+	var eids := mem.keys()
+	eids.sort_custom(func(a: String, b: String) -> bool:
+		return float((rumor_events.get(a, {}) as Dictionary)
+			.get("at_min", 0.0)) > float((rumor_events.get(b, {})
+			as Dictionary).get("at_min", 0.0)))
+	for eid in eids.slice(0, 3):
+		var ev: Dictionary = rumor_events.get(eid, {})
+		var m: Dictionary = mem[eid]
+		var src := str(m.get("source", "heard"))
+		var body := str(ev.get("heard_text", "")) if src == "heard" \
+			else str(ev.get("witness_text", ""))
+		var lead := "我亲眼看见：" if src == "witnessed" \
+			else ("回报里写着：" if src == "report" \
+			else "听%s说的：" % str(m.get("from", "街上的人")))
+		lines.append(lead + body)
+		if not rumor_player_known.has(eid):
+			rumor_player_known[eid] = true
+			add_event("npc", "听闻街区传闻：" + body, "rumor_known:" + eid)
+			save_dirty = true
+	return lines
+
+func update_rumor(delta: float) -> void:
+	rumor_warn_cd = maxf(0.0, rumor_warn_cd - delta)
+	rumor_tick -= delta
+	if rumor_tick > 0.0:
+		return
+	rumor_tick = 2.0 # 低频: 传播/淡忘/回报2秒评估一次
+	var now := rumor_abs_min()
+	# 阵营回报延迟送达
+	var kept_pending: Array = []
+	for p in rumor_pending:
+		if now >= float(p.get("at", 0.0)):
+			rumor_learn(str(p.get("to", "")), str(p.get("eid", "")),
+				"report", "手下")
+		else:
+			kept_pending.append(p)
+	rumor_pending = kept_pending
+	# 淡忘过期: 听闻2游戏日, 目击/回报5游戏日
+	for key in rumor_mem.keys():
+		var mem: Dictionary = rumor_mem[key]
+		for eid in mem.keys():
+			var m: Dictionary = mem[eid]
+			var limit := RUMOR_HEARD_EXPIRE_MIN \
+				if str(m.get("source", "")) == "heard" \
+				else RUMOR_SEEN_EXPIRE_MIN
+			if now - float(m.get("learn_min", now)) > limit:
+				mem.erase(eid)
+		if mem.is_empty():
+			rumor_mem.erase(key)
+	for eid in rumor_events.keys():
+		var ev: Dictionary = rumor_events[eid]
+		if now - float(ev.get("at_min", now)) > RUMOR_SEEN_EXPIRE_MIN:
+			var known := false
+			for key in rumor_mem.keys():
+				if rumor_knows(key, eid):
+					known = true
+					break
+			if not known:
+				rumor_events.erase(eid)
+				rumor_settled.erase(eid)
+				rumor_player_known.erase(eid)
+	# 碰面传播: 传播者相遇<=3.5m, 事件满30分钟, 同对60分钟一次,
+	# 每方向最多传1条最新未知, 最多4跳
+	var spreaders: Array = []
+	for key in RUMOR_SPREADERS:
+		var n := npc_by_key(key)
+		if not n.is_empty() and (n["rig"] as Rig).visible:
+			spreaders.append([key, n])
+	for i in range(spreaders.size()):
+		for j in range(i + 1, spreaders.size()):
+			var ka := str(spreaders[i][0])
+			var kb := str(spreaders[j][0])
+			var na: Dictionary = spreaders[i][1]
+			var nb: Dictionary = spreaders[j][1]
+			if (na["rig"] as Rig).position.distance_to(
+					(nb["rig"] as Rig).position) > RUMOR_MEET_R:
+				continue
+			var pair_key := ka + "|" + kb
+			if now < float(rumor_pair_cd.get(pair_key, -1.0)):
+				continue
+			var exchanged := false
+			for dir_pair in [[ka, na, kb], [kb, nb, ka]]:
+				var from_key := str(dir_pair[0])
+				var to_key := str(dir_pair[2])
+				var best_eid := ""
+				var best_at := -1.0
+				for eid in rumor_mem_of(from_key).keys():
+					if rumor_knows(to_key, eid):
+						continue
+					var ev2: Dictionary = rumor_events.get(eid, {})
+					var ev_age := now - float(ev2.get("at_min", now))
+					if ev_age < RUMOR_SPREAD_DELAY_MIN:
+						continue # 延迟: 刚发生的事还没传开
+					if ev_age > RUMOR_HEARD_EXPIRE_MIN:
+						continue # 过期旧闻不再传播, 淡忘后不会被重新传回
+					var hops := int((rumor_mem_of(from_key)[eid]
+						as Dictionary).get("hops", 0))
+					if hops >= RUMOR_MAX_HOPS:
+						continue
+					if float(ev2.get("at_min", 0.0)) > best_at:
+						best_at = float(ev2.get("at_min", 0.0))
+						best_eid = eid
+				if best_eid != "":
+					var hops2 := int((rumor_mem_of(from_key)[best_eid]
+						as Dictionary).get("hops", 0))
+					if rumor_learn(to_key, best_eid, "heard",
+							npc_display_name(dir_pair[1]), hops2 + 1):
+						exchanged = true
+			if exchanged:
+				rumor_pair_cd[pair_key] = now + RUMOR_PAIR_CD_MIN
+	rumor_warning_check()
+
+# 关系极差/通缉知情时守卫与帮派近处警告 (不直接攻击, 沿用现有敌视规则)
+func rumor_warning_check() -> String:
+	if rumor_warn_cd > 0.0 or hero_e.is_empty() or dlg_open:
+		return ""
+	var hp: Vector3 = (hero_e["rig"] as Rig).position
+	for key in ["npc:guard", "npc:warehouse_guard"]:
+		var g := npc_by_key(key)
+		if g.is_empty() or not (g["rig"] as Rig).visible:
+			continue
+		if hp.distance_to((g["rig"] as Rig).position) > 6.0:
+			continue
+		if conflict_guard_rel <= -3 or (crime_guard_informed()
+				and rumor_knows(key,
+				str(crime_incident.get("rumor_eid", "")))):
+			spawn_float(g, "站住，盯着你呢", Color(1.0, 0.62, 0.45))
+			rumor_warn_cd = 30.0
+			return "guard_warn"
+	var gang_n := npc_by_key("npc:gang")
+	if not gang_n.is_empty() and (gang_n["rig"] as Rig).visible \
+			and conflict_gang_rel <= -3 \
+			and hp.distance_to((gang_n["rig"] as Rig).position) <= 6.0:
+		spawn_float(gang_n, "滚远点，别惹事", Color(1.0, 0.55, 0.40))
+		rumor_warn_cd = 30.0
+		return "gang_warn"
+	return ""
+
+func rumor_save() -> Dictionary:
+	return {"seq": rumor_seq, "events": rumor_events.duplicate(true),
+		"mem": rumor_mem.duplicate(true),
+		"settled": rumor_settled.duplicate(true),
+		"player_known": rumor_player_known.duplicate(true),
+		"pending": rumor_pending.duplicate(true),
+		"pair_cd": rumor_pair_cd.duplicate(true)}
+
+func rumor_load(data: Variant) -> void:
+	if not (data is Dictionary) or (data as Dictionary).is_empty():
+		return
+	rumor_seq = maxi(0, int(data.get("seq", 0)))
+	rumor_events = (data.get("events", {}) as Dictionary).duplicate(true)
+	rumor_mem = (data.get("mem", {}) as Dictionary).duplicate(true)
+	rumor_settled = (data.get("settled", {}) as Dictionary).duplicate(true)
+	rumor_player_known = (data.get("player_known", {})
+		as Dictionary).duplicate(true)
+	rumor_pending = (data.get("pending", []) as Array).duplicate(true)
+	rumor_pair_cd = (data.get("pair_cd", {}) as Dictionary).duplicate(true)
+
+func reset_rumor() -> void:
+	rumor_events = {}
+	rumor_mem = {}
+	rumor_settled = {}
+	rumor_player_known = {}
+	rumor_pending = []
+	rumor_pair_cd = {}
+	rumor_seq = 0
+	rumor_tick = 0.0
+	rumor_warn_cd = 0.0
+
+# ---- P4-C2 验收: 目击/听闻/无人目击/阵营态度/读档不刷/过期 ----
+func _rumor_tick() -> void:
+	rumor_tick = 0.0
+	update_rumor(2.1)
+
+func rumor_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	var log: Array = []
+	# 第二阶段: 存档销毁重载后记忆/结算保留, 不重复结算, 传闻过期
+	if FileAccess.file_exists(RUMOR_RELOAD_MARKER):
+		var mf := FileAccess.open(RUMOR_RELOAD_MARKER, FileAccess.READ)
+		var exp: Dictionary = JSON.parse_string(mf.get_as_text())
+		mf.close()
+		DirAccess.remove_absolute(
+			ProjectSettings.globalize_path(RUMOR_RELOAD_MARKER))
+		fails = exp.get("fails", [])
+		log = exp.get("log", [])
+		var eid := str(exp.get("eid_theft", ""))
+		if not rumor_knows("npc:doctor", eid):
+			fails.append("reload_doctor_forgot")
+		if not rumor_knows("npc:hong", eid):
+			fails.append("reload_hong_forgot")
+		if str((rumor_mem_of("npc:hong").get(eid, {}) as Dictionary)
+				.get("source", "")) != "heard":
+			fails.append("reload_hong_source")
+		if not rumor_settled.has(eid) or not rumor_player_known.has(eid):
+			fails.append("reload_ledger_lost settled=%s known=%s" % [
+				str(rumor_settled.has(eid)),
+				str(rumor_player_known.has(eid))])
+		# 读档后重复学习/重复打听不重复结算不重复记事件栏
+		var mult0 := rumor_price_mult()
+		if rumor_learn("npc:hong", eid, "heard", "诊所医生", 1):
+			fails.append("reload_relearn_not_deduped")
+		var known_events := 0
+		for e in events:
+			if str(e.get("key", "")) == "rumor_known:" + eid:
+				known_events += 1
+		(hero_e["rig"] as Rig).position = Vector3(4.4, 0, -1.6)
+		open_dialogue("npc:doctor")
+		if dlg_open:
+			rumor_talk_pressed()
+			close_dialogue()
+		var known_events2 := 0
+		for e in events:
+			if str(e.get("key", "")) == "rumor_known:" + eid:
+				known_events2 += 1
+		if known_events2 != known_events or rumor_price_mult() != mult0:
+			fails.append("reload_retalk_farmed events %d->%d mult %.3f->%.3f"
+				% [known_events, known_events2, mult0, rumor_price_mult()])
+		log.append("reload_ok mult=%.2f known_events=%d" % [mult0,
+			known_events])
+		# 过期: 听闻2游戏日先淡忘, 目击5游戏日后淡忘
+		var at_min := float((rumor_events.get(eid, {}) as Dictionary)
+			.get("at_min", rumor_abs_min()))
+		var hong_learn := float((rumor_mem_of("npc:hong").get(eid, {})
+			as Dictionary).get("learn_min", at_min))
+		advance_world_minutes(maxf(0.0,
+			hong_learn + RUMOR_HEARD_EXPIRE_MIN + 1.0 - rumor_abs_min()))
+		_rumor_tick()
+		if rumor_knows("npc:hong", eid):
+			fails.append("heard_not_expired")
+		if not rumor_knows("npc:doctor", eid):
+			fails.append("witnessed_expired_too_early")
+		advance_world_minutes(maxf(0.0,
+			at_min + RUMOR_SEEN_EXPIRE_MIN + 1.0 - rumor_abs_min()))
+		_rumor_tick()
+		if rumor_knows("npc:doctor", eid):
+			fails.append("witnessed_not_expired")
+		log.append("expire_ok heard2d witnessed5d")
+		print("RUMOR_TEST ", "PASS" if fails.is_empty() \
+			else "FAIL " + ",".join(fails), " | ", " | ".join(log))
+		get_tree().quit()
+		return
+	# 1) 无人目击: 不产生传闻, 没人知情, 不结算涨价
+	_crime_reset_scene()
+	reset_conflict()
+	reset_rumor()
+	var clinic_c := container_by_id("clinic_crate")
+	(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.8)
+	cam_target = Vector3(4.3, 0.6, -3.4)
+	set_camera(cam_target, cam_ortho)
+	for n in npcs:
+		(n["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	if not _crime_click_container(clinic_c):
+		fails.append("unwitnessed_panel_not_open")
+	container_take_all()
+	close_crime_panel()
+	if not rumor_events.is_empty() or not rumor_mem.is_empty():
+		fails.append("unwitnessed_rumor_created events=%s" % str(rumor_events))
+	if crime_rep != 0 or rumor_price_mult() != 1.0:
+		fails.append("unwitnessed_settled rep=%d mult=%.2f" % [crime_rep,
+			rumor_price_mult()])
+	log.append("unwitnessed_no_rumor_ok")
+	# 2) 亲眼目击: 医生目击记传闻, 远处商户/守卫尚不知情
+	_crime_reset_scene()
+	reset_conflict()
+	reset_rumor()
+	var doctor := npc_by_key("npc:doctor")
+	(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.8)
+	cam_target = Vector3(4.3, 0.6, -3.4)
+	set_camera(cam_target, cam_ortho)
+	(doctor["rig"] as Rig).position = Vector3(4.4, 0, -3.1)
+	(doctor["rig"] as Rig).rotation.y = atan2(4.3 - 4.4, -2.8 + 3.1)
+	for n in npcs:
+		if n != doctor:
+			(n["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	if not _crime_click_container(clinic_c):
+		fails.append("witness_panel_not_open")
+	container_take_all()
+	close_crime_panel()
+	var eid_theft := str(crime_incident.get("rumor_eid", ""))
+	if eid_theft == "" or not rumor_knows("npc:doctor", eid_theft):
+		fails.append("witness_no_memory eid=%s" % eid_theft)
+	if str((rumor_mem_of("npc:doctor").get(eid_theft, {}) as Dictionary)
+			.get("source", "")) != "witnessed":
+		fails.append("witness_source_wrong")
+	if rumor_knows("npc:hong", eid_theft) \
+			or rumor_knows("npc:guard", eid_theft):
+		fails.append("witness_leaked_to_far_npc")
+	if rumor_price_mult() != 1.0:
+		fails.append("witness_doctor_not_merchant_mult=%.2f"
+			% rumor_price_mult())
+	# 玩家交谈获知: 现有对话界面打听消息, 目击版本带确切归属
+	(hero_e["rig"] as Rig).position = Vector3(4.4, 0, -1.6)
+	open_dialogue("npc:doctor")
+	if not dlg_open or dlg_rumor_btn == null or not dlg_rumor_btn.visible:
+		fails.append("rumor_btn_not_visible open=%s" % str(dlg_open))
+	var talk_lines := rumor_talk_lines("npc:doctor")
+	var talk_text := "\n".join(talk_lines)
+	if not talk_text.contains("亲眼看见") or not talk_text.contains("夜诊所"):
+		fails.append("talk_witness_text=" + talk_text)
+	if not rumor_player_known.has(eid_theft):
+		fails.append("talk_player_not_known")
+	close_dialogue()
+	log.append("witnessed_talk_ok eid=%s" % eid_theft)
+	# 3) 间接听闻: 延迟30分钟后商户与医生碰面才传开, 来源差异+结算一次
+	var hong := npc_by_key("npc:hong")
+	(hong["rig"] as Rig).position = (doctor["rig"] as Rig).position \
+		+ Vector3(1.5, 0, 0.5)
+	_rumor_tick() # 事件未满30游戏分钟: 碰面也不传 (延迟)
+	if rumor_knows("npc:hong", eid_theft):
+		fails.append("spread_without_delay")
+	advance_world_minutes(RUMOR_SPREAD_DELAY_MIN + 1.0)
+	(hong["rig"] as Rig).position = (doctor["rig"] as Rig).position \
+		+ Vector3(1.5, 0, 0.5)
+	_rumor_tick()
+	if not rumor_knows("npc:hong", eid_theft):
+		fails.append("heard_not_spread")
+	var hong_mem: Dictionary = rumor_mem_of("npc:hong").get(eid_theft, {})
+	if str(hong_mem.get("source", "")) != "heard" \
+			or str(hong_mem.get("from", "")) != "诊所医生" \
+			or int(hong_mem.get("hops", 0)) != 1:
+		fails.append("heard_source_wrong mem=%s" % str(hong_mem))
+	var heard_lines := "\n".join(rumor_talk_lines("npc:hong"))
+	if not heard_lines.contains("听诊所医生说的") \
+			or not heard_lines.contains("说法不一"):
+		fails.append("heard_text_not_vague=" + heard_lines)
+	if not rumor_settled.has(eid_theft) \
+			or absf(rumor_price_mult() - 1.05) > 0.001:
+		fails.append("merchant_settle mult=%.3f settled=%s" % [
+			rumor_price_mult(), str(rumor_settled.has(eid_theft))])
+	if rumor_knows("npc:guard", eid_theft):
+		fails.append("guard_knew_without_report")
+	# 同对冷却内再碰面不重复传不重复结算
+	advance_world_minutes(RUMOR_PAIR_CD_MIN + 1.0)
+	(hong["rig"] as Rig).position = (doctor["rig"] as Rig).position \
+		+ Vector3(1.5, 0, 0.5)
+	_rumor_tick()
+	if absf(rumor_price_mult() - 1.05) > 0.001:
+		fails.append("spread_farmed_mult=%.3f" % rumor_price_mult())
+	log.append("heard_spread_ok mult=1.05 hops=1")
+	# 4) 冲突+介入传闻: 目击者记, 头目延迟回报才知情
+	# 守卫/地头蛇回各自岗位, 避免与远处NPC堆叠碰面提前传开
+	(npc_by_key("npc:guard")["rig"] as Rig).position = Vector3(15.5, 0, 19.5)
+	(npc_by_key("npc:gang")["rig"] as Rig).position = Vector3(-34.0, 0, 24.0)
+	var wander0 := npc_by_key("sched:wander0")
+	(wander0["rig"] as Rig).position = CONFLICT_ARENA + Vector3(6.0, 0, 4.0)
+	(wander0["rig"] as Rig).visible = true
+	conflict_phase = "fight"
+	conflict_events = 1
+	var gang1 := conflict_unit_by_slot("gang1")
+	conflict_on_hero_hit(gang1) # 真实介入结算: 帮派-2 守卫+1
+	var eid_hit := ""
+	for eid2 in rumor_events.keys():
+		if str((rumor_events[eid2] as Dictionary).get("kind", "")) \
+				== "hero_hit":
+			eid_hit = eid2
+	if eid_hit == "" or not rumor_knows("sched:wander0", eid_hit):
+		fails.append("hero_hit_no_witness_memory eid=%s" % eid_hit)
+	if rumor_knows("npc:guard", eid_hit):
+		fails.append("hero_hit_guard_knew_instantly")
+	var gang0 := conflict_unit_by_slot("gang0")
+	gang0["bleed"] = false
+	kill_entity(gang0, (gang0["rig"] as Rig).position
+		+ Vector3(0.5, 0, 0.5), hero_e, {"overkill": 999.0})
+	conflict_end("guard_win")
+	var eid_conflict := ""
+	for eid3 in rumor_events.keys():
+		if str((rumor_events[eid3] as Dictionary).get("kind", "")) \
+				== "conflict":
+			eid_conflict = eid3
+	if eid_conflict == "" \
+			or not rumor_knows("sched:wander0", eid_conflict):
+		fails.append("conflict_no_witness_memory eid=%s" % eid_conflict)
+	var conflict_text := str((rumor_events.get(eid_conflict, {})
+		as Dictionary).get("witness_text", ""))
+	if not conflict_text.contains("死亡1") \
+			or not conflict_text.contains("帮了守卫"):
+		fails.append("conflict_text=" + conflict_text)
+	if rumor_knows("npc:guard", eid_conflict) \
+			or rumor_knows("npc:gang", eid_conflict):
+		fails.append("conflict_leaders_knew_instantly")
+	advance_world_minutes(121.0)
+	_rumor_tick()
+	if not rumor_knows("npc:guard", eid_conflict) \
+			or str((rumor_mem_of("npc:guard").get(eid_conflict, {})
+			as Dictionary).get("source", "")) != "report":
+		fails.append("guard_report_not_delivered")
+	if rumor_knows("npc:gang", eid_conflict):
+		fails.append("gang_report_too_early")
+	advance_world_minutes(61.0)
+	_rumor_tick()
+	if not rumor_knows("npc:gang", eid_conflict):
+		fails.append("gang_report_not_delivered")
+	log.append("conflict_rumor_ok guard_report120 gang_report180")
+	# 5) 不同阵营态度: 称呼/警告/交易优惠加价复用现有关系声望
+	conflict_guard_rel = 3
+	conflict_gang_rel = -3
+	crime_rep = 3
+	if rumor_attitude_tag("npc:guard") != "（认可你）" \
+			or rumor_attitude_tag("npc:gang") != "（对你敌视）" \
+			or rumor_attitude_tag("npc:hong") != "（防着你）":
+		fails.append("attitude_tags guard=%s gang=%s hong=%s" % [
+			rumor_attitude_tag("npc:guard"),
+			rumor_attitude_tag("npc:gang"),
+			rumor_attitude_tag("npc:hong")])
+	# 声望好熟客-5% 与商户听闻+5% 叠加约原价
+	if absf(rumor_price_mult() - 0.95 * 1.05) > 0.001:
+		fails.append("discount_mult=%.3f" % rumor_price_mult())
+	crime_rep = -3
+	if absf(rumor_price_mult() - 1.10) > 0.001:
+		fails.append("surcharge_cap_mult=%.3f" % rumor_price_mult())
+	var guard_n := npc_by_key("npc:guard")
+	(guard_n["rig"] as Rig).position = Vector3(15.5, 0, 19.5)
+	(guard_n["rig"] as Rig).visible = true
+	(hero_e["rig"] as Rig).position = Vector3(15.5, 0, 16.5)
+	rumor_warn_cd = 0.0
+	if rumor_warning_check() != "":
+		fails.append("guard_warned_despite_good_rel")
+	conflict_guard_rel = -3
+	rumor_warn_cd = 0.0
+	if rumor_warning_check() != "guard_warn":
+		fails.append("guard_no_warning_bad_rel")
+	var gang_n := npc_by_key("npc:gang")
+	(gang_n["rig"] as Rig).position = Vector3(-17.0, 0, 22.0)
+	(gang_n["rig"] as Rig).visible = true
+	(hero_e["rig"] as Rig).position = Vector3(-17.0, 0, 19.5)
+	rumor_warn_cd = 0.0
+	if rumor_warning_check() != "gang_warn":
+		fails.append("gang_no_warning_bad_rel")
+	log.append("attitude_ok discount_surcharge_warn")
+	# 6) 存档往返: 销毁场景重载后记忆/传播进度/结算保留 (第二阶段验)
+	conflict_guard_rel = 1
+	conflict_gang_rel = -2
+	crime_rep = -1
+	save_game()
+	var mf2 := FileAccess.open(RUMOR_RELOAD_MARKER, FileAccess.WRITE)
+	mf2.store_string(JSON.stringify({"fails": fails, "log": log,
+		"eid_theft": eid_theft}))
+	mf2.close()
+	get_tree().reload_current_scene()
+
+
+# P4-C2 截图: 医生目击偷窃 -> 面馆老板碰面听闻 -> 玩家打听消息
+func rumor_shot_setup(path: String) -> void:
+	_crime_reset_scene()
+	reset_conflict()
+	reset_rumor()
+	var doctor := npc_by_key("npc:doctor")
+	var hong := npc_by_key("npc:hong")
+	(hero_e["rig"] as Rig).position = Vector3(4.3, 0, -2.8)
+	(doctor["rig"] as Rig).position = Vector3(4.4, 0, -3.1)
+	(doctor["rig"] as Rig).rotation.y = atan2(4.3 - 4.4, -2.8 + 3.1)
+	for n in npcs:
+		if n != doctor and n != hong:
+			(n["rig"] as Rig).position = Vector3(-30.0, 0, -20.0)
+	register_theft(container_by_id("clinic_crate"), 0, {"bandage": 2}, 40)
+	advance_world_minutes(RUMOR_SPREAD_DELAY_MIN + 1.0)
+	(hong["rig"] as Rig).position = (doctor["rig"] as Rig).position \
+		+ Vector3(1.5, 0, 0.5)
+	(hong["rig"] as Rig).visible = true
+	_rumor_tick()
+	(hero_e["rig"] as Rig).position = Vector3(5.2, 0, -1.2)
+	cam_target = Vector3(4.8, 0.6, -2.6)
+	cam_ortho = 8.0
+	set_camera(cam_target, cam_ortho)
+	dlg_mask_text = true # 主线对话打码, 只展示传闻行
+	open_dialogue("npc:hong")
+	dlg_mask_text = false
+	dlg_name.text = "面馆老板" + rumor_attitude_tag("npc:hong")
+	await rumor_talk_pressed()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	img.save_png(path)
+	print("RUMOR_SHOT_SAVED ", path, " ", img.get_size(),
+		" hong_knows=", rumor_mem_of("npc:hong").size())
+
 ## P2-4 商铺货架: 武器/防具/义体/消耗品标价上架, 与背包同一数据
 func shop_stock(id: String) -> Array:
 	match id:
@@ -6314,8 +7036,8 @@ func build_shop_rows(id: String) -> Array:
 		var def := item_def(item_id)
 		var owned: bool = is_unique_item(item_id) and owns_item(item_id)
 		var buy_cost := int(def["value"])
-		if crime_shop_surcharge():
-			buy_cost = int(ceil(float(buy_cost) * 1.1)) # P4-B 声望差/通缉商户涨价
+		# P4-B 声望差/通缉+10%; P4-C2 熟客-5%/商户听闻偷窃+5%(上限+10%)
+		buy_cost = int(ceil(float(buy_cost) * rumor_price_mult()))
 		rows.append({"kind": "buy", "item": item_id,
 			"cost": buy_cost, "disabled": owned,
 			"label": "买 %s%s [%s] €%d · %.1fkg%s" % [def["name"],
@@ -6378,7 +7100,7 @@ func open_shop(id: String) -> void:
 		bag_weight(), carry_cap(),
 		int(hero_e["hp"]), int(hero_e["maxhp"]),
 		" · 出血中" if hero_e["bleed"] else "",
-		" · 声望差，买价+10%%" if crime_shop_surcharge() else ""]
+		rumor_price_note()]
 	shop_rows = build_shop_rows(id) if id != "metro" else []
 	for ch in shop_list_box.get_children():
 		ch.queue_free()
@@ -7242,6 +7964,7 @@ func _ready() -> void:
 	clock_test = "--clocktest" in args
 	crime_test = "--crimetest" in args
 	conflict_test = "--conflicttest" in args
+	rumor_test = "--rumortest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	if amb_demo or mus_demo: # 录像用独立干净存档, 不读正式档
 		save_path = "user://ye_shi_save_test_ambdemo.json"
@@ -7252,7 +7975,8 @@ func _ready() -> void:
 			# clocktest/crimetest 第二阶段(销毁重载场景后)保留保存的存档
 			if not (clock_test and FileAccess.file_exists(CLOCK_RELOAD_MARKER)) \
 					and not (crime_test and FileAccess.file_exists(CRIME_RELOAD_MARKER)) \
-					and not (conflict_test and FileAccess.file_exists(CONFLICT_RELOAD_MARKER)):
+					and not (conflict_test and FileAccess.file_exists(CONFLICT_RELOAD_MARKER)) \
+				and not (rumor_test and FileAccess.file_exists(RUMOR_RELOAD_MARKER)):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
@@ -7816,6 +8540,16 @@ func _ready() -> void:
 		await crime_audit()
 	if conflict_test:
 		await conflict_audit()
+	if rumor_test:
+		await rumor_audit()
+	var rumor_shot := ""
+	for a5 in OS.get_cmdline_user_args():
+		if a5.begins_with("--rumorshot="):
+			rumor_shot = a5.trim_prefix("--rumorshot=")
+	if rumor_shot != "":
+		await rumor_shot_setup(rumor_shot)
+		get_tree().quit()
+		return
 	if clock_test:
 		await clock_audit()
 	if shot_mode != "":
@@ -13829,7 +14563,7 @@ func save_game() -> void:
 		"world_day_offset": world_day_offset, "world_minutes": world_minutes,
 		"sched_states": _sched_states_save(),
 		"containers": containers_save(), "crime": crime_save(),
-		"conflict": conflict_save(),
+		"conflict": conflict_save(), "rumor": rumor_save(),
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -13870,6 +14604,7 @@ func load_save() -> void:
 	containers_load(parsed.get("containers", {})) # P4-B 容器剩余持久化
 	crime_load(parsed.get("crime", {})) # P4-B 未解决事件读档不消除
 	conflict_load(parsed.get("conflict", {})) # P4-C1 冲突/伤亡/安全/关系读档恢复
+	rumor_load(parsed.get("rumor", {})) # P4-C2 传闻记忆/传播/结算读档恢复
 	# P4-A 世界时钟/作息恢复 (测试档同样往返, clocktest 验证)
 	world_day_offset = int(parsed.get("world_day_offset", 0))
 	world_minutes = clampf(float(parsed.get("world_minutes", CLOCK_START_MIN)), 0.0, 1439.99)
@@ -14090,6 +14825,7 @@ func reset_save() -> void:
 	medical_debt = 0
 	reset_crime() # P4-B 新开局治安/货箱复原
 	reset_conflict() # P4-C1 新开局巡查/帮派/安全/关系复原
+	reset_rumor() # P4-C2 新开局传闻记忆复原
 	game_t = 0.0
 	world_day_offset = 0 # P4-A 新开局回到开局日期时间
 	world_minutes = CLOCK_START_MIN
@@ -15593,6 +16329,7 @@ func quest_text() -> String:
 	lines.append("· 南街暂时安全程度 %d（-3 危险 .. 3 安全；守卫胜巡查更勤帮派避开，帮派胜活动逼近中央）" % conflict_safety)
 	lines.append("· 巡查守卫关系 %d · 帮派关系 %d（介入冲突会改变；关系极差会在近处敌视你）" % [conflict_guard_rel, conflict_gang_rel])
 	lines.append("· 街区冲突：南街西段 22:00-01:00 巡查与帮派可能自行冲突，可围观/介入/离开")
+	lines.append("· 街区声望 %d（-10..10；>=3 商铺熟客买价-5%%，<=-3 买价+10%%）· 已听闻传闻 %d 条（找店员/守卫/酒吧人物打听消息）" % [crime_rep, rumor_player_known.size()])
 	lines.append("\n（任务/线索/日志目标均为真实状态；势力与结算链待后续开放）")
 	return "\n".join(lines)
 
@@ -19217,6 +19954,7 @@ func _process(delta: float) -> void:
 			pending_npc_trigger = ""
 	update_crime(delta) # P4-B 治安状态机
 	update_conflict(delta) # P4-C1 独立街区冲突 (不在场也真实推进)
+	update_rumor(delta) # P4-C2 传闻传播/淡忘/回报 (低频)
 	update_quest_battle() # P3-3 胜/撤自动判定 + 结果分支自动打开
 	# P3-3 武器店前广场争端提示: 靠近未解决时提醒点人物交谈(不自动打断)
 	alley_hint_cd = maxf(0.0, alley_hint_cd - delta)
@@ -19929,6 +20667,7 @@ var dlg_lines_box: VBoxContainer
 var dlg_choices_box: VBoxContainer
 var dlg_mask_text := false # 截图打码: 文本以节点ID/占位显示, 不泄露剧情
 var dlg_shop_btn: Button
+var dlg_rumor_btn: Button # P4-C2 打听街区传闻 (现有对话界面内)
 var dlg_open_shop_after := "" # 对话交易动作后打开的店铺菜单
 const TRIGGER_PLACE := {"npc:doctor": "夜诊所", "npc:hong": "麵館",
 	"npc:bbq": "串燒摊", "npc:drinks": "飲料摊", "npc:grocery": "雜貨摊",
@@ -20210,6 +20949,14 @@ func build_dialogue_ui(root: Control) -> void:
 		if shop_id != "":
 			open_shop(shop_id))
 	head.add_child(dlg_shop_btn)
+	dlg_rumor_btn = Button.new()
+	dlg_rumor_btn.text = "打听消息"
+	dlg_rumor_btn.custom_minimum_size = Vector2(110, 40)
+	dlg_rumor_btn.add_theme_font_override("font", font)
+	dlg_rumor_btn.add_theme_font_size_override("font_size", 17)
+	dlg_rumor_btn.focus_mode = Control.FOCUS_NONE
+	dlg_rumor_btn.pressed.connect(func() -> void: rumor_talk_pressed())
+	head.add_child(dlg_rumor_btn)
 	var leave_b := Button.new()
 	leave_b.text = "离开"
 	leave_b.custom_minimum_size = Vector2(84, 40)
@@ -20294,11 +21041,36 @@ func close_dialogue() -> void:
 	save_dirty = true
 	play_sfx("ui", -12.0, 0.9)
 
+# P4-C2 打听消息: 在现有对话滚动区追加职业短对白, 不推进主线节点
+func rumor_talk_pressed() -> void:
+	if dlg == null or not dlg_open:
+		return
+	var trigger := str(dlg.current_trigger)
+	var who := npc_by_key(trigger)
+	var speaker := npc_display_name(who) if not who.is_empty() else "对方"
+	for line in rumor_talk_lines(trigger):
+		var lab := Label.new()
+		lab.text = "［传闻］" if dlg_mask_text else "%s：%s" % [speaker, line]
+		lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lab.custom_minimum_size = Vector2(620, 0)
+		lab.add_theme_font_override("font", font)
+		lab.add_theme_font_size_override("font_size", 18)
+		lab.add_theme_color_override("font_color", Color(0.98, 0.90, 0.70))
+		dlg_lines_box.add_child(lab)
+	play_sfx("ui", -9.0, 1.05)
+	await get_tree().process_frame
+	if dlg_scroll:
+		dlg_scroll.scroll_vertical = int(dlg_scroll.get_v_scroll_bar().max_value)
+
 func refresh_dialogue() -> void:
 	if dlg == null:
 		return
 	var node: Dictionary = dlg.current_node()
-	dlg_name.text = "对话人物" if dlg_mask_text else str(node.get("character", ""))
+	dlg_name.text = "对话人物" if dlg_mask_text else str(node.get("character", "")) \
+		+ rumor_attitude_tag(str(dlg.current_trigger)) # P4-C2 称呼态度
+	if dlg_rumor_btn:
+		dlg_rumor_btn.visible = rumor_is_spreader(str(dlg.current_trigger)) \
+			or not rumor_mem_of(str(dlg.current_trigger)).is_empty()
 	for ch in dlg_lines_box.get_children():
 		ch.queue_free()
 	# 历史可回滚: 已读段落全部在滚动区 (触屏拖动滚动), 当前节点段落高亮
