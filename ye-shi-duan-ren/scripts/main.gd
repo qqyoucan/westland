@@ -4743,7 +4743,9 @@ func _ready() -> void:
 	for a4 in args:
 		if a4.begins_with("--") and a4.ends_with("test"):
 			save_path = "user://ye_shi_save_test_" + a4.trim_prefix("--") + ".json"
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+			# clocktest 第二阶段(销毁重载场景后)保留移动中保存的存档
+			if not (clock_test and FileAccess.file_exists(CLOCK_RELOAD_MARKER)):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 	for a3 in args:
 		if a3.begins_with("--hudshot="): hud_shot = a3.trim_prefix("--hudshot=")
 		if a3.begins_with("--rpgshot="): hud_shot = "rpg_" + a3.trim_prefix("--rpgshot=")
@@ -5301,7 +5303,9 @@ const CLOCK_START_MIN := 20.5 * 60.0
 var world_day_offset := 0 # 相对开局日期的天数
 var world_minutes := CLOCK_START_MIN # 当日分钟 0..1440
 var clock_test := false
-var schedule_tick := 0.0 # 作息低频评估计时(1秒)
+var schedule_tick := 1.0 # 作息低频评估计时(1秒); init_schedules已评估, 首帧不重复
+var hud_clock_minute := -1 # HUD时钟上次显示的分钟键(按需刷新)
+const CLOCK_RELOAD_MARKER := "user://ye_shi_clock_reload.json" # clocktest销毁重载场景验收标记
 var daylight_k := 0.0 # 0=深夜原美术 1=白天
 var daylight_applied := -1.0
 var light_base_energy := {} # Omni/Spot 原始能量, 白天调暗后恢复
@@ -11103,19 +11107,59 @@ func seed_hud_demo_events() -> void:
 	refresh_event_bar()
 
 # ---- 存档 v2: 事件/店铺 + 背包/装备/货币/成长/生存 (自动读档) ----
+# P4-A修复: 作息存档保存完整出行状态(目标/位置/路线索引/停留重试计时/阶段),
+# 出行中读档继续原路线不瞬移不丢目的地; 旧档只有状态字符串时安全重派。
 func _sched_states_save() -> Dictionary:
 	var out := {}
 	for n in npcs:
 		if n.has("sched_id"):
-			out[str(n["sched_id"])] = str(n.get("sched_state", ""))
+			var rig: Rig = n["rig"]
+			var dest: Variant = n.get("sched_dest", null)
+			out[str(n["sched_id"])] = {
+				"state": str(n.get("sched_state", "")),
+				"phase": str(n.get("sched_phase", "travel")),
+				"dest": [dest.x, dest.z] if dest is Vector3 else null,
+				"pos": [rig.position.x, rig.position.z],
+				"rot": rig.rotation.y, "visible": rig.visible,
+				"route_i": int(n.get("sched_route_i", 0)),
+				"wait_t": float(n.get("wait_t", 0.0)),
+				"retry_t": float(n.get("sched_retry_t", 0.0))}
 	return out
 
-func _sched_states_load(data: Variant) -> void:
+# 返回 true=新档含完整出行状态(读档保留原路线, 不 snap 瞬移)
+func _sched_states_load(data: Variant) -> bool:
 	if not (data is Dictionary):
-		return
+		return false
+	var detailed := false
 	for n in npcs:
-		if n.has("sched_id") and (data as Dictionary).has(str(n["sched_id"])):
-			n["sched_state"] = str(data[str(n["sched_id"])])
+		if not n.has("sched_id") or not (data as Dictionary).has(str(n["sched_id"])):
+			continue
+		var v: Variant = data[str(n["sched_id"])]
+		if v is Dictionary:
+			detailed = true
+			var rig: Rig = n["rig"]
+			n["sched_state"] = str(v.get("state", ""))
+			n["sched_phase"] = str(v.get("phase", "travel"))
+			var dest: Variant = v.get("dest", null)
+			if dest is Array and (dest as Array).size() >= 2:
+				n["sched_dest"] = Vector3(float(dest[0]), 0, float(dest[1]))
+			else:
+				n.erase("sched_dest")
+			var pos: Variant = v.get("pos", null)
+			if pos is Array and (pos as Array).size() >= 2:
+				rig.position = Vector3(float(pos[0]), rig.position.y, float(pos[1]))
+			rig.rotation.y = float(v.get("rot", rig.rotation.y))
+			rig.visible = bool(v.get("visible", true))
+			n["sched_route_i"] = int(v.get("route_i", n.get("sched_route_i", 0)))
+			n["wait_t"] = float(v.get("wait_t", 0.0))
+			n["sched_retry_t"] = float(v.get("retry_t", 0.0))
+			n["vel"] = Vector3.ZERO
+			n["path"] = []
+		else: # 旧档: 只有状态字符串, 无目标/位置 -> 清空目标待安全重派
+			n["sched_state"] = str(v)
+			n.erase("sched_dest")
+			n["path"] = []
+	return detailed
 
 func save_game() -> void:
 	var hp3: Vector3 = (hero_e["rig"] as Rig).position if not hero_e.is_empty() else Vector3(6.8, 0, -2.6)
@@ -11222,10 +11266,14 @@ func load_save() -> void:
 	# P4-A 世界时钟/作息恢复 (测试档同样往返, clocktest 验证)
 	world_day_offset = int(parsed.get("world_day_offset", 0))
 	world_minutes = clampf(float(parsed.get("world_minutes", CLOCK_START_MIN)), 0.0, 1439.99)
-	_sched_states_load(parsed.get("sched_states", {}))
+	var sched_detailed := _sched_states_load(parsed.get("sched_states", {}))
 	apply_daylight()
 	if not schedule_frozen():
-		snap_schedules() # 作息状态与读档时刻一致
+		if sched_detailed:
+			_sched_align_loaded() # 完整出行状态: 保留位置/目标继续原路线, 不瞬移
+		else:
+			snap_schedules() # 旧档/无作息档: 与读档时刻一致
+			evaluate_schedules() # 旧档 go_* 缺目标在此安全重派, 禁空目标寻路
 	# 测试/截图运行不读 RPG 进度, 保证回归确定性 (bagtest 内手动往返验证)
 	if is_test_run() or int(parsed.get("version", 1)) < 2:
 		return
@@ -11496,6 +11544,78 @@ func clock_audit() -> void:
 	await get_tree().process_frame
 	var fails: Array = []
 	var log: Array = []
+	# 第二阶段: 场景已销毁重载, _ready 已 load_save 恢复移动中作息
+	if FileAccess.file_exists(CLOCK_RELOAD_MARKER):
+		var mf := FileAccess.open(CLOCK_RELOAD_MARKER, FileAccess.READ)
+		var exp: Dictionary = JSON.parse_string(mf.get_as_text())
+		mf.close()
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CLOCK_RELOAD_MARKER))
+		fails = exp.get("fails", [])
+		log = exp.get("log", [])
+		for sid in exp["npcs"].keys():
+			var e: Dictionary = exp["npcs"][sid]
+			var n: Dictionary = {}
+			for cand in npcs:
+				if str(cand.get("sched_id", "")) == str(sid):
+					n = cand
+			if n.is_empty():
+				fails.append("reload_missing_" + str(sid))
+				continue
+			var rig: Rig = n["rig"]
+			var saved_pos := Vector3(float(e["pos"][0]), 0, float(e["pos"][1]))
+			var saved_dest := Vector3(float(e["dest"][0]), 0, float(e["dest"][1]))
+			var pos_d := Vector2(rig.position.x, rig.position.z).distance_to(
+				Vector2(saved_pos.x, saved_pos.z))
+			if pos_d > 0.20:
+				fails.append("reload_teleport_%s d=%.2f" % [sid, pos_d])
+			if not (n.get("sched_dest", null) is Vector3) \
+					or (n["sched_dest"] as Vector3).distance_to(saved_dest) > 0.01:
+				fails.append("reload_dest_%s %s" % [sid, str(n.get("sched_dest", null))])
+			if str(n.get("sched_state", "")) != str(e["state"]):
+				fails.append("reload_state_%s %s" % [sid, str(n.get("sched_state", ""))])
+			if str(n.get("sched_phase", "")) != str(e["phase"]):
+				fails.append("reload_phase_" + str(sid))
+			if int(n.get("sched_route_i", -1)) != int(e["route_i"]):
+				fails.append("reload_route_i_%s %d!=%d" % [sid,
+					int(n.get("sched_route_i", -1)), int(e["route_i"])])
+			# 继续原路线: 模拟移动距离应缩短(未瞬移/未丢目的地)
+			var d0 := rig.position.distance_to(saved_dest)
+			for i in range(20):
+				update_npc(n, 0.1)
+			var d1 := (n["rig"] as Rig).position.distance_to(saved_dest)
+			if d1 >= d0 - 0.3:
+				fails.append("reload_not_continue_%s %.2f->%.2f" % [sid, d0, d1])
+			log.append("reload_%s pos_d=%.3f dest_ok route_i=%d dist %.2f->%.2f" % [
+				sid, pos_d, int(n.get("sched_route_i", -1)), d0, d1])
+		# 旧档兼容: sched_states 只有状态字符串(go_*缺目标) -> 安全重派
+		var sf := FileAccess.open(save_path, FileAccess.READ)
+		var sdata: Dictionary = JSON.parse_string(sf.get_as_text())
+		sf.close()
+		var old_states := {}
+		for k in (sdata["sched_states"] as Dictionary).keys():
+			old_states[k] = str(sdata["sched_states"][k]["state"])
+		old_states["wander0"] = "go_out"
+		old_states["repair"] = "go_post"
+		sdata["sched_states"] = old_states
+		var wf := FileAccess.open(save_path, FileAccess.WRITE)
+		wf.store_string(JSON.stringify(sdata))
+		wf.close()
+		load_save()
+		for sid2 in ["wander0", "repair"]:
+			var n2: Dictionary = {}
+			for cand in npcs:
+				if str(cand.get("sched_id", "")) == sid2:
+					n2 = cand
+			if not (n2.get("sched_dest", null) is Vector3):
+				fails.append("old_save_no_dest_" + sid2)
+			else:
+				for i in range(5):
+					update_npc(n2, 0.1) # 空目标寻路会在此报错/僵住
+		log.append("old_save_reassign_ok")
+		print("CLOCK_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+			" | ", " | ".join(log))
+		get_tree().quit()
+		return
 	# 开局 2026-12-23 20:30 夜晚, 各店营业, HUD 真实日期时间
 	refresh_hud()
 	if world_day_offset != 0 or absf(world_minutes - CLOCK_START_MIN) > 1.0:
@@ -11506,6 +11626,27 @@ func clock_audit() -> void:
 		if not shop_is_open(id):
 			fails.append("start_closed_" + id)
 	log.append("start=" + world_clock_text())
+	# P4-A修复验收1: 正常走时作息严格1Hz, 60次1/60秒后12秒停留剩约11秒
+	var w0: Dictionary = {}
+	for cand in npcs:
+		if str(cand.get("sched_id", "")) == "wander0":
+			w0 = cand
+	w0["sched_state"] = "out"
+	w0["wait_t"] = 12.0
+	schedule_tick = 1.0
+	save_dirty = false
+	for i in range(60):
+		update_clock(1.0 / 60.0)
+	if absf(float(w0["wait_t"]) - 11.0) > 0.05:
+		fails.append("sched_1hz wait_t=%.3f" % float(w0["wait_t"]))
+	if save_dirty:
+		fails.append("clock_marks_save_dirty")
+	if not hud_time.text.contains("20:31"):
+		fails.append("hud_minute_refresh=" + hud_time.text)
+	log.append("1hz wait_t=%.2f hud=%s" % [float(w0["wait_t"]), hud_time.text])
+	world_minutes -= 1.0 # 还原开局时刻(不触发跳转评估)
+	apply_daylight()
+	refresh_hud()
 	# 阅读对话暂停世界时钟
 	open_dialogue("npc:doctor")
 	var t0 := world_minutes
@@ -11667,9 +11808,48 @@ func clock_audit() -> void:
 	if str(_keeper("noodle").get("sched_state", "")) != saved_state:
 		fails.append("save_sched_state %s!=%s" % [str(_keeper("noodle").get("sched_state", "")), saved_state])
 	log.append("save_roundtrip=" + world_clock_text() + " noodle=" + saved_state)
-	print("CLOCK_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
-		" | ", " | ".join(log))
-	get_tree().quit()
+	# P4-A修复验收2: 实际移动中保存 -> 销毁整个场景重载 -> 继续原路线
+	# 当前 13:45 白天: wander0 出行去目的地点, repair 回岗途中
+	var mv: Dictionary = {}
+	for cand in npcs:
+		if str(cand.get("sched_id", "")) == "wander0":
+			mv = cand
+	(mv["rig"] as Rig).position = mv["sched_rest"]
+	(mv["rig"] as Rig).visible = true
+	mv["sched_route_i"] = 0
+	_next_purpose(mv) # dest=route[0], route_i=1, state=go_out
+	var mv_start: Vector3 = (mv["rig"] as Rig).position
+	for i in range(30):
+		update_npc(mv, 0.1)
+	var rk := _keeper("repair")
+	(rk["rig"] as Rig).position = rk["sched_rest"]
+	(rk["rig"] as Rig).visible = true
+	rk["sched_state"] = "go_post"
+	rk["sched_phase"] = "travel"
+	rk["sched_dest"] = rk["sched_exit"]
+	rk["path"] = []
+	for i in range(20):
+		update_npc(rk, 0.1)
+	if (mv["rig"] as Rig).position.distance_to(mv_start) < 0.5:
+		fails.append("reload_setup_not_moving")
+	if str(mv.get("sched_state", "")) != "go_out" or str(rk.get("sched_state", "")) != "go_post":
+		fails.append("reload_setup_state %s/%s" % [mv.get("sched_state", ""), rk.get("sched_state", "")])
+	save_game()
+	var exp_npcs := {}
+	for n in [mv, rk]:
+		var rig2: Rig = n["rig"]
+		var dest2: Vector3 = n["sched_dest"]
+		exp_npcs[str(n["sched_id"])] = {"state": str(n["sched_state"]),
+			"phase": str(n["sched_phase"]), "dest": [dest2.x, dest2.z],
+			"pos": [rig2.position.x, rig2.position.z],
+			"route_i": int(n.get("sched_route_i", 0))}
+	log.append("reload_setup wander0_pos=%s dest=%s repair_pos=%s" % [
+		str(exp_npcs["wander0"]["pos"]), str(exp_npcs["wander0"]["dest"]),
+		str(exp_npcs["repair"]["pos"])])
+	var mf2 := FileAccess.open(CLOCK_RELOAD_MARKER, FileAccess.WRITE)
+	mf2.store_string(JSON.stringify({"fails": fails, "log": log, "npcs": exp_npcs}))
+	mf2.close()
+	get_tree().reload_current_scene() # 销毁整个场景并重新加载, 第二阶段验收
 
 ## P2-3 验收: 合并/过滤/筛选/存档读写 (同步审计)
 func event_audit() -> void:
@@ -14468,6 +14648,7 @@ func refresh_hud() -> void:
 		hud_stamina.color = Color(0.95, 0.55, 0.40) if fatigue < 25.0 else Color(0.45, 0.80, 0.95)
 		hud_stamina_num.text = "%d" % int(fatigue)
 	hud_time.text = world_clock_text() # P4-A 真实日期时间
+	hud_clock_minute = world_day_offset * 1440 + int(world_minutes)
 	var abn: Array = []
 	if hero_e["bleed"]: abn.append("出血致命")
 	if hunger < 25.0: abn.append("饥饿")
@@ -15157,8 +15338,7 @@ func shop_closed_msg(id: String) -> String:
 	return "「%s」已关门（%s），%s" % [SHOP_NAMES.get(id, id),
 		shop_hours_text(id), shop_next_open_text(id)]
 
-# 推进世界时间 (旅馆休息/测试加速): 跨午夜日期+1, 作息立即重评估
-func advance_world_minutes(minutes: float) -> void:
+func _advance_world_raw(minutes: float) -> void:
 	world_minutes += minutes
 	while world_minutes >= 1440.0:
 		world_minutes -= 1440.0
@@ -15167,6 +15347,11 @@ func advance_world_minutes(minutes: float) -> void:
 		world_minutes += 1440.0
 		world_day_offset -= 1
 	apply_daylight()
+
+# 整段休息/跨时跳转 (旅馆休息/小睡/测试加速): 作息立即重评估
+func advance_world_minutes(minutes: float) -> void:
+	_advance_world_raw(minutes)
+	schedule_tick = 1.0 # 跳转已评估, 正常走时下一次评估在1秒后
 	evaluate_schedules()
 	refresh_hud()
 	save_dirty = true
@@ -15179,13 +15364,20 @@ func advance_to_next_morning() -> float: # 旅馆睡一晚 -> 次日07:00
 	advance_world_minutes(delta_min)
 	return delta_min / 60.0
 
+# 正常走时: 只推进时钟数值; 作息严格1Hz评估(停留/重试计时按秒扣),
+# HUD时间仅分钟变化时刷新, 不每帧标记存档(定时自动存档负责落盘)。
 func update_clock(delta: float) -> void:
 	if schedule_frozen() or dlg_open:
 		return # 阅读对话暂停世界时钟 (战斗/音效/尸体计时不受影响)
-	advance_world_minutes(delta) # 1现实秒=1游戏分钟
+	_advance_world_raw(delta) # 1现实秒=1游戏分钟
+	var minute_key := world_day_offset * 1440 + int(world_minutes)
+	if minute_key != hud_clock_minute:
+		hud_clock_minute = minute_key
+		if hud_time:
+			hud_time.text = world_clock_text()
 	schedule_tick -= delta
-	if schedule_tick <= 0.0:
-		schedule_tick = 1.0 # 作息低频评估 1Hz, 移动本身逐帧
+	while schedule_tick <= 0.000001:
+		schedule_tick += 1.0
 		evaluate_schedules()
 
 # 日夜系数: 06:30-08:30 渐亮, 17:30-19:30 渐暗, 白天克制不洗白
@@ -15339,6 +15531,10 @@ func evaluate_schedules() -> void:
 				continue
 			state = "" # 重新派单
 		var rig: Rig = n["rig"]
+		if state in ["go_post", "go_rest", "go_out"] \
+				and not (n.get("sched_dest", null) is Vector3):
+			state = "" # 缺目标(旧档): 安全重派, 禁空目标寻路
+			n["sched_state"] = ""
 		if want == "post" and state not in ["post", "go_post"]:
 			rig.visible = true
 			n["sched_dest"] = n["sched_exit"] if n.has("sched_exit") \
@@ -15354,7 +15550,7 @@ func evaluate_schedules() -> void:
 			n["sched_state"] = "go_rest"
 			n["path"] = []
 		elif want == "out":
-			if state in ["rest", "go_rest"]:
+			if state in ["rest", "go_rest", ""]:
 				rig.visible = true # 从家出来
 				_next_purpose(n)
 			elif state == "out":
@@ -15395,10 +15591,12 @@ func snap_schedules() -> void:
 			rig.rotation.y = float(n.get("sched_post_rot", rig.rotation.y))
 			rig.visible = true
 			n["sched_state"] = "post"
+			n["sched_dest"] = n["sched_post"]
 		elif want == "rest":
 			rig.position = n["sched_rest"]
 			rig.visible = not bool(n.get("sched_hide_rest", false))
 			n["sched_state"] = "rest"
+			n["sched_dest"] = n["sched_rest"]
 		elif want == "out":
 			rig.visible = true
 			if str(n.get("sched_state", "")) in ["rest", "go_rest", ""]:
@@ -15407,6 +15605,28 @@ func snap_schedules() -> void:
 		n["sched_phase"] = "travel"
 		n["vel"] = Vector3.ZERO
 		n["path"] = []
+
+# 读档(完整出行状态)对齐: 保留保存的位置/目标/阶段继续原路线;
+# 仅当状态与当前时段矛盾或目标缺失时才重派, 绝不 snap 瞬移。
+func _sched_align_loaded() -> void:
+	for n in npcs:
+		if not n.has("sched_id"):
+			continue
+		var want := _sched_desired(n)
+		var state := str(n.get("sched_state", ""))
+		var has_dest: bool = n.get("sched_dest", null) is Vector3
+		var consistent := false
+		match want:
+			"post": consistent = state in ["post", "go_post", "wait_retry"]
+			"rest": consistent = state in ["rest", "go_rest", "wait_retry"]
+			"out": consistent = state in ["out", "go_out", "wait_retry"]
+		if consistent and (state not in ["go_post", "go_rest", "go_out"] or has_dest):
+			continue # 继续原路线/原状态
+		# 矛盾或缺目标: 清状态交 evaluate 按当前时段重派(位置保留, 沿路走)
+		n["sched_state"] = ""
+		n.erase("sched_dest")
+		n["path"] = []
+	evaluate_schedules()
 
 # P4-A NPC 沿道路移动核心 (闲逛/作息共用同一寻路+看门狗+分离):
 # 返回 0=移动中 1=到达 2=目标不可达已放弃(调用方决定换目标/重试)
@@ -15490,7 +15710,8 @@ func update_npc(n: Dictionary, delta: float) -> void:
 	var rig: Rig = n["rig"]
 	var moving := false
 	# P4-A 作息移动: 去岗位/休息点/目的地点, 沿实际道路寻路
-	if not schedule_frozen() and str(n.get("sched_state", "")) in ["go_post", "go_rest", "go_out"]:
+	if not schedule_frozen() and str(n.get("sched_state", "")) in ["go_post", "go_rest", "go_out"] \
+			and n.get("sched_dest", null) is Vector3:
 		var dest: Vector3 = n["sched_dest"]
 		# 店员进出柜台: 先直行到摊前出口点(不走碰撞), 再上路; 回岗反之
 		var phase := str(n.get("sched_phase", "travel"))

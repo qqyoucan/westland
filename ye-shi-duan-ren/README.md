@@ -657,3 +657,10 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
 - 未验：真机帧率/触屏/出声；仍为 26 招子集。
 
 - 同步：Hao 验收通过托管；仓库文本 main.gd/README 本次同步，图片47PNG+字体+音频12OGG此前已在仓库核对无缺失，本轮无新二进制。
+
+## P4-A 两处修复（2026-12-23，未托管，等 Hao 验收）
+
+- 作息评估频率：正常走时 `update_clock()` 只推进时钟数值，作息严格 1Hz 评估（此前每帧经 `advance_world_minutes()` 约 60Hz 评估，路人停留计时被加速耗尽）；整段休息/小睡/跨时跳转仍立即重评估。HUD 时间仅分钟变化时刷新，正常走时不每帧标记存档（定时自动存档落盘）。
+- 作息存档完整出行状态：`sched_states` 保存状态/阶段/目标/位置/朝向/可见/路线索引/停留与重试计时，出行中读档保留位置与目标继续原路线，不 snap 瞬移；旧档只有状态字符串时缺目标安全重派，禁止空目标寻路。
+- 验收：`--clocktest` PASS，含 60 次 1/60 秒正常更新后 12 秒停留剩 11.00 秒、移动中保存后销毁整个场景重载（wander0/repair 位置偏差 0.002m、目标/路线索引一致、继续移动距离缩短）、旧档字符串重派；完整 24h/开关店/跨午夜/旅馆；既有回归 26 项全 PASS（font/bag/menu/hud/event/survival/dialogue/quest/trade/growth/loot/battle/amb/p34a/p34b/p34c/retry/npc/mus/death/retarget/exit/switch/weapon/v08/map，v08 步态漂移首轮并行负载偶发 FAIL、单独复跑 PASS），字体检查 missing=0。
+- 包：`export/hosting-p4a-fix/`，PCK 22,286,092 字节 SHA256 09baae3f…，分片 base64 每片长度均为 4 的倍数且带数组初始化包装，Node 模拟 loader 逐片 atob 解码逐字节一致，本地 HTTP 200。未托管、未推仓库。
