@@ -785,3 +785,33 @@ PCK 16405516 563aed867ce0bc2593637f43adbfd0aaf3cbbd6fb5233ab22f63f7d6ea433474 �
   模拟 loader 逐片 atob 逐字节一致，本地 HTTP 200。未托管、
   未推仓库。真机帧率/触屏/出声未测；仍 26 招子集非 48 全量。
   传闻传播/阵营声望/监狱/招募未做，后续再接。
+
+## P4-C1-FIX 三项定点修复（2026-12-23，未托管，仓库只推文本）
+
+- 双边敌意独立：先攻击帮派再攻击守卫 side=both 时，不再清除先
+  被打阵营的敌视；只有从未被玩家攻击过的受助阵营才解除敌视。
+  两边各自按 26m/6 秒正常脱战；任一单位仍敌视时不清介入立场，
+  新冲突开始时若敌视未消也不清立场。验收：先打帮派关系守卫
+  +1/帮派-2，再打守卫 side=both、关系 -1/-1、4 名活动单位全
+  部敌视玩家，交战推进 3 秒后仍全部敌视。
+- 介入记号跨存档：hero_hit_marked（及脱战计时）写入冲突存档并
+  恢复，旧档缺字段默认未标记；记号保留到本场冲突结束/下一场开
+  始清除，脱战再打同一人不重复结算。验收：命中帮派 +1/-2 保存
+  →销毁场景重载→记号恢复、关系仍 +1/-2、side=guard，再打同一
+  人关系仍 +1/-2（不刷成 +2/-4）。
+- 替补两条路径分别确定性验收（原单路径随机倒地状态曾致
+  replacement_not_arrived gen=1 state=dead）：昏迷路径无过量击
+  倒→苏醒撤退离场（gone），12 游戏小时前一分钟仍 gen=1，到时
+  替补从西街口进场 entry_d=0.4；死亡路径过量击倒，玩家实际距
+  尸体 51.5m（>30m），尸体保留 289 秒未清理、满 300 秒才清理，
+  清理后仍等满 12 游戏小时（11:59 仍 gen=1），到时替补西街口
+  进场 entry_d=0.0。未提前清尸、未强制生成替补。活动单位恒 ≤4。
+- `--conflicttest` PASS 两遍（npc_only/intervene/both_sides/
+  leave_return/casualty/marker_saved/reload_marker/coma_replace/
+  death_replace）；全套回归 28 项 PASS（font/bag/menu/hud/event/
+  survival/dialogue/quest/trade/growth/loot/battle/amb/p34a/
+  p34b/p34c/retry/npc/mus/death/retarget/exit/switch/weapon/
+  v08/map/clock/crime/conflict），font_check missing=0。
+- 包 `export/hosting-p4c1-fix/`（见 HOSTING.md）。未托管；仓库只
+  推文本 main.gd+README，地图/剧情/美术未改。真机帧率/触屏/出
+  声未测；仍 26 招子集非 48 全量。
