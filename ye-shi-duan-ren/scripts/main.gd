@@ -12,6 +12,8 @@ const LowPoly := preload("res://scripts/lowpoly_actor.gd")
 var font: FontFile
 var neon_font: FontVariation # v0.6 招牌专用加粗字 (embolden, 笔画圆润像灯管)
 var neon_flickers: Array = [] # [{labels:[{l,base}], mats:[mat], seed}] 偶发闪烁招牌
+var neon_signs: Array = [] # P4-A 全部霓虹招牌 {text,labels,mats,flicker,seed} 关门/白天调暗
+var sky_mat_ref: ProceduralSkyMaterial # P4-A 日夜天空渐变
 var rng := RandomNumberGenerator.new()
 var cam: Camera3D
 # 渲染档 (对齐《旷野余烬》手机口径): 0=极速(关辉光/缩放0.70/光晕贴片加强)
@@ -399,6 +401,8 @@ func neon_sign(parent: Node, text: String, pos: Vector3, h: float, c: Color,
 		tube(g, Vector3(px, -bh * 0.5 - 0.02, -0.03), Vector3(px, -bh * 0.5 - 0.52, -0.34), 0.018, post_m)
 	# 灯管字 (字高不被底板比例压缩; 背后光晕贴片已取消, 无白色晕染)
 	var labels := neon_label(g, text, Vector3(0, 0, 0.055), h, c)
+	neon_signs.append({"text": text, "labels": labels, "mats": [fm],
+		"flicker": flicker, "seed": float(absi(text.hash()) % 1000) / 100.0})
 	if flicker:
 		neon_flickers.append({"labels": labels, "mats": [fm], "seed": rng.randf() * 10.0})
 	return g
@@ -406,13 +410,19 @@ func neon_sign(parent: Node, text: String, pos: Vector3, h: float, c: Color,
 ## 偶发闪烁: 大部分时间稳定, 短暂掉压抖动 (老霓虹灯管)
 func update_neon_flicker() -> void:
 	var t := Time.get_ticks_msec() / 1000.0
-	for f in neon_flickers:
-		var cyc := fmod(t * 0.31 + float(f["seed"]), 1.0)
-		var k := 1.0
-		if cyc > 0.945:
-			k = 0.30 + 0.70 * absf(sin(t * 67.0 + float(f["seed"])))
-		elif cyc > 0.925:
-			k = 0.55
+	# P4-A: 全部招牌统一调光 = 闪烁 x 白天压暗 x 关门熄灯(0.16)
+	var day_dim := 1.0 - 0.52 * daylight_k
+	for f in neon_signs:
+		var k := day_dim
+		var shop_id := str(SIGN_SHOP.get(str(f["text"]).replace("\n", ""), ""))
+		if shop_id != "" and not shop_is_open(shop_id):
+			k *= 0.16 # 关门招牌熄灭(留微光可辨认)
+		if bool(f.get("flicker", false)):
+			var cyc := fmod(t * 0.31 + float(f["seed"]), 1.0)
+			if cyc > 0.945:
+				k *= 0.30 + 0.70 * absf(sin(t * 67.0 + float(f["seed"])))
+			elif cyc > 0.925:
+				k *= 0.55
 		for e in f["labels"]:
 			var l: Label3D = e["l"]
 			var b: Color = e["base"]
@@ -800,6 +810,7 @@ func build_environment() -> void:
 	sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.02)
 	sky_mat.ground_horizon_color = Color(0.09, 0.07, 0.05)
 	sky.sky_material = sky_mat
+	sky_mat_ref = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -1190,6 +1201,8 @@ func neon_vertical(pos: Vector3, rot_y: float, text: String, c: Color,
 		for i in range(text.length()):
 			vt += text[i] + ("\n" if i < text.length() - 1 else "")
 		labels = neon_label(n, vt, Vector3(0, 0, 0.06), 0.76, c)
+	neon_signs.append({"text": text, "labels": labels, "mats": [fm],
+		"flicker": flicker, "seed": float(absi(text.hash()) % 1000) / 100.0})
 	if flicker:
 		neon_flickers.append({"labels": labels, "mats": [fm], "seed": rng.randf() * 10.0})
 	omni(n, Vector3(0, 0, 0.55), c, 0.95, 4.8)
@@ -3476,7 +3489,7 @@ func update_light_culling() -> void:
 		if cm.visible:
 			var d := cm.global_position.distance_to(hp)
 			(cones[i]["mat"] as ShaderMaterial).set_shader_parameter("intensity",
-				clampf(1.15 - d / 26.0, 0.35, 1.0))
+				clampf(1.15 - d / 26.0, 0.35, 1.0) * lerpf(1.0, 0.12, daylight_k))
 
 # ---------- v0.7 店铺交互菜单 ----------
 var pending_interact := ""
@@ -3864,6 +3877,19 @@ func build_shop_rows(id: String) -> Array:
 func open_shop(id: String) -> void:
 	shop_open_id = id
 	pending_interact = ""
+	if id != "metro" and not shop_is_open(id):
+		# P4-A 关门不能交易: 显示营业时间与下次营业, 无交易行
+		shop_title.text = SHOP_NAMES.get(id, id)
+		shop_body.text = "%s\n%s · %s\n欧元 €%d" % [shop_closed_msg(id),
+			shop_hours_text(id), world_clock_text(), money]
+		shop_rows = []
+		for ch in shop_list_box.get_children():
+			ch.queue_free()
+		shop_btns = []
+		shop_menu.visible = true
+		mark_shop_discovered(id, false)
+		log_msg(shop_closed_msg(id))
+		return
 	var names := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆", "bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口", "clinic": "夜诊所", "grocery": "杂货摊"}
 	var descs := {
 		"weapon": "墙上挂满改装冷兵器。买武器进背包，装备菜单换装。",
@@ -3930,6 +3956,10 @@ func close_shop() -> void:
 func shop_action(idx: int) -> void:
 	if shop_open_id == "" or idx >= shop_rows.size():
 		return
+	if shop_open_id != "metro" and not shop_is_open(shop_open_id):
+		log_msg(shop_closed_msg(shop_open_id)) # 营业中跨关门时刻: 拒绝交易
+		open_shop(shop_open_id)
+		return
 	var row: Dictionary = shop_rows[idx]
 	var cost := int(row["cost"])
 	if bool(row["disabled"]):
@@ -3992,13 +4022,20 @@ func shop_action(idx: int) -> void:
 					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + float(hero_e["maxhp"]) * 0.5)
 					fatigue = 100.0
 					heal_wounds(20.0)
-					log_msg("睡了一晚，疲劳恢复（出血/重伤需去夜诊所）")
+					if not schedule_frozen():
+						var slept_h := advance_to_next_morning() # P4-A 睡到次日07:00
+						snap_schedules()
+						log_msg("睡了一晚（约%.0f小时），%s，疲劳恢复（出血/重伤需去夜诊所）" % [slept_h, world_clock_text()])
+					else:
+						log_msg("睡了一晚，疲劳恢复（出血/重伤需去夜诊所）")
 					spawn_float(hero_e, "休息回满", Color(0.65, 1.0, 0.9))
 				"nap":
 					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 40.0)
 					fatigue = clampf(fatigue + 35.0, 0.0, 100.0)
 					heal_wounds(10.0)
-					log_msg("小睡片刻")
+					if not schedule_frozen():
+						advance_world_minutes(120.0) # P4-A 小睡推进2小时
+					log_msg("小睡片刻（%s）" % world_clock_text())
 				"drink":
 					hero_e["hp"] = minf(float(hero_e["maxhp"]), float(hero_e["hp"]) + 60.0)
 					log_msg("一杯下肚，伤口都不疼了")
@@ -4446,6 +4483,7 @@ func spawn_stall_keepers() -> void:
 	]
 	var keeper_triggers := ["npc:bbq", "npc:repair", "npc:hong",
 		"npc:supply", "npc:liquor", ""]
+	var keeper_ids := ["bbq", "repair", "noodle", "supply", "liquor", "egg"]
 	for ki in range(keepers.size()):
 		var k: Array = keepers[ki]
 		spawn_npc(k[0], k[1], {
@@ -4454,13 +4492,15 @@ func spawn_stall_keepers() -> void:
 			"skin": Color("#d0a07c"), "hair": Color("#221a14"),
 			"style": "vendor", "apron": true}, "vendor")
 		npcs[-1]["keeper"] = k[2]
+		npcs[-1]["keeper_id"] = keeper_ids[ki] # P4-A 作息岗位
 		if keeper_triggers[ki] != "":
 			npcs[-1]["dlg_trigger"] = keeper_triggers[ki]
 	# 串燒微量青烟(不定时: _process里周期开关) + 麵館白蒸汽(持续)
 	smoke_bbq = _smoke(Vector3(-6.45, 1.18, -4.42), Color(0.52, 0.78, 0.75), 16, 0.24)
-	_smoke(Vector3(1.30, 1.16, -4.88), Color(0.92, 0.95, 0.98), 24, 0.30)
-	_smoke(Vector3(1.66, 1.12, -4.95), Color(0.90, 0.93, 0.96), 14, 0.22)
-	_smoke(Vector3(10.55, 1.08, 3.9), Color(0.94, 0.92, 0.88), 6, 0.10, 0.42) # 蛋烘糕铜锅热汽
+	smoke_nodes["bbq"] = [smoke_bbq]
+	smoke_nodes["noodle"] = [_smoke(Vector3(1.30, 1.16, -4.88), Color(0.92, 0.95, 0.98), 24, 0.30),
+		_smoke(Vector3(1.66, 1.12, -4.95), Color(0.90, 0.93, 0.96), 14, 0.22)]
+	smoke_nodes["egg"] = [_smoke(Vector3(10.55, 1.08, 3.9), Color(0.94, 0.92, 0.88), 6, 0.10, 0.42)] # 蛋烘糕铜锅热汽
 
 func spawn_npc(pos: Vector3, rot_y: float, cfg: Dictionary, kind: String) -> void:
 	var p := stand_pose()
@@ -4695,6 +4735,7 @@ func _ready() -> void:
 	npc_test = "--npctest" in args
 	mus_test = "--mustest" in args
 	mus_demo = "--musdemo" in args
+	clock_test = "--clocktest" in args
 	# 各回归测试独立干净存档: 每测试专属文件且启动先删, 互不污染/不碰正式档
 	if amb_demo or mus_demo: # 录像用独立干净存档, 不读正式档
 		save_path = "user://ye_shi_save_test_ambdemo.json"
@@ -4777,6 +4818,7 @@ func _ready() -> void:
 	omni(self, Vector3(-9.0, 2.3, 2.0), Color(1.0, 0.36, 0.55), 1.05, 7.0)
 	omni(self, Vector3(8.4, 2.2, 0.0), Color(0.40, 0.92, 0.86), 0.85, 6.5)
 	build_actors()
+	init_schedules() # P4-A 作息表 (时钟冻结时不派单, 行为同旧版)
 	init_new_game() # P2-4 开局: 廉价直刀+基础装备+绷带x2, 欧元60
 	dlg = DialogueManager.new(self) # P3-2 加载269节点, 接诊所/集市/商铺/旅館/酒吧
 	load_save() # 存档v2: 事件/店铺 + 背包/装备/货币/成长 (测试运行不读RPG进度)
@@ -4981,6 +5023,23 @@ func _ready() -> void:
 			"npc_crate": # 截图NPC复查: 诊所门口青袖NPC+箱堆近景
 				cam_target = Vector3(4.6, 0.6, -3.6)
 				cam_ortho = 6.5
+			"clock_day": # P4-A 白天对比 (12:00, 部分摊位未开)
+				world_minutes = 12.0 * 60.0
+				apply_daylight()
+				snap_schedules()
+				cam_target = Vector3(-2, 0.6, -2)
+				cam_ortho = 13.0
+			"clock_night": # P4-A 夜晚对比 (23:00 夜市营业)
+				world_minutes = 23.0 * 60.0
+				apply_daylight()
+				snap_schedules()
+				cam_target = Vector3(-2, 0.6, -2)
+				cam_ortho = 13.0
+			"clock_closed": # P4-A 关门面板 (04:30 武器店关门)
+				world_minutes = 4.5 * 60.0
+				apply_daylight()
+				snap_schedules()
+				open_shop("weapon")
 			"settings": open_menu("settings")
 			"bag": open_menu("bag")
 			"log": open_menu("log")
@@ -5180,6 +5239,8 @@ func _ready() -> void:
 		await npc_audit()
 	if mus_test:
 		await mus_audit()
+	if clock_test:
+		await clock_audit()
 	if shot_mode != "":
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -5233,6 +5294,33 @@ var gait_audit := {"sum": 0.0, "n": 0, "max": 0.0} # 支撑脚世界漂移速度
 var cam_target := Vector3(2.0, 0.6, -2.0)
 var cam_ortho := 9.2
 var game_t := 0.0
+# P4-A 世界时钟: 独立于战斗/音效/尸体计时(game_t); 现实24分钟=游戏1天
+# (1游戏小时=60现实秒, 1游戏分钟=1现实秒)。开局 2026-12-23 20:30 夜晚,
+# 与夜市氛围一致且各店营业中。阅读对话暂停, 旅馆休息推进。
+const CLOCK_START_MIN := 20.5 * 60.0
+var world_day_offset := 0 # 相对开局日期的天数
+var world_minutes := CLOCK_START_MIN # 当日分钟 0..1440
+var clock_test := false
+var schedule_tick := 0.0 # 作息低频评估计时(1秒)
+var daylight_k := 0.0 # 0=深夜原美术 1=白天
+var daylight_applied := -1.0
+var light_base_energy := {} # Omni/Spot 原始能量, 白天调暗后恢复
+var smoke_nodes := {} # 摊位烟汽 {bbq/noodle/egg: [particles]} 关门停
+const SHOP_HOURS := { # [开, 关] 小时; 关<=开=跨午夜; [0,24]=24小时
+	"clinic": [0.0, 24.0], "hotel": [0.0, 24.0],
+	"weapon": [10.0, 24.0], "pawn": [12.0, 4.0], "cyber": [8.0, 2.0],
+	"bar": [17.0, 3.0], "grocery": [7.0, 1.0], "drinks": [10.0, 2.0],
+	"bbq": [17.0, 3.0], "repair": [9.0, 1.0], "noodle": [11.0, 3.0],
+	"supply": [8.0, 24.0], "liquor": [16.0, 4.0], "egg": [15.0, 1.0]}
+const SHOP_NAMES := {"weapon": "武器店", "pawn": "当铺", "hotel": "旅馆",
+	"bar": "酒吧", "cyber": "义体维修", "metro": "地铁入口",
+	"clinic": "夜诊所", "grocery": "杂货摊", "drinks": "饮料摊",
+	"bbq": "串烧摊", "repair": "修理摊", "noodle": "面馆",
+	"supply": "补给摊", "liquor": "酒水摊", "egg": "蛋烘糕推车"}
+const SIGN_SHOP := {"串燒": "bbq", "修理": "repair", "麵館": "noodle",
+	"補給": "supply", "酒水": "liquor", "飲料": "drinks", "雜貨": "grocery",
+	"武器店": "weapon", "當舖": "pawn", "酒吧": "bar", "義體維修": "cyber",
+	"夜診所": "clinic", "旅館": "hotel", "幹館": "hotel"}
 var demo := false
 var demo_step := 0
 var demo_t := 0.0
@@ -11015,6 +11103,20 @@ func seed_hud_demo_events() -> void:
 	refresh_event_bar()
 
 # ---- 存档 v2: 事件/店铺 + 背包/装备/货币/成长/生存 (自动读档) ----
+func _sched_states_save() -> Dictionary:
+	var out := {}
+	for n in npcs:
+		if n.has("sched_id"):
+			out[str(n["sched_id"])] = str(n.get("sched_state", ""))
+	return out
+
+func _sched_states_load(data: Variant) -> void:
+	if not (data is Dictionary):
+		return
+	for n in npcs:
+		if n.has("sched_id") and (data as Dictionary).has(str(n["sched_id"])):
+			n["sched_state"] = str(data[str(n["sched_id"])])
+
 func save_game() -> void:
 	var hp3: Vector3 = (hero_e["rig"] as Rig).position if not hero_e.is_empty() else Vector3(6.8, 0, -2.6)
 	var foes: Array = []
@@ -11078,6 +11180,8 @@ func save_game() -> void:
 		"maxhp": float(hero_e.get("maxhp", 240.0)),
 		"bleed": bool(hero_e.get("bleed", false)),
 		"amb_volume": amb_volume, "music_volume": music_volume,
+		"world_day_offset": world_day_offset, "world_minutes": world_minutes,
+		"sched_states": _sched_states_save(),
 		"dialogue": dlg.save_state() if dlg != null else {}}
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
@@ -11115,6 +11219,13 @@ func load_save() -> void:
 		log_history.append(e.get("text", ""))
 	if dlg != null:
 		dlg.load_state(parsed.get("dialogue", {}))
+	# P4-A 世界时钟/作息恢复 (测试档同样往返, clocktest 验证)
+	world_day_offset = int(parsed.get("world_day_offset", 0))
+	world_minutes = clampf(float(parsed.get("world_minutes", CLOCK_START_MIN)), 0.0, 1439.99)
+	_sched_states_load(parsed.get("sched_states", {}))
+	apply_daylight()
+	if not schedule_frozen():
+		snap_schedules() # 作息状态与读档时刻一致
 	# 测试/截图运行不读 RPG 进度, 保证回归确定性 (bagtest 内手动往返验证)
 	if is_test_run() or int(parsed.get("version", 1)) < 2:
 		return
@@ -11164,6 +11275,7 @@ func load_save() -> void:
 		"cleaner": {"state": "active"}})
 	objectives = (parsed.get("objectives", []) as Array).duplicate(true)
 	game_t = float(parsed.get("game_t", 0.0))
+
 	cyber_heat = clampf(float(parsed.get("cyber_heat", 0.0)), 0.0, 100.0)
 	medical_debt = clampi(int(parsed.get("medical_debt", 0)), 0, 600)
 	stance = str(parsed.get("stance", stance))
@@ -11321,6 +11433,11 @@ func reset_save() -> void:
 	init_new_game()
 	medical_debt = 0
 	game_t = 0.0
+	world_day_offset = 0 # P4-A 新开局回到开局日期时间
+	world_minutes = CLOCK_START_MIN
+	apply_daylight()
+	if not schedule_frozen():
+		snap_schedules()
 	cyber_heat = 0.0
 	street_next_t = STREET_CHECK_T
 	street_heat = 0.0
@@ -11353,6 +11470,206 @@ func reset_save() -> void:
 	refresh_event_bar()
 	refresh_hud()
 	log_msg("存档已重置，新开局：廉价直刀，欧元 €60")
+
+
+## P4-A 验收: 24h时钟/开关店/跨午夜/旅馆推进/对话暂停/作息沿路/存档往返
+func _clock_sim_until(cond: Callable, max_steps := 1200) -> int:
+	var steps := 0
+	while steps < max_steps and not cond.call():
+		game_t += 0.1
+		if steps % 10 == 0:
+			evaluate_schedules() # 模拟1Hz低频评估
+		for n in npcs:
+			if n.has("sched_id") and (n["rig"] as Rig).visible:
+				update_npc(n, 0.1)
+		steps += 1
+	return steps
+
+func _keeper(id: String) -> Dictionary:
+	for n in npcs:
+		if str(n.get("keeper_id", "")) == id:
+			return n
+	return {}
+
+func clock_audit() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var fails: Array = []
+	var log: Array = []
+	# 开局 2026-12-23 20:30 夜晚, 各店营业, HUD 真实日期时间
+	refresh_hud()
+	if world_day_offset != 0 or absf(world_minutes - CLOCK_START_MIN) > 1.0:
+		fails.append("start_time %s" % world_clock_text())
+	if not hud_time.text.contains("12月23日") or not hud_time.text.contains("20:30"):
+		fails.append("hud_time=" + hud_time.text)
+	for id in ["weapon", "pawn", "cyber", "bar", "bbq", "noodle", "clinic", "hotel"]:
+		if not shop_is_open(id):
+			fails.append("start_closed_" + id)
+	log.append("start=" + world_clock_text())
+	# 阅读对话暂停世界时钟
+	open_dialogue("npc:doctor")
+	var t0 := world_minutes
+	update_clock(5.0)
+	if not dlg_open or absf(world_minutes - t0) > 0.001:
+		fails.append("dialogue_not_pause open=%s dt=%.2f" % [str(dlg_open), world_minutes - t0])
+	close_dialogue()
+	update_clock(2.0)
+	if absf(world_minutes - t0 - 2.0) > 0.01:
+		fails.append("clock_not_advance dt=%.2f" % (world_minutes - t0))
+	advance_world_minutes(-2.0)
+	# 跨午夜到 00:30: 日期+1, 武器店/补给关门, 串烧/诊所/旅馆营业
+	advance_world_minutes(240.0)
+	if world_day_offset != 1 or not world_clock_text().contains("12月24日"):
+		fails.append("midnight_date " + world_clock_text())
+	if shop_is_open("weapon") or shop_is_open("supply"):
+		fails.append("midnight_should_close")
+	if not shop_is_open("bbq") or not shop_is_open("clinic") or not shop_is_open("hotel"):
+		fails.append("midnight_should_open")
+	open_shop("weapon")
+	if not shop_rows.is_empty() or not shop_body.text.contains("下次营业"):
+		fails.append("closed_panel rows=%d body=%s" % [shop_rows.size(), shop_body.text])
+	var money0 := money
+	shop_action(0)
+	if money != money0:
+		fails.append("closed_trade_money")
+	close_shop()
+	dlg.pending_node = "" # 诊所对话已结束, 无未完成续接豁免
+	open_dialogue("npc:weapon")
+	if dlg_open:
+		fails.append("closed_dialogue_opened")
+		close_dialogue()
+	# 剧情目标豁免: 未完成目标指向人物时关门也可交谈, 不卡任务
+	add_objective("clock_exempt", "测试目标", "npc:weapon")
+	open_dialogue("npc:weapon")
+	if not dlg_open:
+		fails.append("objective_exempt_failed")
+	else:
+		close_dialogue()
+	objectives = objectives.filter(func(ob: Dictionary) -> bool:
+		return str(ob.get("id", "")) != "clock_exempt")
+	log.append("midnight=" + world_clock_text() + " weapon_next=" + shop_next_open_text("weapon"))
+	# 04:30 全摊关门: 店员沿道路去休息点, 路人回家隐藏, 烟汽停
+	advance_world_minutes(240.0)
+	var bbq := _keeper("bbq")
+	var bbq_pos0: Vector3 = (bbq["rig"] as Rig).position
+	var steps := _clock_sim_until(func() -> bool:
+		for id in ["bbq", "repair", "noodle", "supply", "liquor", "egg"]:
+			if str(_keeper(id).get("sched_state", "")) != "rest":
+				return false
+		for n in npcs:
+			if str(n.get("sched_id", "")).begins_with("wander") \
+					and str(n.get("sched_state", "")) != "rest":
+				return false
+		return true)
+	for id in ["bbq", "repair", "noodle", "supply", "liquor", "egg"]:
+		var k := _keeper(id)
+		var kp: Vector3 = (k["rig"] as Rig).position
+		if str(k.get("sched_state", "")) != "rest" or kp.distance_to(k["sched_rest"]) > 0.7:
+			fails.append("keeper_rest_%s state=%s dist=%.2f" % [id,
+				str(k.get("sched_state", "")), kp.distance_to(k["sched_rest"])])
+		if collide(kp).distance_to(kp) > 0.05:
+			fails.append("keeper_in_obstacle_" + id)
+	if (bbq["rig"] as Rig).position.distance_to(bbq_pos0) < 5.0:
+		fails.append("keeper_not_travelled")
+	var wander_hidden := 0
+	var wander_total := 0
+	for n in npcs:
+		if str(n.get("sched_id", "")).begins_with("wander"):
+			wander_total += 1
+			if not (n["rig"] as Rig).visible:
+				wander_hidden += 1
+	if wander_hidden < wander_total:
+		fails.append("wander_home hidden=%d/%d" % [wander_hidden, wander_total])
+	for p in smoke_nodes.get("bbq", []):
+		if (p as CPUParticles3D).emitting:
+			fails.append("smoke_on_closed")
+	log.append("0430 keepers_rest steps=%d wander_hidden=%d/%d" % [steps, wander_hidden, wander_total])
+	# 12:00 白天: daylight=1, 面馆/修理回岗, 串烧未开仍休息, 路人出行
+	advance_world_minutes(450.0)
+	if daylight_k < 0.99:
+		fails.append("daylight_noon=%.2f" % daylight_k)
+	steps = _clock_sim_until(func() -> bool:
+		return str(_keeper("noodle").get("sched_state", "")) == "post" \
+			and str(_keeper("repair").get("sched_state", "")) == "post")
+	var noodle := _keeper("noodle")
+	if (noodle["rig"] as Rig).position.distance_to(noodle["sched_post"]) > 0.7:
+		fails.append("noodle_not_post dist=%.2f" % (noodle["rig"] as Rig).position.distance_to(noodle["sched_post"]))
+	if str(bbq.get("sched_state", "")) != "rest":
+		fails.append("bbq_should_rest_noon state=" + str(bbq.get("sched_state", "")))
+	var wander_out_n := 0
+	for n in npcs:
+		if str(n.get("sched_id", "")).begins_with("wander") and (n["rig"] as Rig).visible:
+			wander_out_n += 1
+	if wander_out_n < 4:
+		fails.append("wander_out_noon=%d" % wander_out_n)
+	log.append("1200 daylight=%.2f noodle_post steps=%d wander_out=%d" % [daylight_k, steps, wander_out_n])
+	# 17:30 串烧开摊回岗
+	advance_world_minutes(330.0)
+	steps = _clock_sim_until(func() -> bool:
+		return str(_keeper("bbq").get("sched_state", "")) == "post")
+	if (bbq["rig"] as Rig).position.distance_to(bbq["sched_post"]) > 0.7:
+		fails.append("bbq_not_post dist=%.2f" % (bbq["rig"] as Rig).position.distance_to(bbq["sched_post"]))
+	log.append("1730 bbq_post steps=%d" % steps)
+	# 旅馆休息推进到次日07:00
+	advance_world_minutes(270.0) # 22:00
+	money = maxi(money, 100)
+	fatigue = 30.0
+	var day_before := world_day_offset
+	open_shop("hotel")
+	var rest_idx := -1
+	for i in range(shop_rows.size()):
+		if str(shop_rows[i].get("item", "")) == "rest":
+			rest_idx = i
+	if rest_idx < 0:
+		fails.append("hotel_rest_row_missing")
+	else:
+		shop_action(rest_idx)
+	close_shop()
+	if absf(world_minutes - 420.0) > 1.0 or world_day_offset != day_before + 1:
+		fails.append("hotel_advance " + world_clock_text())
+	if fatigue < 99.0:
+		fails.append("hotel_fatigue=%.0f" % fatigue)
+	log.append("hotel->" + world_clock_text())
+	# 完整24小时: 每小时采样开关店, 日期+1, 昼夜系数往返
+	var open_hours := {}
+	for id in SHOP_HOURS.keys():
+		open_hours[id] = 0
+	var day0 := world_day_offset
+	for h in range(24):
+		for id in SHOP_HOURS.keys():
+			if shop_is_open(str(id)):
+				open_hours[id] = int(open_hours[id]) + 1
+		advance_world_minutes(60.0)
+	if world_day_offset != day0 + 1:
+		fails.append("full24_date offset=%d" % world_day_offset)
+	for id in SHOP_HOURS.keys():
+		var oh := int(open_hours[id])
+		if id in ["clinic", "hotel"]:
+			if oh != 24:
+				fails.append("24h_shop_%s=%d" % [id, oh])
+		elif oh <= 0 or oh >= 24:
+			fails.append("shop_hours_%s=%d" % [id, oh])
+	if absf(daylight_k - 0.25) > 0.02: # 07:00 清晨渐亮中
+		fails.append("daylight_morning=%.2f" % daylight_k)
+	log.append("full24 open_hours=" + str(open_hours))
+	# 存档往返: 日期/时间/作息状态
+	world_day_offset = 5
+	world_minutes = 13.75 * 60.0
+	apply_daylight()
+	snap_schedules()
+	save_game()
+	var saved_state := str(_keeper("noodle").get("sched_state", ""))
+	world_day_offset = 0
+	world_minutes = CLOCK_START_MIN
+	load_save()
+	if world_day_offset != 5 or absf(world_minutes - 13.75 * 60.0) > 0.01:
+		fails.append("save_clock " + world_clock_text())
+	if str(_keeper("noodle").get("sched_state", "")) != saved_state:
+		fails.append("save_sched_state %s!=%s" % [str(_keeper("noodle").get("sched_state", "")), saved_state])
+	log.append("save_roundtrip=" + world_clock_text() + " noodle=" + saved_state)
+	print("CLOCK_TEST ", "PASS" if fails.is_empty() else "FAIL " + ",".join(fails),
+		" | ", " | ".join(log))
+	get_tree().quit()
 
 ## P2-3 验收: 合并/过滤/筛选/存档读写 (同步审计)
 func event_audit() -> void:
@@ -12024,7 +12341,7 @@ func wound_label(v: float) -> String:
 	return "危重"
 
 func is_test_run() -> bool:
-	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo \
+	return bag_test or menu_test or hud_test or map_test or event_test or survival_test or dialogue_test or quest_test or growth_test or trade_test or battle_test or amb_test or p34_test or p34b_test or p34c_test or retry_test or npc_test or mus_test or mus_demo or clock_test \
 		or v08_test or exit_test or retarget_test or switch_test \
 		or shot_mode != "" or hud_shot != "" or demo or demo3v3 or amb_demo
 
@@ -13822,10 +14139,10 @@ func build_game_hud() -> void:
 	var panel_bg := Color(0.04, 0.05, 0.07, 0.62)
 	var panel_edge := Color(0.35, 0.85, 0.85, 0.28)
 	# ---- 左上: 地区 / 时间 / 血量 / 体力 / 异常 ----
-	var lp := _panel(root, Rect2(18, 16, 296, 126))
+	var lp := _panel(root, Rect2(18, 16, 348, 126))
 	lp.add_theme_stylebox_override("panel", _hud_style(panel_bg, panel_edge))
 	_hud_label(root, "下城区 · 夜市街", Vector2(34, 24), 23, Color(0.94, 0.97, 0.98))
-	hud_time = _hud_label(root, "深夜 00:00", Vector2(214, 30), 15, muted)
+	hud_time = _hud_label(root, "12月23日 20:30 夜晚", Vector2(226, 32), 13, muted)
 	_hud_label(root, "血量", Vector2(34, 60), 15, muted)
 	var hp_bg := ColorRect.new()
 	hp_bg.color = Color(0.10, 0.12, 0.14, 0.85)
@@ -14150,9 +14467,7 @@ func refresh_hud() -> void:
 		hud_stamina.size.x = 148.0 * clampf(fatigue / 100.0, 0.0, 1.0)
 		hud_stamina.color = Color(0.95, 0.55, 0.40) if fatigue < 25.0 else Color(0.45, 0.80, 0.95)
 		hud_stamina_num.text = "%d" % int(fatigue)
-	var mm := int(game_t) / 60
-	var ss := int(game_t) % 60
-	hud_time.text = "深夜 %02d:%02d" % [mm, ss] # 无昼夜系统: 深夜+已停留时长
+	hud_time.text = world_clock_text() # P4-A 真实日期时间
 	var abn: Array = []
 	if hero_e["bleed"]: abn.append("出血致命")
 	if hunger < 25.0: abn.append("饥饿")
@@ -14774,17 +15089,454 @@ func v08_test_update(delta: float) -> void:
 				print("STATS ", stats, " auto_engage=", auto_engage_count)
 				get_tree().quit()
 
+
+# ---------- P4-A 世界时钟 / 作息 / 日夜 ----------
+# 时钟独立: 只推进日期时间/作息/日夜, 不改战斗/音效/尸体计时(game_t)。
+# 回归测试(除 clocktest)冻结时钟与作息, 保证既有剧情回归确定性;
+# 正式游玩与 clocktest 正常走时。阅读对话暂停走时。
+func schedule_frozen() -> bool:
+	return is_test_run() and not clock_test
+
+func world_hour() -> float:
+	return world_minutes / 60.0
+
+func world_date() -> Array: # [年,月,日] 开局 2026-12-23 + offset
+	var y := 2026
+	var m := 12
+	var d := 23 + world_day_offset
+	var mdays := [31, 29 if (y % 4 == 0 and y % 100 != 0) or y % 400 == 0 else 28,
+		31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	while d > mdays[m - 1]:
+		d -= mdays[m - 1]
+		m += 1
+		if m > 12:
+			m = 1
+			y += 1
+			mdays[1] = 29 if (y % 4 == 0 and y % 100 != 0) or y % 400 == 0 else 28
+	return [y, m, d]
+
+func world_clock_text() -> String:
+	var dt := world_date()
+	var hh := int(world_minutes) / 60
+	var mm := int(world_minutes) % 60
+	var phase := "深夜" if hh < 5 else ("清晨" if hh < 8 else ("白天" if hh < 17 \
+		else ("傍晚" if hh < 20 else "夜晚")))
+	return "%d月%d日 %02d:%02d %s" % [dt[1], dt[2], hh, mm, phase]
+
+func shop_is_open(id: String) -> bool:
+	if not SHOP_HOURS.has(id):
+		return true
+	var h: Array = SHOP_HOURS[id]
+	var open_h := float(h[0])
+	var close_h := float(h[1])
+	if open_h <= 0.0 and close_h >= 24.0:
+		return true
+	var now := world_hour()
+	if close_h > open_h:
+		return now >= open_h and now < close_h
+	return now >= open_h or now < close_h # 跨午夜营业
+
+func shop_hours_text(id: String) -> String:
+	if not SHOP_HOURS.has(id):
+		return "24小时营业"
+	var h: Array = SHOP_HOURS[id]
+	if float(h[0]) <= 0.0 and float(h[1]) >= 24.0:
+		return "24小时营业"
+	return "营业 %02d:%02d–%02d:%02d" % [int(h[0]), int(fmod(float(h[0]), 1.0) * 60.0),
+		int(h[1]) % 24, int(fmod(float(h[1]), 1.0) * 60.0)]
+
+func shop_next_open_text(id: String) -> String:
+	if shop_is_open(id):
+		return "营业中"
+	var open_h := float(SHOP_HOURS[id][0])
+	var when := "今日" if world_hour() < open_h else "明日"
+	return "下次营业 %s %02d:%02d" % [when, int(open_h),
+		int(fmod(open_h, 1.0) * 60.0)]
+
+func shop_closed_msg(id: String) -> String:
+	return "「%s」已关门（%s），%s" % [SHOP_NAMES.get(id, id),
+		shop_hours_text(id), shop_next_open_text(id)]
+
+# 推进世界时间 (旅馆休息/测试加速): 跨午夜日期+1, 作息立即重评估
+func advance_world_minutes(minutes: float) -> void:
+	world_minutes += minutes
+	while world_minutes >= 1440.0:
+		world_minutes -= 1440.0
+		world_day_offset += 1
+	while world_minutes < 0.0:
+		world_minutes += 1440.0
+		world_day_offset -= 1
+	apply_daylight()
+	evaluate_schedules()
+	refresh_hud()
+	save_dirty = true
+
+func advance_to_next_morning() -> float: # 旅馆睡一晚 -> 次日07:00
+	var target := 7.0 * 60.0
+	var delta_min := target - world_minutes
+	if delta_min <= 0.0:
+		delta_min += 1440.0
+	advance_world_minutes(delta_min)
+	return delta_min / 60.0
+
+func update_clock(delta: float) -> void:
+	if schedule_frozen() or dlg_open:
+		return # 阅读对话暂停世界时钟 (战斗/音效/尸体计时不受影响)
+	advance_world_minutes(delta) # 1现实秒=1游戏分钟
+	schedule_tick -= delta
+	if schedule_tick <= 0.0:
+		schedule_tick = 1.0 # 作息低频评估 1Hz, 移动本身逐帧
+		evaluate_schedules()
+
+# 日夜系数: 06:30-08:30 渐亮, 17:30-19:30 渐暗, 白天克制不洗白
+func daylight_target() -> float:
+	var h := world_hour()
+	if h < 6.5 or h >= 19.5:
+		return 0.0
+	if h < 8.5:
+		return (h - 6.5) / 2.0
+	if h < 17.5:
+		return 1.0
+	return 1.0 - (h - 17.5) / 2.0
+
+func apply_daylight() -> void:
+	daylight_k = daylight_target()
+	if absf(daylight_k - daylight_applied) < 0.004:
+		return
+	daylight_applied = daylight_k
+	var k := daylight_k
+	if render_env:
+		render_env.ambient_light_energy = lerpf(0.36, 0.70, k)
+		render_env.tonemap_exposure = lerpf(0.97, 1.01, k)
+		render_env.adjustment_brightness = lerpf(0.95, 1.00, k)
+		render_env.fog_light_color = Color(0.03, 0.045, 0.07).lerp(
+			Color(0.42, 0.50, 0.60), k)
+	if sky_mat_ref:
+		sky_mat_ref.sky_top_color = Color(0.02, 0.04, 0.09).lerp(
+			Color(0.30, 0.46, 0.66), k)
+		sky_mat_ref.sky_horizon_color = Color(0.05, 0.08, 0.13).lerp(
+			Color(0.62, 0.68, 0.72), k)
+		sky_mat_ref.ground_horizon_color = Color(0.09, 0.07, 0.05).lerp(
+			Color(0.42, 0.40, 0.36), k)
+	if moon_light:
+		moon_light.light_energy = lerpf(0.26, 0.92, k) # 夜月光->日光
+		moon_light.light_color = Color(0.70, 0.80, 0.98).lerp(
+			Color(1.0, 0.94, 0.84), k)
+	# 现有点光/路灯白天调暗 (原始能量首次记录, 夜晚完整恢复原美术)
+	_collect_lights()
+	var lamp_k := lerpf(1.0, 0.22, k)
+	for l in omni_lights + spot_lights:
+		var key := (l as Node).get_instance_id()
+		if light_base_energy.has(key):
+			(l as Light3D).light_energy = float(light_base_energy[key]) * lamp_k
+	for h in halo_mats:
+		var m: StandardMaterial3D = h["mat"]
+		var c := m.albedo_color
+		var qmult := 1.4 if quality == 0 else 1.0
+		c.a = minf(float(h["base_alpha"]) * qmult, 0.55) * lerpf(1.0, 0.35, k)
+		m.albedo_color = c
+
+func _collect_lights() -> void:
+	if omni_lights.is_empty():
+		var stack: Array = [self]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			for c in n.get_children():
+				stack.append(c)
+			if n is OmniLight3D and not (n.get_parent() is Rig):
+				omni_lights.append(n)
+			if n is SpotLight3D:
+				spot_lights.append(n)
+	for l in omni_lights + spot_lights:
+		var key := (l as Node).get_instance_id()
+		if not light_base_energy.has(key):
+			light_base_energy[key] = (l as Light3D).light_energy
+
+# 作息表初始化: 店员/摊主按营业时间在岗, 路人按出行时段目的性活动,
+# 剧情必要NPC豁免(原地待命, 防任务卡死), 诊所/旅馆24小时。
+func init_schedules() -> void:
+	var keeper_rest := {"bbq": Vector3(-15.0, 0, 11.0),
+		"repair": Vector3(15.0, 0, 11.0), "noodle": Vector3(-15.0, 0, 0.0),
+		"supply": Vector3(15.0, 0, 0.0), "liquor": Vector3(-22.5, 0, 8.5),
+		"egg": Vector3(22.5, 0, 8.5)}
+	var keeper_exit := {"bbq": Vector3(-6.3, 0, -2.6),
+		"repair": Vector3(-1.78, 0, -3.8), "noodle": Vector3(1.99, 0, -3.3),
+		"supply": Vector3(-7.0, 0, -0.04), "liquor": Vector3(-6.9, 0, 3.93),
+		"egg": Vector3(9.3, 0, 3.6)}
+	var wander_out := [[6.0, 22.0], [8.0, 23.0], [5.0, 20.0],
+		[9.0, 24.0], [7.0, 21.0], [10.0, 2.0]] # 路人出行时段(末位跨午夜)
+	var wander_home := [Vector3(-25.4, 0, -14.0), Vector3(25.4, 0, 16.0),
+		Vector3(-12.0, 0, 20.4), Vector3(12.0, 0, -22.6),
+		Vector3(-25.4, 0, 16.0), Vector3(25.4, 0, -14.0)]
+	var purpose_spots := [Vector3(0.0, 0, -4.0), Vector3(-22.5, 0, -8.5),
+		Vector3(15.0, 0, 0.0), Vector3(0.0, 0, 4.0), Vector3(22.5, 0, 8.5),
+		Vector3(-15.0, 0, 19.0), Vector3(15.0, 0, 19.0), Vector3(-15.0, 0, 0.0)]
+	var wi := 0
+	for n in npcs:
+		var rig: Rig = n["rig"]
+		if n.has("keeper_id"):
+			var kid := str(n["keeper_id"])
+			n["sched_id"] = kid
+			n["sched_shop"] = kid
+			n["sched_post"] = rig.position
+			n["sched_post_rot"] = rig.rotation.y
+			n["sched_exit"] = keeper_exit[kid]
+			n["sched_rest"] = keeper_rest[kid]
+			n["sched_state"] = "post"
+			n["sched_phase"] = "travel"
+		elif bool(n.get("wander", false)):
+			n["sched_id"] = "wander%d" % wi
+			n["sched_out"] = wander_out[wi % wander_out.size()]
+			n["sched_rest"] = wander_home[wi % wander_home.size()]
+			n["sched_hide_rest"] = true
+			n["sched_route"] = purpose_spots
+			n["sched_route_i"] = wi % purpose_spots.size()
+			n["sched_state"] = "out"
+			n["sched_phase"] = "travel"
+			wi += 1
+		elif str(n.get("dlg_trigger", "")) in ["npc:drinks", "npc:grocery",
+				"npc:ling", "npc:musician"]:
+			# 飲料/雜貨摊主按摊位营业, 酒吧人物按酒吧营业; 休息点可见可达,
+			# 未完成目标交谈豁免关门门控, 不卡任务
+			var trig := str(n["dlg_trigger"])
+			var shop_id: String = {"npc:drinks": "drinks",
+				"npc:grocery": "grocery", "npc:ling": "bar",
+				"npc:musician": "bar"}[trig]
+			n["sched_id"] = trig
+			n["sched_shop"] = shop_id
+			n["sched_post"] = rig.position
+			n["sched_post_rot"] = rig.rotation.y
+			n["sched_rest"] = Vector3(-24.0, 0, 2.5) if shop_id == "bar" \
+				else Vector3(8.0, 0, 11.0)
+			n["sched_state"] = "post"
+			n["sched_phase"] = "travel"
+		# 其余剧情NPC/店员外人物: 作息豁免原地待命 (防任务卡死)
+	apply_daylight()
+	evaluate_schedules()
+
+func _sched_desired(n: Dictionary) -> String:
+	if n.has("sched_shop"):
+		return "post" if shop_is_open(str(n["sched_shop"])) else "rest"
+	if n.has("sched_out"):
+		var w: Array = n["sched_out"]
+		var now := world_hour()
+		var out_now: bool = now >= float(w[0]) and now < float(w[1]) \
+			if float(w[1]) > float(w[0]) else now >= float(w[0]) or now < float(w[1])
+		return "out" if out_now else "rest"
+	return ""
+
+func evaluate_schedules() -> void:
+	if schedule_frozen():
+		return
+	for n in npcs:
+		if not n.has("sched_id"):
+			continue
+		var want := _sched_desired(n)
+		var state := str(n.get("sched_state", ""))
+		if state == "wait_retry":
+			n["sched_retry_t"] = float(n.get("sched_retry_t", 0.0)) - 1.0
+			if float(n["sched_retry_t"]) > 0.0:
+				continue
+			state = "" # 重新派单
+		var rig: Rig = n["rig"]
+		if want == "post" and state not in ["post", "go_post"]:
+			rig.visible = true
+			n["sched_dest"] = n["sched_exit"] if n.has("sched_exit") \
+				else n["sched_post"]
+			n["sched_phase"] = "travel"
+			n["sched_state"] = "go_post"
+			n["path"] = []
+		elif want == "rest" and state not in ["rest", "go_rest"]:
+			rig.visible = true
+			n["sched_dest"] = n["sched_rest"]
+			n["sched_phase"] = "exit" if state == "post" and n.has("sched_exit") \
+				else "travel"
+			n["sched_state"] = "go_rest"
+			n["path"] = []
+		elif want == "out":
+			if state in ["rest", "go_rest"]:
+				rig.visible = true # 从家出来
+				_next_purpose(n)
+			elif state == "out":
+				n["wait_t"] = float(n.get("wait_t", 0.0)) - 1.0
+				if float(n["wait_t"]) <= 0.0:
+					_next_purpose(n)
+	# 烟汽随营业: 关门停火
+	for kid in smoke_nodes.keys():
+		var on: bool = shop_is_open(str(kid))
+		for p in smoke_nodes[kid]:
+			(p as CPUParticles3D).emitting = on and \
+				(str(kid) != "bbq" or fmod(game_t, 7.0) < 3.6)
+	# 日志目标位置跟随NPC作息移动, 不指向空岗位
+	for ob in objectives:
+		var tp := trigger_pos(str(ob.get("trigger", "")))
+		if tp != Vector3.ZERO:
+			ob["pos"] = [tp.x, tp.z]
+
+func _next_purpose(n: Dictionary) -> void:
+	var route: Array = n["sched_route"]
+	var i := int(n.get("sched_route_i", 0)) % route.size()
+	n["sched_route_i"] = i + 1
+	n["sched_dest"] = route[i]
+	n["sched_phase"] = "travel"
+	n["sched_state"] = "go_out"
+	n["path"] = []
+
+# 读档/时间跳变后把作息NPC放到与当前时段一致的位置 (不瞬移玩家眼前:
+# 只在读档与旅馆休息时调用, 正常走时一律沿道路走过去)
+func snap_schedules() -> void:
+	for n in npcs:
+		if not n.has("sched_id"):
+			continue
+		var want := _sched_desired(n)
+		var rig: Rig = n["rig"]
+		if want == "post":
+			rig.position = n["sched_post"]
+			rig.rotation.y = float(n.get("sched_post_rot", rig.rotation.y))
+			rig.visible = true
+			n["sched_state"] = "post"
+		elif want == "rest":
+			rig.position = n["sched_rest"]
+			rig.visible = not bool(n.get("sched_hide_rest", false))
+			n["sched_state"] = "rest"
+		elif want == "out":
+			rig.visible = true
+			if str(n.get("sched_state", "")) in ["rest", "go_rest", ""]:
+				rig.position = n["sched_rest"]
+				_next_purpose(n)
+		n["sched_phase"] = "travel"
+		n["vel"] = Vector3.ZERO
+		n["path"] = []
+
+# P4-A NPC 沿道路移动核心 (闲逛/作息共用同一寻路+看门狗+分离):
+# 返回 0=移动中 1=到达 2=目标不可达已放弃(调用方决定换目标/重试)
+func _npc_path_move(n: Dictionary, delta: float, target: Vector3,
+		speed := 1.15, use_collide := true) -> int:
+	var rig: Rig = n["rig"]
+	var d := target - rig.position
+	d.y = 0
+	if d.length() < 0.35:
+		n["vel"] = Vector3.ZERO
+		return 1
+	ensure_path(n, target)
+	var npath: Array = n.get("path", [])
+	var ni: int = int(n.get("path_i", 0))
+	while ni < npath.size() and rig.position.distance_to(npath[ni]) < 0.42:
+		ni += 1
+	n["path_i"] = ni
+	if ni >= npath.size() and d.length() > 0.5:
+		# 路径已到最近可达点但目标在障碍内/不可达: 放弃, 不原地走僵住
+		n["vel"] = Vector3.ZERO
+		n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
+		return 2
+	# 看门狗: 有移动意图但2.5秒位移<0.15 = 卡位
+	n["stuck_t"] = float(n.get("stuck_t", 0.0)) + delta
+	if float(n["stuck_t"]) > 2.5:
+		var last_np: Vector3 = n.get("stuck_pos", rig.position)
+		if rig.position.distance_to(last_np) < 0.15:
+			n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
+			if int(n.get("stuck_retry", 0)) >= 1:
+				n["stuck_retry"] = 0
+				n["vel"] = Vector3.ZERO
+				return 2 # 第二次仍卡: 交调用方换目标/回活动区
+			n["stuck_retry"] = 1
+			ensure_path(n, target, true) # 超时重寻绕行
+			npath = n.get("path", [])
+			ni = 0
+			n["path_i"] = 0
+			n["vel"] = Vector3.ZERO
+		else:
+			n["stuck_retry"] = 0
+		n["stuck_t"] = 0.0
+		n["stuck_pos"] = rig.position
+	var steer: Vector3 = npath[ni] if ni < npath.size() else target
+	var sd := steer - rig.position
+	sd.y = 0
+	var want := sd.normalized() * speed if sd.length() > 0.05 else Vector3.ZERO
+	var vel: Vector3 = n.get("vel", Vector3.ZERO)
+	vel = vel.lerp(want, 1.0 - exp(-6.0 * delta))
+	n["vel"] = vel
+	var np := rig.position + vel * delta
+	rig.position = collide(np) if use_collide else np
+	# 分离: 不与路人/店员/剧情NPC/实体重叠穿身抖动
+	for other in npcs:
+		if other == n or not (other["rig"] as Rig).visible:
+			continue
+		var od: Vector3 = rig.position - (other["rig"] as Rig).position
+		od.y = 0
+		var omin := 0.68
+		if od.length() < omin:
+			if od.length() < 0.001:
+				od = Vector3(sin(float(n["seed"]) * 7.0), 0,
+					cos(float(n["seed"]) * 7.0))
+			var pushed: Vector3 = (other["rig"] as Rig).position \
+				+ od.normalized() * omin
+			rig.position = collide(pushed) if use_collide else pushed
+	for e2 in entities:
+		if e2.get("parked", false) or bool(e2.get("freed", false)):
+			continue
+		var ed: Vector3 = rig.position - (e2["rig"] as Rig).position
+		ed.y = 0
+		var emin := 0.34 + float(e2.get("radius", 0.34))
+		if ed.length() < emin and ed.length() > 0.001:
+			var pushed2: Vector3 = (e2["rig"] as Rig).position \
+				+ ed.normalized() * emin
+			rig.position = collide(pushed2) if use_collide else pushed2
+	if sd.length() > 0.05:
+		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(sd.x, sd.z), clampf(delta * 5.0, 0, 1))
+	return 0
+
 func update_npc(n: Dictionary, delta: float) -> void:
 	var rig: Rig = n["rig"]
 	var moving := false
-	if bool(n.get("wander", false)):
+	# P4-A 作息移动: 去岗位/休息点/目的地点, 沿实际道路寻路
+	if not schedule_frozen() and str(n.get("sched_state", "")) in ["go_post", "go_rest", "go_out"]:
+		var dest: Vector3 = n["sched_dest"]
+		# 店员进出柜台: 先直行到摊前出口点(不走碰撞), 再上路; 回岗反之
+		var phase := str(n.get("sched_phase", "travel"))
+		var leg_dest := dest
+		var leg_collide := true
+		if phase == "exit":
+			leg_dest = n["sched_exit"]
+			leg_collide = false
+		elif phase == "enter":
+			leg_dest = n["sched_post"]
+			leg_collide = false
+		var r := _npc_path_move(n, delta, leg_dest, 1.35, leg_collide) \
+			if phase == "travel" else _npc_direct_move(n, delta, leg_dest)
+		moving = r == 0
+		if r == 1:
+			if phase == "exit":
+				n["sched_phase"] = "travel"
+				n["path"] = []
+			elif phase == "enter":
+				rig.position = n["sched_post"]
+				rig.rotation.y = float(n.get("sched_post_rot", rig.rotation.y))
+				n["sched_state"] = "post"
+				n["sched_phase"] = "travel"
+			elif str(n["sched_state"]) == "go_post":
+				if n.has("sched_exit"):
+					n["sched_phase"] = "enter"
+				else:
+					rig.rotation.y = float(n.get("sched_post_rot", rig.rotation.y))
+					n["sched_state"] = "post"
+			elif str(n["sched_state"]) == "go_rest":
+				n["sched_state"] = "rest"
+				if bool(n.get("sched_hide_rest", false)):
+					rig.visible = false # 路人回家休息(进门), 到出行时段再出来
+			else: # go_out 到达目的地点, 停留后去下一个
+				n["sched_state"] = "out"
+				n["wait_t"] = rng.randf_range(8.0, 16.0)
+		elif r == 2:
+			# 作息目标一时不可达: 原地等下一次低频评估重派, 不僵住不放弃岗位
+			n["sched_retry_t"] = 3.0
+			n["sched_state"] = "wait_retry"
+	elif bool(n.get("wander", false)) and (not n.has("sched_id") or schedule_frozen()):
+		# 无作息的闲逛者(测试/旧行为): 家附近环路点
 		n["wait_t"] = float(n["wait_t"]) - delta
 		var target: Vector3 = n["target"]
-		var d := target - rig.position
-		d.y = 0
-		if d.length() < 0.35:
+		if rig.position.distance_to(target) < 0.35:
 			if float(n["wait_t"]) <= 0.0:
-				# 新闲逛目标: 家附近环路点
 				var spots := [Vector3(-22.5, 0, -8.5), Vector3(-15.0, 0, 0.0), Vector3(0.0, 0, -4.0),
 					Vector3(0.0, 0, 4.0), Vector3(15.0, 0, 0.0), Vector3(22.5, 0, -8.5),
 					Vector3(-31.5, 0, -8.0), Vector3(31.5, 0, 8.0), Vector3(-15.0, 0, 19.0),
@@ -14798,78 +15550,11 @@ func update_npc(n: Dictionary, delta: float) -> void:
 					n["target"] = cand[rng.randi() % cand.size()]
 				n["wait_t"] = rng.randf_range(2.0, 5.0)
 		else:
-			# v0.9 NPC 闲逛走同一寻路图, 不穿楼穿摊
-			ensure_path(n, target)
-			var npath: Array = n.get("path", [])
-			var ni: int = int(n.get("path_i", 0))
-			while ni < npath.size() and rig.position.distance_to(npath[ni]) < 0.42:
-				ni += 1
-			n["path_i"] = ni
-			if ni >= npath.size() and d.length() > 0.5:
-				# 路径已到最近可达点但目标在障碍内/不可达: 放弃该目标
-				# 站一会儿换新目标, 不对着摊位建筑原地走僵住
+			var r2 := _npc_path_move(n, delta, target)
+			moving = r2 == 0
+			if r2 == 2:
 				n["target"] = rig.position
 				n["wait_t"] = rng.randf_range(1.0, 2.5)
-				n["vel"] = Vector3.ZERO
-				n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
-				moving = false
-				_apply_npc_idle(n)
-				return
-			# 看门狗: 有移动意图但2.5秒位移<0.15 = 卡位
-			n["stuck_t"] = float(n.get("stuck_t", 0.0)) + delta
-			if float(n["stuck_t"]) > 2.5:
-				var last_np: Vector3 = n.get("stuck_pos", rig.position)
-				if rig.position.distance_to(last_np) < 0.15:
-					n["unstuck_n"] = int(n.get("unstuck_n", 0)) + 1
-					if int(n.get("stuck_retry", 0)) >= 1:
-						# 第二次仍卡: 放弃目标回活动区附近换新作息
-						n["target"] = n["home"]
-						n["wait_t"] = rng.randf_range(1.0, 2.5)
-						n["stuck_retry"] = 0
-					else:
-						n["stuck_retry"] = 1
-						ensure_path(n, target, true) # 超时重寻绕行
-						npath = n.get("path", [])
-						ni = 0
-						n["path_i"] = 0
-					n["vel"] = Vector3.ZERO
-				else:
-					n["stuck_retry"] = 0
-				n["stuck_t"] = 0.0
-				n["stuck_pos"] = rig.position
-			var steer: Vector3 = npath[ni] if ni < npath.size() else target
-			var sd := steer - rig.position
-			sd.y = 0
-			var want := sd.normalized() * 1.15 if sd.length() > 0.05 else Vector3.ZERO
-			var vel: Vector3 = n.get("vel", Vector3.ZERO)
-			vel = vel.lerp(want, 1.0 - exp(-6.0 * delta))
-			n["vel"] = vel
-			rig.position = collide(rig.position + vel * delta)
-			# 分离: 不与路人/店员/剧情NPC/实体重叠穿身抖动 (只推闲逛者)
-			for other in npcs:
-				if other == n or not (other["rig"] as Rig).visible:
-					continue
-				var od: Vector3 = rig.position - (other["rig"] as Rig).position
-				od.y = 0
-				var omin := 0.68
-				if od.length() < omin:
-					if od.length() < 0.001:
-						od = Vector3(sin(float(n["seed"]) * 7.0), 0,
-							cos(float(n["seed"]) * 7.0))
-					rig.position = collide((other["rig"] as Rig).position
-						+ od.normalized() * omin)
-			for e2 in entities:
-				if e2.get("parked", false) or bool(e2.get("freed", false)):
-					continue
-				var ed: Vector3 = rig.position - (e2["rig"] as Rig).position
-				ed.y = 0
-				var emin := 0.34 + float(e2.get("radius", 0.34))
-				if ed.length() < emin and ed.length() > 0.001:
-					rig.position = collide((e2["rig"] as Rig).position
-						+ ed.normalized() * emin)
-			if sd.length() > 0.05:
-				rig.rotation.y = lerp_angle(rig.rotation.y, atan2(sd.x, sd.z), clampf(delta * 5.0, 0, 1))
-			moving = vel.length() > 0.2
 	if moving:
 		n["phase"] = float(n["phase"]) + delta * 6.2
 		if npc_sim_fast:
@@ -14886,6 +15571,23 @@ func update_npc(n: Dictionary, delta: float) -> void:
 		apply_npc_pose(n, wp)
 	else:
 		_apply_npc_idle(n)
+
+# 店员进出柜台的短直行段 (摊内无碰撞, 出口点在摊前道路上)
+func _npc_direct_move(n: Dictionary, delta: float, dest: Vector3) -> int:
+	var rig: Rig = n["rig"]
+	var d := dest - rig.position
+	d.y = 0
+	if d.length() < 0.22:
+		n["vel"] = Vector3.ZERO
+		return 1
+	var want := d.normalized() * 1.1
+	var vel: Vector3 = (n.get("vel", Vector3.ZERO) as Vector3).lerp(want,
+		1.0 - exp(-6.0 * delta))
+	n["vel"] = vel
+	rig.position += vel * delta
+	rig.rotation.y = lerp_angle(rig.rotation.y, atan2(d.x, d.z),
+		clampf(delta * 5.0, 0, 1))
+	return 0
 
 func _apply_npc_idle(n: Dictionary) -> void:
 	if npc_sim_fast and not n.has("keeper"):
@@ -14907,7 +15609,7 @@ func _apply_npc_idle(n: Dictionary) -> void:
 	p["knee_r"] = (p["knee_r"] as Vector3) + Vector3(0, tap * 0.012, tap * 0.02)
 	p["wr_r"] = (p["wr_r"] as Vector3) + Vector3(0, brn * 0.012, swn * 0.02)
 	p["wr_l"] = (p["wr_l"] as Vector3) + Vector3(0, -brn * 0.012, -swn * 0.02)
-	if n.has("keeper"):
+	if n.has("keeper") and str(n.get("sched_state", "post")) == "post":
 		# 店员营业动作循环: 干活~4.5s -> 招呼/张望~1.6s -> 干活, 不傻站无标签
 		var cyc := fmod(game_t + float(n["seed"]) * 2.7, 6.4)
 		var act: String = n["keeper"]
@@ -15554,6 +16256,7 @@ func _process(delta: float) -> void:
 		hitstop_until_msec = 0
 		Engine.time_scale = base_time_scale
 	game_t += delta
+	update_clock(delta) # P4-A 世界时钟(对话暂停/测试冻结)
 	update_ambience(delta) # S1 环境音声场/渐变/ducking
 	update_music(delta) # S2 动态音乐状态机
 	if mus_demo:
@@ -15624,7 +16327,7 @@ func _process(delta: float) -> void:
 			update_npc(n, sub_d)
 	if smoke_bbq:
 		# 串燒青烟不定时: 约7s周期飘3.5s停3.5s, 微量克制
-		smoke_bbq.emitting = fmod(game_t, 7.0) < 3.6
+		smoke_bbq.emitting = shop_is_open("bbq") and fmod(game_t, 7.0) < 3.6
 	if demostalls and game_t > 9.0:
 		print("STALLS_DEMO_DONE keepers=5")
 		get_tree().quit()
@@ -16589,7 +17292,10 @@ func dlg_action(act: String) -> bool:
 			hero_e["hp"] = minf(float(hero_e["maxhp"]),
 				float(hero_e["hp"]) + float(hero_e["maxhp"]) * 0.5)
 			heal_wounds(20.0)
-			log_msg("在旅館睡了一晚（€18，疲劳恢复；出血需去夜诊所）")
+			if not schedule_frozen():
+				advance_to_next_morning() # P4-A 睡到次日07:00
+				snap_schedules()
+			log_msg("在旅館睡了一晚（€18，%s，疲劳恢复；出血需去夜诊所）" % world_clock_text())
 			add_event("trade", "旅館住宿 €18", "hotel_sleep", 18.0)
 			save_dirty = true
 			refresh_hud()
@@ -16672,8 +17378,20 @@ func build_dialogue_ui(root: Control) -> void:
 	dlg_choices_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	choice_scroll.add_child(dlg_choices_box)
 
+const TRIGGER_STALL := {"npc:bbq": "bbq", "npc:hong": "noodle",
+	"npc:supply": "supply", "npc:liquor": "liquor", "npc:drinks": "drinks"}
 func open_dialogue(trigger: String) -> void:
 	if dlg == null:
+		return
+	# P4-A 关门门控: 商铺/摊位关门不能交易对话; 豁免=未完成对话续接
+	# 或日志目标指向该人物(剧情必要, 防作息卡死任务)
+	var gate_shop := str(TRIGGER_SHOP.get(trigger, TRIGGER_STALL.get(trigger, "")))
+	if gate_shop != "" and not shop_is_open(gate_shop) \
+			and dlg.pending_node == "" \
+			and not objectives.any(func(ob: Dictionary) -> bool:
+				return str(ob.get("trigger", "")) == trigger):
+		log_msg(shop_closed_msg(gate_shop))
+		spawn_float(hero_e, "已关门", Color(0.95, 0.75, 0.45))
 		return
 	var node_id: String = dlg.entry_node(trigger)
 	if node_id == "" and trigger == "npc:warehouse_guard":
